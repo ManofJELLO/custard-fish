@@ -50,16 +50,19 @@ pub fn wait_for_more(text: &str, language: &str) -> u64 {
     // words alone. ("Where are you from?" then waits a little longer.)
     let words = text.trim_end().trim_end_matches(['?', '!', '.', '？', '！', '。']);
     let question = text.trim_end().ends_with('?');
-    match words.split_whitespace().count() {
+    let count = words.split_whitespace().count();
+    if turn_words::ending(words, &language) == turn_words::Ending::Unfinished {
         // Still thinking.
-        _ if turn_words::ending(words, &language) == turn_words::Ending::Unfinished => 3000,
+        3000
+    } else if question && count <= 3 {
         // "What was?": hardly all of it.
-        ..=3 if question => 1300,
-        // "Yes." or "Stop."
-        ..=2 => 250,
+        1300
+    } else if (3..=6).contains(&count) {
         // "What was the cause": perhaps "of World War Two".
-        3..=6 => 600,
-        _ => 250,
+        600
+    } else {
+        // "Yes." or "Stop.", or a whole question.
+        250
     }
 }
 
