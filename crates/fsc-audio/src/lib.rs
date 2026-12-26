@@ -814,10 +814,10 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         self.analyzing = None;
         self.busy.store(false, std::sync::atomic::Ordering::SeqCst);
         // Where the voice runs best is found out afresh too.
+        if let Some(file) = voice_place_file() {
+            let _ = std::fs::remove_file(file);
+        }
         if fsc_core::voices::supertonic(&self.voice).is_some() {
-            if let Some(file) = voice_place_file() {
-                let _ = std::fs::remove_file(file);
-            }
             self.load_voice();
         }
         match found {
@@ -1861,7 +1861,7 @@ pub fn self_test(cfg: &VoiceConfig) -> anyhow::Result<()> {
 
     let t = Instant::now();
     let voice = cfg.voice();
-    let mut tts = Tts::load(&env, &voice, cfg.speech_rate, cfg.gpu)?;
+    let mut tts = Tts::load_knowing(&env, &voice, cfg.speech_rate, cfg.gpu, voice_place_file().as_deref())?;
     println!("voice    loaded in {:.2}s", t.elapsed().as_secs_f32());
 
     let t = Instant::now();

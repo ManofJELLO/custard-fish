@@ -13,6 +13,12 @@ cask "custard-fish" do
   depends_on macos: :ventura
   depends_on arch: :arm64
 
+  # The library that runs the voice on the graphics needs it. `depends_on`
+  # knows only whole versions; stopping here, an upgrade puts the old one back.
+  preflight do
+    raise "Custard Fish needs macOS 13.4 or later: update macOS first" if MacOS.full_version < "13.4"
+  end
+
   app "CustardFish.app"
   binary "#{appdir}/CustardFish.app/Contents/MacOS/fsc"
 

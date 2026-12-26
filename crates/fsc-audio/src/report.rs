@@ -152,7 +152,7 @@ pub fn report(cfg: &VoiceConfig) -> anyhow::Result<()> {
 
     let name = cfg.voice();
     let t = Instant::now();
-    let mut tts = Tts::load(&env, &name, cfg.speech_rate, cfg.gpu)?;
+    let mut tts = Tts::load_knowing(&env, &name, cfg.speech_rate, cfg.gpu, crate::voice_place_file().as_deref())?;
     println!("voice      {name}, loaded in {:.1}s", secs(t));
     let t = Instant::now();
     let pcm = tts.synth(QUESTION)?;

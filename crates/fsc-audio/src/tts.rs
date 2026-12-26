@@ -297,15 +297,23 @@ fn for_cpu(env: &ort::environment::Environment) -> Result<ort::session::builder:
 }
 
 impl Tts {
-    /// The voice of that name, from its files. `gpu`: it may use the graphics.
+    /// `load_knowing`, with nothing known or kept.
+    #[cfg(test)]
     pub fn load(env: &ort::environment::Environment, name: &str, rate: f32, gpu: bool) -> Result<Self> {
         Self::load_knowing(env, name, rate, gpu, None)
     }
 
-    /// `load`, going by what `file` says of this PC, and keeping there what's
-    /// found out (`Place`).
+    /// The voice of that name, from its files. `gpu`: it may use the graphics,
+    /// going by what `file` says of this PC, and keeping there what's found
+    /// out (`Place`).
     pub fn load_knowing(env: &ort::environment::Environment, name: &str, rate: f32, gpu: bool, file: Option<&Path>) -> Result<Self> {
         let mut place = Place::read(file);
+        let tts = Self::load_in(env, name, rate, gpu, &mut place);
+        place.tried();
+        tts
+    }
+
+    fn load_in(env: &ort::environment::Environment, name: &str, rate: f32, gpu: bool, place: &mut Place) -> Result<Self> {
         let engine = match fsc_core::voices::supertonic(name) {
             Some((lang, style)) => {
                 let load = |on| {
@@ -348,40 +356,36 @@ impl Tts {
             let known = place.best() == Some(On::Graphics);
             if tts.speed() >= if known { KEEPS_UP } else { PLENTY } {
                 place.found(On::Graphics);
-            } else {
-                tts.compare()?;
-                match tts.on() {
-                    Some(best) if !known => place.found(best),
-                    _ => place.tried(),
-                }
-            }
-        } else if tts.on() == Some(On::Cpu) && gpu && cfg!(feature = "voice-gpu") && !place.graphics_end_it() {
-            // The graphics couldn't be loaded, or failed at once. If they
-            // were fine once, they may be again.
-            match place.best() {
-                None => place.found(On::Cpu),
-                Some(On::Graphics) => place.tried(),
-                Some(On::Cpu) => {}
+            } else if let Some(best) = tts.compare()
+                && !known
+            {
+                place.found(best);
             }
         }
         Ok(tts)
     }
 
     /// Slow graphics, such as those built into a laptop's processor: is the
-    /// CPU better?
-    fn compare(&mut self) -> Result<()> {
+    /// CPU better? Goes on with the better of the two, and says which, if
+    /// both could be timed.
+    fn compare(&mut self) -> Option<On> {
         let (graphics, pace) = (self.speed(), self.pace);
-        self.change(On::Cpu)?;
-        self.time()?;
+        let timed = self.change(On::Cpu).and_then(|()| self.time());
         let cpu = self.speed();
         // Too slow to keep up is worth nothing.
-        let stay = graphics * WORTH_THE_CPU >= cpu && (graphics > KEEPS_UP || graphics >= cpu);
-        eprintln!("fsc: the voice on the graphics: {graphics:.1} times as fast as it's said, on the CPU: {cpu:.1}; it runs on the {}", if stay { "graphics" } else { "CPU" });
+        let stay = timed.is_err() || graphics * WORTH_THE_CPU >= cpu && (graphics > KEEPS_UP || graphics >= cpu);
+        match &timed {
+            Ok(()) => eprintln!("fsc: the voice on the graphics: {graphics:.1} times as fast as it's said, on the CPU: {cpu:.1}; it runs on the {}", if stay { "graphics" } else { "CPU" }),
+            Err(e) => eprintln!("fsc: the voice stays on the graphics: {e:#}"),
+        }
         if stay {
-            self.change(On::Graphics)?;
+            // If that fails, `say` tries again, and then the CPU.
+            if let Err(e) = self.change(On::Graphics) {
+                eprintln!("fsc: the voice didn't get back on the graphics: {e:#}");
+            }
             self.pace = pace;
         }
-        Ok(())
+        timed.ok().and(self.on())
     }
 
     fn change(&mut self, on: On) -> Result<()> {

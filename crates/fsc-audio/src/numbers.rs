@@ -6,6 +6,7 @@
 
 /// `text` with those numbers in words, and the rest as it was.
 pub fn in_words(text: &str) -> String {
+    let text = &small_ones(text);
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut out: Vec<String> = Vec::with_capacity(words.len());
     let mut i = 0;
@@ -27,9 +28,125 @@ pub fn in_words(text: &str) -> String {
     out.join(" ")
 }
 
+/// "1½" as "1 and a half", and "10²" as "10 squared".
+fn small_ones(text: &str) -> String {
+    const RAISED: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let whole = out.trim_end().len();
+        let after_digit = out.ends_with(|c: char| c.is_ascii_digit());
+        if let Some((alone, more)) = fraction(c) {
+            if out[..whole].ends_with(|c: char| c.is_ascii_digit()) {
+                out.truncate(whole);
+                out.push_str(" and ");
+                out.push_str(more);
+            } else {
+                if out.ends_with(char::is_alphanumeric) {
+                    out.push(' ');
+                }
+                out.push_str(alone);
+            }
+            if chars.peek().is_some_and(|c| c.is_alphanumeric()) {
+                out.push(' ');
+            }
+        } else if after_digit && (c == '⁻' || RAISED.contains(c)) {
+            let mut power = String::new();
+            let mut next = Some(c);
+            while let Some(c) = next {
+                match RAISED.chars().position(|r| r == c) {
+                    Some(d) => power.push_str(&d.to_string()),
+                    None => power.push_str("minus "),
+                }
+                next = chars.next_if(|c| *c == '⁻' || RAISED.contains(*c));
+            }
+            match power.as_str() {
+                // A footnote's.
+                "1" => {}
+                "2" => out.push_str(" squared"),
+                "3" => out.push_str(" cubed"),
+                p => out.push_str(&format!(" to the power of {p}")),
+            }
+            if chars.peek().is_some_and(|c| c.is_alphanumeric()) {
+                out.push(' ');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// By itself, and after a whole number and "and".
+fn fraction(c: char) -> Option<(&'static str, &'static str)> {
+    Some(match c {
+        '½' => ("one half", "a half"),
+        '¼' => ("one quarter", "a quarter"),
+        '¾' => ("three quarters", "three quarters"),
+        '⅓' => ("one third", "a third"),
+        '⅔' => ("two thirds", "two thirds"),
+        '⅛' => ("one eighth", "an eighth"),
+        '⅜' => ("three eighths", "three eighths"),
+        '⅝' => ("five eighths", "five eighths"),
+        '⅞' => ("seven eighths", "seven eighths"),
+        _ => return None,
+    })
+}
+
+const MONEY: [&str; 3] = ["$", "£", "€"];
+
+/// One word of the text, if it's a number to write out, or two that belong
+/// together ("$5-$10", "$9.99/month"), and whether that took in the `size`
+/// after it.
+fn word(word: &str, size: Option<&str>) -> Option<(String, bool)> {
+    if let Some(said) = one_number(word, size) {
+        return Some(said);
+    }
+    let digit = |c: char| c.is_ascii_digit();
+    let (at, mark) = word.char_indices().find(|(i, c)| "/-–—".contains(*c) && word[..*i].contains(digit))?;
+    let (first, second) = (&word[..at], &word[at + mark.len_utf8()..]);
+    let money = MONEY.into_iter().find(|m| first.contains(m));
+    let amount = MONEY.iter().any(|m| second.starts_with(m));
+    if mark == '/' {
+        let first = one_number(first, None)?.0;
+        if amount {
+            let (second, took) = self::word(second, size)?;
+            return Some((format!("{first} or {second}"), took));
+        }
+        let unit = second.trim_end_matches(|c: char| !c.is_alphanumeric());
+        if !unit.starts_with(char::is_alphabetic) {
+            return None;
+        }
+        let whole = match unit {
+            "mo" => "month",
+            "yr" => "year",
+            "wk" => "week",
+            "hr" | "h" => "hour",
+            u => u,
+        };
+        return Some((format!("{first} per {whole}{}", &second[unit.len()..]), false));
+    }
+    let money = money?;
+    if !(amount || second.starts_with(digit)) {
+        // "$5-a-day".
+        return Some((format!("{}-{second}", one_number(first, None)?.0), false));
+    }
+    let (last, took) = self::word(&if amount { second.to_string() } else { format!("{money}{second}") }, size)?;
+    // "$1.2-1.5 million", "$1-2M": the size is both's, unless the first has
+    // its own.
+    let sized = took || second.trim_end_matches(|c: char| !c.is_alphanumeric()).ends_with(char::is_alphabetic);
+    let first = if sized && first.ends_with(digit) {
+        let bare = first.replacen(money, "", 1);
+        one_number(&bare, None).map_or(bare, |(said, _)| said)
+    } else {
+        one_number(first, None)?.0
+    };
+    Some((format!("{first} to {last}"), took))
+}
+
 /// One word of the text, if it's a number to write out, and whether that took
 /// in the `size` after it.
-fn word(word: &str, size: Option<&str>) -> Option<(String, bool)> {
+fn one_number(word: &str, size: Option<&str>) -> Option<(String, bool)> {
     let start = word.find(|c: char| c.is_ascii_digit() || "$£€-−".contains(c))?;
     let (before, rest) = word.split_at(start);
     if !before.chars().all(|c| "(\"'“‘[".contains(c)) {
@@ -37,7 +154,7 @@ fn word(word: &str, size: Option<&str>) -> Option<(String, bool)> {
     }
     let less = rest.strip_prefix(['-', '−']);
     let rest = less.unwrap_or(rest);
-    let money = ["$", "£", "€"].into_iter().find(|c| rest.starts_with(c));
+    let money = MONEY.into_iter().find(|c| rest.starts_with(c));
     let rest = &rest[money.map_or(0, str::len)..];
     let end = rest.find(|c: char| !(c.is_ascii_digit() || ",.".contains(c))).unwrap_or(rest.len());
     // "3.5." and "1,000," end a sentence or a clause.
@@ -88,14 +205,16 @@ fn word(word: &str, size: Option<&str>) -> Option<(String, bool)> {
                     let point = decimals.first().map_or(String::new(), |d| format!(" point {}", digits(d)));
                     let size = size.map_or(String::new(), |s| format!(" {s}"));
                     // "$5k", "$3m".
-                    let (unit, rest) = match joined {
-                        "k" | "K" => (" thousand", ""),
-                        "m" | "M" => (" million", ""),
-                        "b" | "bn" | "B" => (" billion", ""),
-                        _ => ("", unit.as_str()),
+                    let unit = match joined {
+                        "" => "",
+                        "k" | "K" => " thousand",
+                        "m" | "M" | "mn" | "Mn" | "mm" | "MM" | "mil" | "million" => " million",
+                        "b" | "B" | "bn" | "Bn" | "BN" | "bil" | "billion" => " billion",
+                        "t" | "T" | "tn" | "Tn" | "TN" | "trillion" => " trillion",
+                        _ => return None,
                     };
                     let name = if whole == 1 && point.is_empty() && size.is_empty() && unit.is_empty() { one } else { many };
-                    format!("{}{point}{size}{unit} {name}{rest}", spell(whole))
+                    format!("{}{point}{size}{unit} {name}", spell(whole))
                 }
             }
         }
@@ -165,6 +284,14 @@ mod tests {
             ("Version 0.33.0 is out", "Version zero point thirty-three point zero is out"),
             ("It has 6.5 GB, 6.5GB, and 3.05%.", "It has six point five GB, six point five GB, and three point zero five percent."),
             ("1,000,001 people, -2.5 degrees", "one million and one people, minus two point five degrees"),
+            ("$1,250.99/month, or $9.99/mo.", "one thousand two hundred and fifty dollars and ninety-nine cents per month, or nine dollars and ninety-nine cents per month."),
+            ("($9.99-$12.99)", "(nine dollars and ninety-nine cents to twelve dollars and ninety-nine cents)"),
+            ("$5–10, $1.2-1.5 million, $1-2M", "five dollars to ten dollars, one point two to one point five million dollars, 1 to two million dollars"),
+            ("$5/$10 and $5-a-day", "five dollars or ten dollars and five dollars-a-day"),
+            ("$3.4T, £5mn and €2.5Bn", "three point four trillion dollars, five million pounds and two point five billion euros"),
+            ("6.5GB/s", "six point five GB per s"),
+            ("Add 1½ cups, ¼ cup and 2 ¾ cups", "Add 1 and a half cups, one quarter cup and 2 and three quarters cups"),
+            ("10² or 10⁻³ metres, in 2024¹", "10 squared or 10 to the power of minus 3 metres, in 2024"),
             ("Pi is 3.14.", "Pi is three point one four."),
         ] {
             assert_eq!(in_words(text), want);
@@ -177,6 +304,7 @@ mod tests {
             "At 15:30 on 14 March 2026, 45 minutes, 20% less",
             "main.rs, v1.2, 3.5-4.0, 1,2,3 and 12,34",
             "a - b, $PATH, $, -, -v and 10th",
+            "24/7, 3.5/5, 2020-2024, and/or, $5USD, m² and 1/2",
             "99999999999999999999.5",
             "",
         ] {

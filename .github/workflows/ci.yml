@@ -120,7 +120,7 @@ jobs:
     runs-on: macos-15
     env:
       # The app's minimum (Info.plist says the same); C and C++ builds too.
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      MACOSX_DEPLOYMENT_TARGET: "13.4"
     steps:
       - uses: actions/checkout@v7
 
@@ -203,6 +203,21 @@ jobs:
           find "$HOME/Library" "$HOME/.local" -name 'fscd.log*' -print -exec cat {} \; 2>/dev/null || true
           exit "$status"
 
+      # The cask installs what was built, before a release has it.
+      - name: Homebrew cask
+        shell: bash
+        run: |
+          zip=$(ls "$RUNNER_TEMP"/app/CustardFish-*.zip | head -1)
+          version=${zip##*/CustardFish-}; version=${version%.zip}
+          brew tap-new --no-git ci/tap
+          casks="$(brew --repository)/Library/Taps/ci/homebrew-tap/Casks"
+          mkdir -p "$casks"
+          sed -e "s|@VERSION@|$version|" -e "s|@SHA256@|$(shasum -a 256 "$zip" | cut -d' ' -f1)|" \
+              -e "s|^  url .*|  url \"file://$zip\"|" packaging/homebrew/custard-fish.rb > "$casks/custard-fish.rb"
+          brew install --cask ci/tap/custard-fish
+          fsc --help > /dev/null
+          brew uninstall --cask ci/tap/custard-fish
+
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: CustardFish-macos
@@ -210,15 +225,18 @@ jobs:
           retention-days: 14
 
   windows:
-    # Visual Studio 2022: under 2026 (windows-latest), whisper.cpp's shader
-    # tool finds no compiler and espeak-ng's headers fail its preprocessor.
-    runs-on: windows-2022
-    env:
-      # whisper.cpp's nested shader-tool build nests deep enough to pass
-      # Windows' 260-character path limit under the checkout's target/.
-      CARGO_TARGET_DIR: D:\t
+    # Visual Studio 2026 for the linker and the C++ library (newest-crt.ps1),
+    # with 2022's compiler.
+    runs-on: windows-2025-vs2026
     steps:
       - uses: actions/checkout@v7
+
+      # whisper.cpp's nested shader-tool build nests deep enough to pass
+      # Windows' 260-character path limit under the checkout's target/. On the
+      # checkout's drive, whichever that is on this machine.
+      - name: A short path to build in
+        shell: pwsh
+        run: '"CARGO_TARGET_DIR=$(Split-Path -Qualifier $env:GITHUB_WORKSPACE)\t" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8'
 
       # whisper.cpp compiles for the build machine's own CPU (-march=native),
       # which crashes on older ones ("Illegal instruction"), unless
@@ -263,14 +281,20 @@ jobs:
           Write-Output "vulkan-1.dll: $($dll.FullName)"
           $dll.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
+      # The compiler of Visual Studio 2022: 2026's fails on espeak-ng's headers.
       - name: MSVC developer shell
         uses: ilammy/msvc-dev-cmd@v1.13.0
+        with:
+          toolset: "14.44"
+      - name: Newest C++ library
+        shell: pwsh
+        run: packaging/windows/newest-crt.ps1
       - name: Ninja
         run: choco install ninja -y --no-progress
 
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          # D:\t, from the checkout: it must be on the same drive, as the cache
+          # That folder, from the checkout: it must be on the same drive, as the cache
           # joins the two paths, and silently saves nothing if that isn't there.
           workspaces: ". -> ../../../t"
           key: any-cpu
@@ -325,4 +349,4 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
-          Get-ChildItem D:\t\release -Recurse -Filter "fsc_*.exe" | ForEach-Object { dumpbin /nologo /dependents $_.FullName }
+          Get-ChildItem "$env:CARGO_TARGET_DIR\release" -Recurse -Filter "fsc_*.exe" | ForEach-Object { dumpbin /nologo /dependents $_.FullName }

@@ -9,7 +9,7 @@
 //! into what the third goes by. That one starts from noise and makes it more
 //! like speech with each step, and the last turns the result into sound.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use fsc_core::models;
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
@@ -26,6 +26,8 @@ const CHANNELS: usize = 144;
 /// time for that. No fewer: whisper heard 1.5% of the letters wrong with 8,
 /// 1.6% with 5 and 38% with 3 (`supertonic_round_trip`, 2026-12-26).
 const STEPS: usize = 8;
+/// More than any part of a text takes, even said slowly.
+const LONGEST_SECS: f32 = 120.0;
 const FEWER_STEPS: usize = 5;
 /// The work of all the steps, for each bit of the work of the fewer: the rest
 /// of it takes about as long as one step.
@@ -77,7 +79,7 @@ pub type Loader = Box<dyn Fn(&Path, On) -> Result<Session> + Send>;
 pub struct Supertonic {
     duration: Session,
     text: Session,
-    /// `None` only if the others couldn't be loaded in their place.
+    /// `None` if they couldn't be loaded: they are when they're next needed.
     big: Option<Big>,
     pub on: On,
     session: Loader,
@@ -129,22 +131,11 @@ impl Supertonic {
     /// fewer steps if there's a `hurry`. Nothing when there's nothing to say
     /// in it.
     pub fn say(&mut self, text: &str, rate: f32, hurry: bool) -> Result<Vec<f32>> {
-        match self.try_say(text, rate, hurry) {
-            // The graphics can go at any time: a driver that restarts, a
-            // laptop that wakes up, a game that takes all of its memory.
-            Err(e) if self.on == On::Graphics => {
-                eprintln!("fsc: the voice leaves the graphics for the CPU: {e:#}");
-                self.change(On::Cpu)?;
-                self.try_say(text, rate, hurry)
-            }
-            said => said,
-        }
+        let text = readable(text, self.lang);
+        self.say_readable(&text, rate, if hurry { FEWER_STEPS } else { STEPS })
     }
 
-    fn try_say(&mut self, text: &str, rate: f32, hurry: bool) -> Result<Vec<f32>> {
-        let steps = if hurry { FEWER_STEPS } else { STEPS };
-        let Some(big) = self.big.as_mut() else { bail!("the voice couldn't be loaded") };
-        let text = readable(text, self.lang);
+    fn say_readable(&mut self, text: &str, rate: f32, steps: usize) -> Result<Vec<f32>> {
         if !text.chars().any(char::is_alphanumeric) {
             return Ok(Vec::new());
         }
@@ -157,9 +148,17 @@ impl Supertonic {
             let (_, secs) = out[0].try_extract_tensor::<f32>()?;
             secs.first().copied().unwrap_or(0.0) / (USUAL_SPEED * rate)
         };
-        // Far more than the longest text it's given takes.
-        if !(secs > 0.0 && secs < 120.0) {
-            bail!("the voice wants {secs} s for {text:?}");
+        // Far more than the longest text it's given takes, but for one such as
+        // a very long number: in halves, then.
+        if secs > LONGEST_SECS && text.chars().count() > 1 {
+            let (first, second) = halves(text);
+            let mut pcm = self.say_readable(first, rate, steps)?;
+            pcm.extend(self.say_readable(second, rate, steps)?);
+            return Ok(pcm);
+        }
+        if !(secs > 0.0 && secs <= LONGEST_SECS) {
+            eprintln!("fsc: the voice wants {secs} s for {} letters: left out", text.chars().count());
+            return Ok(Vec::new());
         }
         let samples = (secs * SAMPLE_RATE as f32) as usize;
         let columns = samples.div_ceil(COLUMN).max(1);
@@ -168,18 +167,38 @@ impl Supertonic {
             let (shape, data) = out[0].try_extract_tensor::<f32>()?;
             Tensor::from_array((shape.to_vec(), data.to_vec()))?
         };
-        let shape = [1usize, CHANNELS, columns];
-        let mask = Tensor::from_array(([1usize, 1, columns], vec![1f32; columns]))?;
-        let total = Tensor::from_array(([1usize], vec![steps as f32]))?;
-        let mut speech = noise(&text, CHANNELS * columns);
-        for step in 0..steps {
+        let part = Part { ids_mask, words, columns, start: noise(text, CHANNELS * columns), steps };
+        let pcm = match self.make(&part) {
+            // The graphics can go at any time: a driver that restarts, a
+            // laptop that wakes up, a game that takes all of its memory.
+            Err(e) if self.on == On::Graphics => {
+                eprintln!("fsc: the voice leaves the graphics for the CPU: {e:#}");
+                self.change(On::Cpu)?;
+                self.make(&part)?
+            }
+            made => made?,
+        };
+        Ok(trimmed(&pcm[..samples.min(pcm.len())]).iter().map(|s| louder(*s)).collect())
+    }
+
+    /// The big models' work.
+    fn make(&mut self, part: &Part) -> Result<Vec<f32>> {
+        let big = match &mut self.big {
+            Some(big) => big,
+            none => none.insert(big(&self.session, self.on)?),
+        };
+        let shape = [1usize, CHANNELS, part.columns];
+        let mask = Tensor::from_array(([1usize, 1, part.columns], vec![1f32; part.columns]))?;
+        let total = Tensor::from_array(([1usize], vec![part.steps as f32]))?;
+        let mut speech = part.start.clone();
+        for step in 0..part.steps {
             let out = big.steps_on.run_with_options(
                 ort::inputs![
                     "noisy_latent" => Tensor::from_array((shape, speech))?,
-                    "text_emb" => &words,
+                    "text_emb" => &part.words,
                     "style_ttl" => &self.manner,
                     "latent_mask" => &mask,
-                    "text_mask" => &ids_mask,
+                    "text_mask" => &part.ids_mask,
                     "current_step" => Tensor::from_array(([1usize], vec![step as f32]))?,
                     "total_step" => &total,
                 ],
@@ -188,9 +207,25 @@ impl Supertonic {
             speech = out[0].try_extract_tensor::<f32>()?.1.to_vec();
         }
         let out = big.sound.run_with_options(ort::inputs!["latent" => Tensor::from_array((shape, speech))?], &self.options)?;
-        let (_, pcm) = out[0].try_extract_tensor::<f32>()?;
-        Ok(trimmed(&pcm[..samples.min(pcm.len())]).iter().map(|s| louder(*s)).collect())
+        Ok(out[0].try_extract_tensor::<f32>()?.1.to_vec())
     }
+}
+
+/// What the big models are given.
+struct Part {
+    ids_mask: Tensor<f32>,
+    words: Tensor<f32>,
+    /// How long the speech is to be.
+    columns: usize,
+    start: Vec<f32>,
+    steps: usize,
+}
+
+/// `text` in two, at a space near the middle if there's one.
+fn halves(text: &str) -> (&str, &str) {
+    let middle = text.char_indices().nth(text.chars().count() / 2).map_or(0, |(i, _)| i);
+    let at = text[..middle].rfind(' ').filter(|i| *i >= middle / 2).unwrap_or(middle);
+    text.split_at(at)
 }
 
 /// Without the half second or so of quiet it leaves at both ends, which
@@ -243,12 +278,12 @@ fn noise(text: &str, n: usize) -> Vec<f32> {
 /// quotes and dashes, and always an end.
 fn readable(text: &str, lang: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
-    for c in text.nfkd() {
+    for c in digits_apart(text, lang).nfkd() {
         match c {
             '–' | '—' | '‑' | '−' => out.push('-'),
             '“' | '”' | '„' => out.push('"'),
             '‘' | '’' | '´' | '`' => out.push('\''),
-            '_' | '[' | ']' | '|' | '/' | '#' | '→' | '←' | '\\' => out.push(' '),
+            '_' | '[' | ']' | '|' | '/' | '⁄' | '#' | '→' | '←' | '\\' => out.push(' '),
             '@' if lang == "en" => out.push_str(" at "),
             c if c.is_whitespace() => out.push(' '),
             c => out.push(c),
@@ -262,6 +297,60 @@ fn readable(text: &str, lang: &str) -> String {
         out.push('.');
     }
     out
+}
+
+/// Fractions as decimals, and raised and lowered digits apart from the others:
+/// taken apart like letters and their marks, "1½" would be "11/2", and "10²"
+/// "102". (`numbers` has put English ones in words by now.)
+fn digits_apart(text: &str, lang: &str) -> String {
+    let point = if matches!(lang, "en" | "ko" | "ja" | "hi" | "ar") { '.' } else { ',' };
+    let small = |c: char| matches!(c, '²' | '³' | '¹' | '⁰' | '⁴'..='⁻' | '₀'..='₋');
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut last = ' ';
+    for c in text.chars() {
+        if let Some(decimals) = decimals(c) {
+            // "1½" and "1 ½" alike.
+            let whole = out.trim_end().len();
+            if out[..whole].ends_with(|c: char| c.is_ascii_digit()) {
+                out.truncate(whole);
+            } else {
+                out.push('0');
+            }
+            out.push(point);
+            out.push_str(decimals);
+        } else {
+            if small(last) && c.is_ascii_digit() || last.is_ascii_digit() && small(c) {
+                out.push(' ');
+            }
+            out.push(c);
+        }
+        last = c;
+    }
+    out
+}
+
+fn decimals(fraction: char) -> Option<&'static str> {
+    Some(match fraction {
+        '½' => "5",
+        '¼' => "25",
+        '¾' => "75",
+        '⅓' => "33",
+        '⅔' => "67",
+        '⅕' => "2",
+        '⅖' => "4",
+        '⅗' => "6",
+        '⅘' => "8",
+        '⅙' => "17",
+        '⅚' => "83",
+        '⅛' => "125",
+        '⅜' => "375",
+        '⅝' => "625",
+        '⅞' => "875",
+        '⅐' => "14",
+        '⅑' => "11",
+        '⅒' => "1",
+        _ => return None,
+    })
 }
 
 /// `text` a sentence at a time, none longer than it can say at once.
@@ -312,8 +401,17 @@ mod tests {
     fn text_is_made_readable() {
         assert_eq!(readable("It’s done — see “notes”… OK", "en"), "It's done - see \"notes\"... OK.");
         assert_eq!(readable("mail me@example.com , now !", "en"), "mail me at example.com, now!");
+        assert_eq!(readable("Nimm 1½ Tassen, ¼ Liter und 10² Meter", "de"), "Nimm 1,5 Tassen, 0,25 Liter und 10 2 Meter.");
+        assert_eq!(readable("H₂O, 2 ¾", "ja"), "H2O, 2.75.");
         // Letters and their marks apart.
         assert_eq!(readable("déjà", "fr"), "de\u{301}ja\u{300}.");
+    }
+
+    #[test]
+    fn halves_are_smaller() {
+        assert_eq!(halves("one two three"), ("one", " two three"));
+        assert_eq!(halves("1234567"), ("123", "4567"));
+        assert_eq!(halves("éé"), ("é", "é"));
     }
 
     #[test]

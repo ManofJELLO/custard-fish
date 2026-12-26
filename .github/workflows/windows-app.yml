@@ -21,17 +21,20 @@ env:
 
 jobs:
   app:
-    # Visual Studio 2022: under 2026, whisper.cpp's shader tool finds no
-    # compiler and espeak-ng's headers fail its preprocessor.
-    runs-on: windows-2022
-    env:
-      # whisper.cpp's nested shader-tool build passes Windows' 260-character
-      # path limit under the checkout's target/.
-      CARGO_TARGET_DIR: D:\t
+    # Visual Studio 2026 for the linker and the C++ library (newest-crt.ps1),
+    # with 2022's compiler.
+    runs-on: windows-2025-vs2026
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+
+      # whisper.cpp's nested shader-tool build nests deep enough to pass
+      # Windows' 260-character path limit under the checkout's target/. On the
+      # checkout's drive, whichever that is on this machine.
+      - name: A short path to build in
+        shell: pwsh
+        run: '"CARGO_TARGET_DIR=$(Split-Path -Qualifier $env:GITHUB_WORKSPACE)\t" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8'
 
       # whisper.cpp compiles for the build machine's own CPU (-march=native),
       # which crashes on older ones ("Illegal instruction"), unless
@@ -80,8 +83,14 @@ jobs:
           if (-not $dll) { $dll = Get-ChildItem C:\VulkanSDK -Recurse -Filter vulkan-1.dll | Select-Object -First 1 }
           $dll.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
+      # The compiler of Visual Studio 2022: 2026's fails on espeak-ng's headers.
       - name: MSVC developer shell
         uses: ilammy/msvc-dev-cmd@v1.13.0
+        with:
+          toolset: "14.44"
+      - name: Newest C++ library
+        shell: pwsh
+        run: packaging/windows/newest-crt.ps1
       - name: Ninja
         run: choco install ninja -y --no-progress
 
@@ -89,7 +98,7 @@ jobs:
       # couldn't be used by the next tag.
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          # D:\t, from the checkout: it must be on the same drive, as the cache
+          # That folder, from the checkout: it must be on the same drive, as the cache
           # joins the two paths, and silently saves nothing if that isn't there.
           workspaces: ". -> ../../../t"
           shared-key: any-cpu-windows

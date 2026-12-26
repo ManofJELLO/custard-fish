@@ -30,6 +30,7 @@ struct Kept {
 pub struct Place {
     file: Option<PathBuf>,
     kept: Kept,
+    trying: bool,
 }
 
 impl Place {
@@ -42,7 +43,7 @@ impl Place {
         let version = env!("CARGO_PKG_VERSION");
         let kept: Option<Kept> = file.and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok());
         let kept = kept.filter(|k| k.pc == pc && k.version == version);
-        Self { file: file.map(Path::to_path_buf), kept: kept.unwrap_or_else(|| Kept { pc, version: version.into(), ..Kept::default() }) }
+        Self { trying: false, file: file.map(Path::to_path_buf), kept: kept.unwrap_or_else(|| Kept { pc, version: version.into(), ..Kept::default() }) }
     }
 
     /// What it runs best on. `None`: not known yet.
@@ -57,18 +58,22 @@ impl Place {
 
     /// Whatever happens next, it was the graphics being tried.
     pub fn trying(&mut self) {
+        self.trying = true;
         self.kept.tries += 1;
         self.write();
     }
 
-    /// They were tried, and fscd is still here.
+    /// Whatever became of it, fscd is still here.
     pub fn tried(&mut self) {
-        self.kept.tries = 0;
-        self.write();
+        if std::mem::take(&mut self.trying) {
+            self.kept.tries = 0;
+            self.write();
+        }
     }
 
+    /// Only what was measured: graphics that didn't start may the next time.
     pub fn found(&mut self, best: On) {
-        (self.kept.best, self.kept.tries) = (Some(best), 0);
+        self.kept.best = Some(best);
         self.write();
     }
 
@@ -106,6 +111,7 @@ mod tests {
         let mut p = read("that");
         p.trying();
         p.found(On::Graphics);
+        p.tried();
         // A quit now and then in between changes nothing.
         let mut p = read("that");
         assert_eq!(p.best(), Some(On::Graphics));
@@ -113,6 +119,7 @@ mod tests {
         let mut p = read("that");
         assert_eq!((p.best(), p.graphics_end_it()), (Some(On::Graphics), false));
         p.trying();
+        // The second time: it only ends them if fscd ends.
         p.tried();
         assert!(!read("that").graphics_end_it());
         std::fs::remove_file(&file).unwrap();
