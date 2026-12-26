@@ -16,6 +16,10 @@ on:
         description: "Windows: also have Setup install each agent, and check that it answers"
         type: boolean
         default: false
+      voice:
+        description: "macOS and Windows: also have a Supertonic voice speak, on the graphics if there are any (downloads 400 MB)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -80,7 +84,7 @@ jobs:
           # whisper.cpp's shader generator can drop shaders and fail the link
           # (see package.yml): on that failure only, rebuild whisper with every
           # glslc run one at a time.
-          run() { cargo test --release --workspace --locked 2>&1 | tee "$RUNNER_TEMP/test.log"; return "${PIPESTATUS[0]}"; }
+          run() { cargo test --release --workspace --locked --features fsc-app/voice-gpu 2>&1 | tee "$RUNNER_TEMP/test.log"; return "${PIPESTATUS[0]}"; }
           if ! run; then
             grep -qE "undefined (reference to|symbol).*_cm1" "$RUNNER_TEMP/test.log" || exit 1
             echo "::warning::whisper.cpp shaders went missing; rebuilding them one at a time"
@@ -92,7 +96,7 @@ jobs:
           fi
 
       - name: Clippy
-        run: cargo clippy --release --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --release --workspace --all-targets --locked --features fsc-app/voice-gpu -- -D warnings
 
   # Security advisories, the dependencies' licences and their sources
   # (deny.toml). A new advisory can fail this with no change here.
@@ -148,10 +152,14 @@ jobs:
           key: any-cpu
 
       - name: Build
-        run: cargo build --release --workspace --locked
+        run: cargo build --release --workspace --locked --features fsc-app/voice-gpu
 
       - name: Test
-        run: cargo test --release --workspace --locked --no-fail-fast
+        run: cargo test --release --workspace --locked --features fsc-app/voice-gpu --no-fail-fast
+
+      - name: Supertonic speaks
+        if: inputs.voice
+        run: cargo test --release --workspace --locked --features fsc-app/voice-gpu -- --ignored --nocapture supertonic_speed
 
       - name: App
         run: packaging/macos/build-app.sh "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)-ci" "$RUNNER_TEMP/app"
@@ -274,7 +282,7 @@ jobs:
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
           CMAKE_GENERATOR: Ninja
-        run: cargo build --release --workspace --locked
+        run: cargo build --release --workspace --locked --features fsc-app/voice-gpu
 
       - name: Test
         # PowerShell, not Git Bash: there Git's own `link` (coreutils)
@@ -283,7 +291,15 @@ jobs:
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
           CMAKE_GENERATOR: Ninja
-        run: cargo test --release --workspace --locked --no-fail-fast
+        run: cargo test --release --workspace --locked --features fsc-app/voice-gpu --no-fail-fast
+
+      - name: Supertonic speaks
+        if: inputs.voice
+        shell: pwsh
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+          CMAKE_GENERATOR: Ninja
+        run: cargo test --release --workspace --locked --features fsc-app/voice-gpu -- --ignored --nocapture supertonic_speed
 
       # The app folder, zipped, after it has started and drawn its popup; and
       # the installer, after it has installed and uninstalled it.

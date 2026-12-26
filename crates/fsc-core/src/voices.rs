@@ -18,7 +18,8 @@ pub struct VoiceInfo {
     pub mb: u32,
     /// What its licence limits it to, for the menu ("non-commercial",
     /// "research only", "licence unclear"); empty if it's free for any use
-    /// (with credit, for some). THIRD-PARTY.md has each one's.
+    /// (with credit, for some), or nearly: Supertonic's bans a few, such as
+    /// passing for someone. THIRD-PARTY.md has each one's.
     pub terms: &'static str,
 }
 

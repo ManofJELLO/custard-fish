@@ -275,8 +275,11 @@ Alan (Piper) makes it 39 times as fast in 130 MB of memory; Supertonic takes 400
   Direct3D 12 or Metal). Under 8 times as fast, it times the CPU too, and stays with the
   graphics unless the CPU is over 1.5 times quicker, as whisper and the agent need the CPU.
   If the graphics fail while it's speaking, it says the sentence again on the CPU. Not yet
-  tried on graphics built into a processor. It needs a build with `--features voice-gpu`,
-  and on Linux libwebgpu_dawn.so beside fscd; no package has either yet.
+  tried on graphics built into a processor. What was found is
+  kept in voice-place.json until the next version or `fsc analyze`. If fscd ends twice
+  while trying the graphics, it leaves them alone (`voice_place.rs`). It needs a build with
+  `--features fsc-app/voice-gpu` and Dawn's library beside fscd, which all packages have but
+  Nix's. `gh workflow run ci.yml -f voice=true` has it speak on GitHub's Macs and Windows.
 - **Every core:** `quick.rs` changes the models as they're loaded, or they'd use only two.
 - **Steps:** 8, or 5 when 8 wouldn't be done in time. Whisper heard 1.5% of the letters
   wrong with 8, 1.6% with 5 and 38% with 3.

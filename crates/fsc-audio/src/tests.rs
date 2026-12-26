@@ -1802,6 +1802,11 @@ fn supertonic_speed() {
         let after: Vec<&str> = stat.rsplit(')').next().unwrap_or("").split_whitespace().collect();
         [11, 12].iter().filter_map(|i| after.get(*i)?.parse::<f32>().ok()).sum::<f32>() / 100.0
     };
+    for m in models::voice_files("en-F5-supertonic").iter().filter(|m| !m.path.exists()) {
+        models::download(m, |_, _| {}).unwrap();
+    }
+    assert!(models::voice_ready("en-F5-supertonic"));
+    let mut said: Option<Vec<f32>> = None;
     for gpu in [true, false] {
         if std::env::var("FSC_TEST_ON").is_ok_and(|on| (on == "gpu") != gpu) {
             continue;
@@ -1825,5 +1830,14 @@ fn supertonic_speed() {
             println!("{on:?} go {go}: starts after {:.2}s, {secs:.1}s of speech in {all:.2}s ({:.1}x), {parts} parts, longest pause {dry:.2}s, {:.2}s of processor time", first.unwrap(), secs / all, cores() - busy);
         }
         println!("{on:?}: loaded in {loaded:.1?}, {} MB more memory", used().saturating_sub(before));
+        // Both make the same of the same noise.
+        let pcm = tts.synth("The newest is the report from last Thursday.").unwrap();
+        assert!((1.5..5.0).contains(&(pcm.len() as f32 / 44_100.0)), "{} samples", pcm.len());
+        if let Some(other) = &said {
+            let off = pcm.iter().zip(other).map(|(a, b)| (a - b).powi(2)).sum::<f32>().sqrt() / pcm.iter().map(|a| a * a).sum::<f32>().sqrt();
+            println!("off by {off:.4}");
+            assert!(off < 0.3, "the graphics and the CPU say it differently: {off}");
+        }
+        said = Some(pcm);
     }
 }

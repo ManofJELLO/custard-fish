@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 use fsc_core::models;
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use unicode_normalization::UnicodeNormalization;
 
@@ -59,7 +59,7 @@ impl Numbers {
 }
 
 /// What does the two big models' work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum On {
     Graphics,
     Cpu,
@@ -77,7 +77,8 @@ pub type Loader = Box<dyn Fn(&Path, On) -> Result<Session> + Send>;
 pub struct Supertonic {
     duration: Session,
     text: Session,
-    big: Big,
+    /// `None` only if the others couldn't be loaded in their place.
+    big: Option<Big>,
     pub on: On,
     session: Loader,
     pub options: RunOptions,
@@ -104,7 +105,7 @@ impl Supertonic {
             // Next to no work: quickest where the text is.
             duration: session(&models::supertonic_path("duration_predictor.onnx"), On::Cpu)?,
             text: session(&models::supertonic_path("text_encoder.onnx"), On::Cpu)?,
-            big: big(&session, on)?,
+            big: Some(big(&session, on)?),
             on,
             session,
             options,
@@ -117,8 +118,10 @@ impl Supertonic {
 
     /// Have the other do the work from now on.
     pub fn change(&mut self, on: On) -> Result<()> {
-        self.big = big(&self.session, on)?;
+        // Those in use go first, for their memory.
+        self.big = None;
         self.on = on;
+        self.big = Some(big(&self.session, on)?);
         Ok(())
     }
 
@@ -140,6 +143,7 @@ impl Supertonic {
 
     fn try_say(&mut self, text: &str, rate: f32, hurry: bool) -> Result<Vec<f32>> {
         let steps = if hurry { FEWER_STEPS } else { STEPS };
+        let Some(big) = self.big.as_mut() else { bail!("the voice couldn't be loaded") };
         let text = readable(text, self.lang);
         if !text.chars().any(char::is_alphanumeric) {
             return Ok(Vec::new());
@@ -169,7 +173,7 @@ impl Supertonic {
         let total = Tensor::from_array(([1usize], vec![steps as f32]))?;
         let mut speech = noise(&text, CHANNELS * columns);
         for step in 0..steps {
-            let out = self.big.steps_on.run_with_options(
+            let out = big.steps_on.run_with_options(
                 ort::inputs![
                     "noisy_latent" => Tensor::from_array((shape, speech))?,
                     "text_emb" => &words,
@@ -183,7 +187,7 @@ impl Supertonic {
             )?;
             speech = out[0].try_extract_tensor::<f32>()?.1.to_vec();
         }
-        let out = self.big.sound.run_with_options(ort::inputs!["latent" => Tensor::from_array((shape, speech))?], &self.options)?;
+        let out = big.sound.run_with_options(ort::inputs!["latent" => Tensor::from_array((shape, speech))?], &self.options)?;
         let (_, pcm) = out[0].try_extract_tensor::<f32>()?;
         Ok(trimmed(&pcm[..samples.min(pcm.len())]).iter().map(|s| louder(*s)).collect())
     }

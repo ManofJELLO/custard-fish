@@ -39,6 +39,7 @@ mod supertonic;
 mod tts;
 mod turn;
 mod vad;
+mod voice_place;
 mod wake;
 
 use std::collections::VecDeque;
@@ -439,6 +440,11 @@ fn speeds_file() -> Option<std::path::PathBuf> {
     fsc_core::paths::state_dir().map(|d| d.join("speech-speeds.json"))
 }
 
+/// Where Supertonic's voices run best here (`voice_place`).
+fn voice_place_file() -> Option<std::path::PathBuf> {
+    fsc_core::paths::state_dir().map(|d| d.join("voice-place.json"))
+}
+
 /// A voice, how many times as fast as it's said it makes speech, and how long
 /// it took to load.
 type LoadedVoice = (Voice, f32, Duration);
@@ -807,6 +813,13 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         };
         self.analyzing = None;
         self.busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        // Where the voice runs best is found out afresh too.
+        if fsc_core::voices::supertonic(&self.voice).is_some() {
+            if let Some(file) = voice_place_file() {
+                let _ = std::fs::remove_file(file);
+            }
+            self.load_voice();
+        }
         match found {
             Ok(stt) => {
                 eprintln!("fsc: analyzed: speech is heard with {}, on the {}", stt.model, if stt.on_gpu() { "GPU" } else { "CPU" });
@@ -861,7 +874,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                 std::thread::sleep(Duration::from_millis(50));
             }
             let t0 = Instant::now();
-            let tts = Tts::load(&env, &voice, rate, gpu)?;
+            let tts = Tts::load_knowing(&env, &voice, rate, gpu, voice_place_file().as_deref())?;
             let speed = tts.speed();
             if let Some(on) = tts.on() {
                 eprintln!("fsc: the voice runs on the {}", if on == supertonic::On::Graphics { "graphics" } else { "CPU" });

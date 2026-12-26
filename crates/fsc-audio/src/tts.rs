@@ -11,6 +11,7 @@
 
 use crate::supertonic::{self, On, Supertonic};
 use crate::quick;
+use crate::voice_place::Place;
 use anyhow::{Context, Result, anyhow};
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
@@ -298,6 +299,13 @@ fn for_cpu(env: &ort::environment::Environment) -> Result<ort::session::builder:
 impl Tts {
     /// The voice of that name, from its files. `gpu`: it may use the graphics.
     pub fn load(env: &ort::environment::Environment, name: &str, rate: f32, gpu: bool) -> Result<Self> {
+        Self::load_knowing(env, name, rate, gpu, None)
+    }
+
+    /// `load`, going by what `file` says of this PC, and keeping there what's
+    /// found out (`Place`).
+    pub fn load_knowing(env: &ort::environment::Environment, name: &str, rate: f32, gpu: bool, file: Option<&Path>) -> Result<Self> {
+        let mut place = Place::read(file);
         let engine = match fsc_core::voices::supertonic(name) {
             Some((lang, style)) => {
                 let load = |on| {
@@ -305,7 +313,18 @@ impl Tts {
                     let one = move |m: &Path, on| big_session(&env, m, on);
                     anyhow::Ok(Engine::Supertonic(Box::new(Supertonic::load(Box::new(one), on, give_back()?, lang, style)?)))
                 };
-                let graphics = if gpu { load(On::Graphics) } else { Err(anyhow!("voice.gpu is off")) };
+                let graphics = if !gpu {
+                    Err(anyhow!("voice.gpu is off"))
+                } else if !cfg!(feature = "voice-gpu") {
+                    Err(anyhow!("fscd was built without the graphics for it"))
+                } else if place.graphics_end_it() {
+                    Err(anyhow!("fscd ended each time it tried the graphics"))
+                } else if place.best() == Some(On::Cpu) {
+                    Err(anyhow!("that was quicker here"))
+                } else {
+                    place.trying();
+                    load(On::Graphics)
+                };
                 match graphics {
                     Ok(engine) => engine,
                     Err(e) => {
@@ -323,8 +342,27 @@ impl Tts {
             *tts.engine.options() = RunOptions::new()?;
         }
         tts.time()?;
-        if tts.on() == Some(On::Graphics) && tts.speed() < PLENTY {
-            tts.compare()?;
+        if tts.on() == Some(On::Graphics) {
+            // They were fine once: slow now is a game, say, unless it can't
+            // keep up at all.
+            let known = place.best() == Some(On::Graphics);
+            if tts.speed() >= if known { KEEPS_UP } else { PLENTY } {
+                place.found(On::Graphics);
+            } else {
+                tts.compare()?;
+                match tts.on() {
+                    Some(best) if !known => place.found(best),
+                    _ => place.tried(),
+                }
+            }
+        } else if tts.on() == Some(On::Cpu) && gpu && cfg!(feature = "voice-gpu") && !place.graphics_end_it() {
+            // The graphics couldn't be loaded, or failed at once. If they
+            // were fine once, they may be again.
+            match place.best() {
+                None => place.found(On::Cpu),
+                Some(On::Graphics) => place.tried(),
+                Some(On::Cpu) => {}
+            }
         }
         Ok(tts)
     }

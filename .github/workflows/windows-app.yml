@@ -102,7 +102,7 @@ jobs:
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
           CMAKE_GENERATOR: Ninja
-        run: cargo build --release --workspace --locked
+        run: cargo build --release --workspace --locked --features fsc-app/voice-gpu
 
       - name: App
         shell: pwsh

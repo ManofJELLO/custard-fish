@@ -49,7 +49,7 @@ you spoke, reads the reply aloud.
 
 ## What you need
 
-- **A Mac with Apple Silicon** (M1 or newer) on macOS 13 Ventura or later, with
+- **A Mac with Apple Silicon** (M1 or newer) on macOS 13.4 Ventura or later, with
   [Homebrew](https://brew.sh). Speech recognition runs on the Mac's GPU.
 - **Or Linux on a Wayland desktop:** GNOME, KDE Plasma, COSMIC, Hyprland, Sway or niri
   (see [Desktops](#desktops)). It doesn't run on X11. Packages are for Arch Linux and

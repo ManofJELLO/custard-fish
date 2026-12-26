@@ -20,7 +20,7 @@
     <key>CFBundleVersion</key>
     <string>@VERSION@</string>
     <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
+    <string>13.4</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.productivity</string>
     <!-- In the menu bar only: no Dock icon, no app menu. -->
