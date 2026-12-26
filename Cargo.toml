@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/fsc-core", "crates/fsc-audio", "crates/fsc-app", "crates/fsc-cli"]
+members = ["crates/fsc-core", "crates/fsc-audio", "crates/fsc-app", "crates/fsc-cli", "crates/fsc-phone"]
 
 [workspace.package]
 version = "0.36.0"

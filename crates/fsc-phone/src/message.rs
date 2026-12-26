@@ -1,0 +1,96 @@
+//! What the two say to each other: one JSON object a line, both ways, on a
+//! single stream that stays open.
+
+use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+/// Longer than any line should be: one longer ends the connection, rather
+/// than fill the memory.
+const MAX_LINE: u64 = 256 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "say", rename_all = "snake_case")]
+pub enum FromPhone {
+    /// Always first. `secret`: the code's, the first time only.
+    Hello { secret: Option<String>, name: String },
+    Ask { id: u64, text: String },
+    /// Stop answering.
+    Stop,
+    /// Answered with `Pong`, to time the way there and back.
+    Ping { id: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "say", rename_all = "snake_case")]
+pub enum FromComputer {
+    /// The answer to `Hello`: which computer this is.
+    Welcome { name: String },
+    /// Not a phone it knows.
+    Refused,
+    /// More of the answer to `id`.
+    Text { id: u64, text: String },
+    /// That was all of it. `error`: why there's no (more) answer.
+    Done { id: u64, error: Option<String> },
+    Pong { id: u64 },
+}
+
+pub async fn write<T: Serialize>(to: &mut (impl AsyncWrite + Unpin), message: &T) -> Result<()> {
+    let mut line = serde_json::to_vec(message)?;
+    line.push(b'\n');
+    to.write_all(&line).await?;
+    to.flush().await?;
+    Ok(())
+}
+
+/// The next message, or `None` at the end. One this version doesn't know is
+/// skipped, so that a newer app can say more.
+pub async fn read<T: DeserializeOwned>(from: &mut (impl AsyncBufRead + Unpin)) -> Result<Option<T>> {
+    loop {
+        let mut line = Vec::new();
+        if (&mut *from).take(MAX_LINE).read_until(b'\n', &mut line).await? == 0 {
+            return Ok(None);
+        }
+        if line.last() != Some(&b'\n') {
+            bail!("a line was cut short, or too long");
+        }
+        if let Ok(message) = serde_json::from_slice(&line) {
+            return Ok(Some(message));
+        }
+        // Not JSON at all: this isn't our protocol.
+        serde_json::from_slice::<serde::de::IgnoredAny>(&line)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn messages_read_back() {
+        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into() }];
+        let mut wire = Vec::new();
+        for m in &said {
+            write(&mut wire, m).await.unwrap();
+        }
+        let mut from = &wire[..];
+        for m in &said {
+            assert_eq!(read::<FromPhone>(&mut from).await.unwrap().as_ref(), Some(m));
+        }
+        assert_eq!(read::<FromPhone>(&mut from).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_message_is_skipped() {
+        let mut from = &b"{\"say\":\"dance\"}\n{\"say\":\"stop\"}\n"[..];
+        assert_eq!(read::<FromPhone>(&mut from).await.unwrap(), Some(FromPhone::Stop));
+    }
+
+    #[tokio::test]
+    async fn what_isnt_ours_ends_it() {
+        assert!(read::<FromPhone>(&mut &b"GET / HTTP/1.1\n"[..]).await.is_err());
+        assert!(read::<FromPhone>(&mut &b"{\"say\":\"stop\"}"[..]).await.is_err());
+        let long = vec![b'a'; MAX_LINE as usize + 10];
+        assert!(read::<FromPhone>(&mut &long[..]).await.is_err());
+    }
+}

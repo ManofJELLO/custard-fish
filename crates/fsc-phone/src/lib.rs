@@ -1,0 +1,38 @@
+//! The link between the phone app and the computer: what they say to each
+//! other (`message`), the code that pairs them (`code`), and the phone's end
+//! of the connection (`phone`), which the app calls from Kotlin.
+//!
+//! The connection is iroh's: QUIC, encrypted, and dialled by the computer's
+//! public key, so it needs no address, open port or VPN. It goes directly
+//! where it can, otherwise through a relay, which can't read it.
+
+pub mod code;
+pub mod message;
+pub mod phone;
+
+/// The protocol's name and version. A phone and a computer that don't share
+/// one can't connect.
+pub const ALPN: &[u8] = b"custard-fish/phone/0";
+
+uniffi::setup_scaffolding!();
+
+/// Hands iroh the app's context, for the phone's DNS servers. Called once,
+/// before `Phone` is made (`Native.kt`).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_manofjello_custardfish_Native_init<'l>(
+    mut env: jni::EnvUnowned<'l>,
+    _class: jni::objects::JClass<'l>,
+    context: jni::objects::JObject<'l>,
+) {
+    env.with_env(|env| -> jni::errors::Result<()> {
+        let vm = env.get_java_vm()?;
+        let context = env.new_global_ref(&context)?;
+        // SAFETY: the VM outlives the process, and the reference is never
+        // dropped.
+        unsafe { iroh::dns::install_android_jni_context(vm.get_raw().cast(), context.as_raw().cast()) };
+        std::mem::forget(context);
+        Ok(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
+}

@@ -1692,3 +1692,59 @@ fn our_own_words_are_left_out_of_what_was_said_over_them() {
     assert_eq!(without_ours("Je vérifie. Quelle heure est-il ?", "Je vérifie.", "fr"), "Quelle heure est-il ?");
     assert_eq!(without_ours("我查一下。现在几点？", "我查一下。", "zh"), "现在几点？");
 }
+
+/// Questions said by the voices, for the phone's own speech recognition to
+/// hear, and what whisper makes of the same recordings (docs/PHONE.md).
+/// `FSC_CLIPS=DIR cargo test -p fsc-audio --release -- --ignored phone_clips_`
+#[test]
+#[ignore]
+fn phone_clips_said() {
+    const SAID: [&str; 12] = [
+        "What's the weather like tomorrow afternoon?",
+        "Set a timer for twenty five minutes.",
+        "Remind me to call the dentist at half past nine on Thursday.",
+        "What did the last commit in the custard fish repository change?",
+        "Open Firefox and look up train times to Edinburgh.",
+        "Is the nightly backup finished, and did it report any errors?",
+        "How much is three hundred and forty euros in Canadian dollars?",
+        "Send Marcus a message saying I'm running ten minutes late.",
+        "Why does my Python script say module not found?",
+        "Turn the music down a little and skip this song.",
+        "Which of my downloads are bigger than two gigabytes?",
+        "Yes, go ahead.",
+    ];
+    let dir = std::path::PathBuf::from(std::env::var("FSC_CLIPS").unwrap());
+    let env = test_env();
+    let mut list = String::new();
+    for voice in ["en_GB-alan-medium", "en_GB-cori-high", "en_US-kristin-medium", "en_US-ryan-high", "en_US-lessac-high"] {
+        let mut tts = Tts::load(env, &models::piper_path(voice), &models::piper_config_path(voice), 1.0).unwrap();
+        for (i, said) in SAID.iter().enumerate() {
+            let mut out = vec![0.0; MIC_RATE as usize / 2];
+            io::Resampler::new(tts.sample_rate(), MIC_RATE).push(&tts.synth(said).unwrap(), &mut out);
+            out.extend(vec![0.0; MIC_RATE as usize * 3 / 2]);
+            let bytes: Vec<u8> = out.iter().flat_map(|s| ((s * 32767.0) as i16).to_le_bytes()).collect();
+            let name = format!("{:02}-{}", i + 1, &voice[6..voice.rfind('-').unwrap()]);
+            std::fs::write(dir.join(format!("{name}-clean.pcm")), bytes).unwrap();
+            list.push_str(&format!("{name}\t{said}\n"));
+        }
+    }
+    std::fs::write(dir.join("said.txt"), list).unwrap();
+}
+
+#[test]
+#[ignore]
+fn phone_clips_heard() {
+    let dir = std::path::PathBuf::from(std::env::var("FSC_CLIPS").unwrap());
+    let stt = load_stt(&test_cfg());
+    let mut clips: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pcm")).collect();
+    clips.sort();
+    let mut heard = String::new();
+    for clip in clips {
+        let pcm: Vec<f32> = std::fs::read(&clip).unwrap().chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+        let t = Instant::now();
+        let text = stt.transcribe(&pcm).unwrap();
+        heard.push_str(&format!("{}\t{}\t{text}\n", clip.file_stem().unwrap().display(), t.elapsed().as_millis()));
+    }
+    let model = std::env::var("FSC_TEST_MODEL").unwrap_or("usual".into());
+    std::fs::write(dir.join(format!("whisper-{model}.txt")), heard).unwrap();
+}
