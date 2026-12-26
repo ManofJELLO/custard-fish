@@ -28,6 +28,11 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rustc-link-lib=dwmapi");
     }
+    // The voice's way to the graphics is a library of its own on Linux: beside
+    // fscd in a build folder, with the CPU code when installed.
+    if std::env::var_os("CARGO_FEATURE_VOICE_GPU").is_some() && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,$ORIGIN:$ORIGIN/../lib/custard-fish");
+    }
     let module = QmlModule::new("dev.fsc.app")
         // The style's numbers, for every shape (a QML singleton).
         .qml_file(QmlFile::from("qml/Look.qml").singleton(true))

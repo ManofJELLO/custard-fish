@@ -9,7 +9,8 @@
 //! `Voice` runs it on a thread of its own, ahead of the speaker: a slow PC
 //! takes seconds over a long sentence.
 
-use crate::supertonic::{self, Supertonic};
+use crate::supertonic::{self, On, Supertonic};
+use crate::quick;
 use anyhow::{Context, Result, anyhow};
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
@@ -51,7 +52,11 @@ struct Inference {
 pub struct Tts {
     engine: Engine,
     rate: f32,
+    /// In as little work as the engine can do it with (`Engine::unhurried`).
     pace: Pace,
+    /// What Supertonic said lately that's short, for the next time: "Let me
+    /// check" should start at once. The newest is last.
+    said: Vec<(String, f32, Vec<f32>)>,
 }
 
 enum Engine {
@@ -183,9 +188,19 @@ pub(crate) fn is_short_for(text: &str) -> bool {
     initial || ["Mr", "Mrs", "Ms", "Dr", "Prof", "St", "Mt", "Sr", "Sra", "Jr", "Hr", "Fr"].contains(&word)
 }
 
-/// Making speech this many times as fast as it's said leaves room for whisper
-/// and the rest; slower than that, Supertonic takes fewer steps.
-const KEEPS_UP: f32 = 3.0;
+/// Making speech this many times as fast as it's said is plenty: there's no
+/// need to look whether the CPU would be quicker than the graphics.
+const PLENTY: f32 = 8.0;
+/// The graphics do the work even if the CPU would be this much quicker at it:
+/// whisper, the wake phrase and the agent need the CPU while a reply is said,
+/// and this takes 14 times as much of it without them (2026-12-26).
+const WORTH_THE_CPU: f32 = 1.5;
+/// Slower than this, and a reply would stop now and then.
+const KEEPS_UP: f32 = 1.5;
+/// Of what Supertonic says, this many short things are kept, each no longer
+/// than this many letters.
+const KEPT: usize = 12;
+const KEPT_LETTERS: usize = 40;
 /// A sentence that's ready within this many seconds is made whole.
 const SOON: f32 = 0.4;
 /// The least of a sentence said on its own, in phonemes (about a second's
@@ -238,39 +253,112 @@ fn give_back() -> Result<RunOptions> {
 }
 
 /// A model from its file, for the CPU.
-fn session(env: &ort::environment::Environment, model: &Path, threads: usize) -> Result<Session> {
+fn session(env: &ort::environment::Environment, model: &Path) -> Result<Session> {
+    for_cpu(env)?.commit_from_file(model).with_context(|| format!("loading {}", model.display()))
+}
+
+/// One of Supertonic's, for the graphics or the CPU.
+fn big_session(env: &ort::environment::Environment, model: &Path, on: On) -> Result<Session> {
+    let loading = || format!("loading {}", model.display());
+    if on == On::Graphics {
+        #[cfg(not(feature = "voice-gpu"))]
+        return Err(anyhow!("built without the graphics for it")).with_context(loading);
+        #[cfg(feature = "voice-gpu")]
+        return Session::builder(env)?
+            .with_intra_threads(1)
+            .map_err(|e| anyhow!("{e}"))?
+            .with_execution_providers([ort::ep::WebGPU::default().build().error_on_failure()])
+            .map_err(|e| anyhow!("{e}"))?
+            .commit_from_file(model)
+            .with_context(loading);
+    }
+    let quick = std::fs::read(model).map_err(Into::into).and_then(|m| quick::for_every_core(&m)).and_then(|m| {
+        // Threads that wait without spinning: as quick on an idle PC, and on
+        // one with a build running it goes on at 2.8 times as fast as it's
+        // said where it came nearly to a stop (2026-12-26, 4 cores).
+        let quiet = for_cpu(env)?.with_config_entry("session.intra_op.allow_spinning", "0").map_err(|e| anyhow!("{e}"))?;
+        Ok({ quiet }.commit_from_memory(&m)?)
+    });
+    quick.or_else(|e| {
+        eprintln!("fsc: {} as it is, which is slower: {e:#}", model.display());
+        session(env, model)
+    })
+}
+
+fn for_cpu(env: &ort::environment::Environment) -> Result<ort::session::builder::SessionBuilder> {
     Session::builder(env)?
         // On the CPU, everywhere. ONNX Runtime's own pick would be Core ML on
         // macOS, which crashes running these models (and they're small).
         .with_auto_device(ort::session::builder::AutoDevicePolicy::PreferCPU)
         .map_err(|e| anyhow::anyhow!("{e}"))?
-        .with_intra_threads(threads)
-        .map_err(|e| anyhow::anyhow!("{e}"))?
-        .commit_from_file(model)
-        .with_context(|| format!("loading {}", model.display()))
+        .with_intra_threads(crate::cpu::speech_threads())
+        .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
 impl Tts {
-    /// The voice of that name, from its files.
-    pub fn load(env: &ort::environment::Environment, name: &str, rate: f32) -> Result<Self> {
+    /// The voice of that name, from its files. `gpu`: it may use the graphics.
+    pub fn load(env: &ort::environment::Environment, name: &str, rate: f32, gpu: bool) -> Result<Self> {
         let engine = match fsc_core::voices::supertonic(name) {
-            Some((lang, style)) => Engine::Supertonic(Box::new(Supertonic::load(|m| session(env, m, crate::cpu::speech_threads().min(supertonic::THREADS)), give_back()?, models::supertonic_path, lang, style)?)),
+            Some((lang, style)) => {
+                let load = |on| {
+                    let env = env.clone();
+                    let one = move |m: &Path, on| big_session(&env, m, on);
+                    anyhow::Ok(Engine::Supertonic(Box::new(Supertonic::load(Box::new(one), on, give_back()?, lang, style)?)))
+                };
+                let graphics = if gpu { load(On::Graphics) } else { Err(anyhow!("voice.gpu is off")) };
+                match graphics {
+                    Ok(engine) => engine,
+                    Err(e) => {
+                        eprintln!("fsc: the voice runs on the CPU: {e:#}");
+                        load(On::Cpu)?
+                    }
+                }
+            }
             None => Engine::Piper(Box::new(Piper::load(env, &models::piper_path(name), &models::piper_config_path(name))?)),
         };
-        let mut tts = Self { engine, rate: rate.clamp(0.5, 2.0), pace: Pace { work: 0.0, speech: 0.0 } };
+        let mut tts = Self { engine, rate: rate.clamp(0.5, 2.0), pace: Pace { work: 0.0, speech: 0.0 }, said: Vec::new() };
         // A runtime without such memory to give back refuses to run.
         if let Err(e) = tts.synth("One.") {
             eprintln!("fsc: the voice keeps the memory it works in: {e:#}");
             *tts.engine.options() = RunOptions::new()?;
         }
         tts.time()?;
-        if let Engine::Supertonic(s) = &mut tts.engine
-            && tts.pace.speech < tts.pace.work * KEEPS_UP
-        {
-            s.steps = supertonic::FEWER_STEPS;
-            tts.time()?;
+        if tts.on() == Some(On::Graphics) && tts.speed() < PLENTY {
+            tts.compare()?;
         }
         Ok(tts)
+    }
+
+    /// Slow graphics, such as those built into a laptop's processor: is the
+    /// CPU better?
+    fn compare(&mut self) -> Result<()> {
+        let (graphics, pace) = (self.speed(), self.pace);
+        self.change(On::Cpu)?;
+        self.time()?;
+        let cpu = self.speed();
+        // Too slow to keep up is worth nothing.
+        let stay = graphics * WORTH_THE_CPU >= cpu && (graphics > KEEPS_UP || graphics >= cpu);
+        eprintln!("fsc: the voice on the graphics: {graphics:.1} times as fast as it's said, on the CPU: {cpu:.1}; it runs on the {}", if stay { "graphics" } else { "CPU" });
+        if stay {
+            self.change(On::Graphics)?;
+            self.pace = pace;
+        }
+        Ok(())
+    }
+
+    fn change(&mut self, on: On) -> Result<()> {
+        if let Engine::Supertonic(s) = &mut self.engine {
+            s.change(on)?;
+        }
+        Ok(())
+    }
+
+    /// What does the work, for a voice that has the choice.
+    pub fn on(&self) -> Option<On> {
+        match &self.engine {
+            Engine::Piper(_) => None,
+            Engine::Supertonic(s) => Some(s.on),
+        }
     }
 
     /// How fast this PC is with it. The first run is slower than the rest;
@@ -278,6 +366,7 @@ impl Tts {
     fn time(&mut self) -> Result<()> {
         for _ in 0..2 {
             self.pace = Pace { work: 0.0, speech: 0.0 };
+            self.said.clear();
             self.synth("One, two, three, four, five, six.")?;
         }
         Ok(())
@@ -285,7 +374,7 @@ impl Tts {
 
     /// Seconds of speech made in a second.
     pub fn speed(&self) -> f32 {
-        self.pace.speech / self.pace.work.max(f32::EPSILON)
+        self.pace.speech / (self.pace.work * self.engine.unhurried()).max(f32::EPSILON)
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -309,7 +398,7 @@ impl Tts {
     /// `synth`, handing over each part as it's made. `buffered`: seconds of
     /// speech still to be played, which is how long there is to make more.
     /// Stops early when `out` returns false.
-    fn synth_parts(&mut self, text: &str, mut buffered: f32, mut out: impl FnMut(Vec<f32>) -> bool) -> Result<()> {
+    pub(crate) fn synth_parts(&mut self, text: &str, mut buffered: f32, mut out: impl FnMut(Vec<f32>) -> bool) -> Result<()> {
         let sentences = self.engine.sentences(text)?;
         let rate = self.sample_rate() as f32;
         let gap = self.sample_rate() as usize / 8;
@@ -317,11 +406,22 @@ impl Tts {
             let (start, rest) = sentence.split_at(cut(&sentence, self.pace, buffered).unwrap_or(0));
             for (part, ends) in [(start, false), (rest, true)] {
                 let t = Instant::now();
-                let (n, mut pcm) = self.engine.say(part, self.rate)?;
-                if pcm.is_empty() {
-                    continue;
-                }
-                self.pace = self.pace.after(n, t.elapsed().as_secs_f32(), pcm.len() as f32 / rate);
+                let mut pcm = match self.again(part) {
+                    Some(pcm) => pcm,
+                    None => {
+                        // 0.7, as in `cut`.
+                        let whole = self.pace.work * self.engine.unhurried() * part.chars().count() as f32 * 2.0;
+                        let hurry = whole > (buffered * 0.7).max(SOON);
+                        let (n, pcm) = self.engine.say(part, self.rate, hurry)?;
+                        if pcm.is_empty() {
+                            continue;
+                        }
+                        let work = t.elapsed().as_secs_f32() / if hurry { 1.0 } else { self.engine.unhurried() };
+                        self.pace = self.pace.after(n, work, pcm.len() as f32 / rate);
+                        self.keep(part, &pcm);
+                        pcm
+                    }
+                };
                 if ends {
                     pcm.resize(pcm.len() + gap, 0.0);
                 }
@@ -332,6 +432,25 @@ impl Tts {
             }
         }
         Ok(())
+    }
+
+    /// It said just this not long ago.
+    fn again(&mut self, part: &str) -> Option<Vec<f32>> {
+        let i = self.said.iter().position(|(text, rate, _)| text == part && *rate == self.rate)?;
+        let kept = self.said.remove(i);
+        self.said.push(kept);
+        self.said.last().map(|(_, _, pcm)| pcm.clone())
+    }
+
+    fn keep(&mut self, part: &str, pcm: &[f32]) {
+        // Piper says everything a little differently each time.
+        if matches!(self.engine, Engine::Piper(_)) || part.chars().count() > KEPT_LETTERS {
+            return;
+        }
+        if self.said.len() == KEPT {
+            self.said.remove(0);
+        }
+        self.said.push((part.to_string(), self.rate, pcm.to_vec()));
     }
 }
 
@@ -353,7 +472,8 @@ impl Engine {
 
     /// A sentence, or part of one, and how much there was to say: two for
     /// each phoneme (it and its pad) or letter.
-    fn say(&mut self, part: &str, rate: f32) -> Result<(usize, Vec<f32>)> {
+    /// `hurry`: with less work, if it can.
+    fn say(&mut self, part: &str, rate: f32, hurry: bool) -> Result<(usize, Vec<f32>)> {
         match self {
             Self::Piper(p) => {
                 let ids = p.to_ids(part);
@@ -361,7 +481,15 @@ impl Engine {
                 Ok((n, if n <= 3 { Vec::new() } else { p.infer(ids, rate)? }))
             }
             Self::Supertonic(_) if part.trim().is_empty() => Ok((0, Vec::new())),
-            Self::Supertonic(s) => Ok((part.chars().count() * 2, s.say(part, rate)?)),
+            Self::Supertonic(s) => Ok((part.chars().count() * 2, s.say(part, rate, hurry)?)),
+        }
+    }
+
+    /// The work it takes without a hurry, for each bit of what it takes with one.
+    fn unhurried(&self) -> f32 {
+        match self {
+            Self::Piper(_) => 1.0,
+            Self::Supertonic(_) => supertonic::ALL_STEPS_TAKE,
         }
     }
 }
@@ -383,7 +511,7 @@ impl Piper {
             })
             .collect();
         split_cedilla(&mut ids);
-        Ok(Self { session: session(env, model, crate::cpu::speech_threads())?, options: give_back()?, voice, ids })
+        Ok(Self { session: session(env, model)?, options: give_back()?, voice, ids })
     }
 
     fn to_ids(&self, phonemes: &str) -> Vec<i64> {
@@ -536,7 +664,7 @@ mod tests {
         };
         let env = ort::init().with_name("fsc-test").build().unwrap();
         let voice = std::env::var("FSC_TEST_VOICE").unwrap_or_else(|_| fsc_core::config::VoiceConfig::default().voice());
-        let mut tts = Tts::load(&env, &voice, 1.0).unwrap();
+        let mut tts = Tts::load(&env, &voice, 1.0, true).unwrap();
         let before = mb();
         for _ in 0..3 {
             tts.synth("It should be dry and bright for most of the day, though it will still feel quite cool in the shade, so dress in layers if you plan to walk around.").unwrap();

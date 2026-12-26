@@ -28,6 +28,7 @@ mod live;
 mod live_text;
 mod near;
 mod numbers;
+mod quick;
 mod report;
 mod speaker;
 mod spectrum;
@@ -851,7 +852,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             eprintln!("fsc: voice {} isn't downloaded", self.voice);
             return;
         }
-        let (voice, rate, busy) = (self.voice.clone(), self.cfg.speech_rate, self.busy.clone());
+        let (voice, rate, gpu, busy) = (self.voice.clone(), self.cfg.speech_rate, self.cfg.gpu, self.busy.clone());
         let load = move || {
             // espeak-ng, which Piper's voices read text with, can't be used by
             // two at once.
@@ -860,8 +861,11 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                 std::thread::sleep(Duration::from_millis(50));
             }
             let t0 = Instant::now();
-            let tts = Tts::load(&env, &voice, rate)?;
+            let tts = Tts::load(&env, &voice, rate, gpu)?;
             let speed = tts.speed();
+            if let Some(on) = tts.on() {
+                eprintln!("fsc: the voice runs on the {}", if on == supertonic::On::Graphics { "graphics" } else { "CPU" });
+            }
             Ok((Voice::start(tts)?, speed, t0.elapsed()))
         };
         self.voice_loading = Some(Later::spawn("fsc-voice-load", load).unwrap_or_else(|e| Later::ready(Err(e.into()))));
@@ -1844,7 +1848,7 @@ pub fn self_test(cfg: &VoiceConfig) -> anyhow::Result<()> {
 
     let t = Instant::now();
     let voice = cfg.voice();
-    let mut tts = Tts::load(&env, &voice, cfg.speech_rate)?;
+    let mut tts = Tts::load(&env, &voice, cfg.speech_rate, cfg.gpu)?;
     println!("voice    loaded in {:.2}s", t.elapsed().as_secs_f32());
 
     let t = Instant::now();

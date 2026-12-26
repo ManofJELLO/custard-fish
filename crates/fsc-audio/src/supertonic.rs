@@ -10,6 +10,7 @@
 //! like speech with each step, and the last turns the result into sound.
 
 use anyhow::{Context, Result, bail};
+use fsc_core::models;
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
 use serde::Deserialize;
@@ -21,13 +22,14 @@ pub const SAMPLE_RATE: u32 = 44_100;
 /// many numbers.
 const COLUMN: usize = 3072;
 const CHANNELS: usize = 144;
-/// Steps from noise to speech: as its makers have it, and for a PC that
-/// can't keep up with that. No fewer: whisper heard 1.5% of the letters wrong
-/// with 8, 1.6% with 5 and 38% with 3 (`supertonic_round_trip`, 2026-12-26).
-pub const STEPS: usize = 8;
-pub const FEWER_STEPS: usize = 5;
-/// More are no quicker (2026-12-26, 8 cores).
-pub const THREADS: usize = 2;
+/// Steps from noise to speech: as its makers have it, and for when there's no
+/// time for that. No fewer: whisper heard 1.5% of the letters wrong with 8,
+/// 1.6% with 5 and 38% with 3 (`supertonic_round_trip`, 2026-12-26).
+const STEPS: usize = 8;
+const FEWER_STEPS: usize = 5;
+/// The work of all the steps, for each bit of the work of the fewer: the rest
+/// of it takes about as long as one step.
+pub const ALL_STEPS_TAKE: f32 = (STEPS + 1) as f32 / (FEWER_STEPS + 1) as f32;
 /// How much faster than it was taught to its makers have it talk.
 const USUAL_SPEED: f32 = 1.05;
 /// It's quieter than Piper's voices by about this.
@@ -56,45 +58,88 @@ impl Numbers {
     }
 }
 
+/// What does the two big models' work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum On {
+    Graphics,
+    Cpu,
+}
+
+/// The two models that do nearly all the work.
+struct Big {
+    steps_on: Session,
+    sound: Session,
+}
+
+/// Loads a model, for the CPU or the graphics.
+pub type Loader = Box<dyn Fn(&Path, On) -> Result<Session> + Send>;
+
 pub struct Supertonic {
     duration: Session,
     text: Session,
-    steps_on: Session,
-    sound: Session,
+    big: Big,
+    pub on: On,
+    session: Loader,
     pub options: RunOptions,
     /// Its number for each letter, by the letter's own; -1 for none.
     letters: Vec<i64>,
     manner: Tensor<f32>,
     timing: Tensor<f32>,
     pub lang: &'static str,
-    pub steps: usize,
+}
+
+fn big(session: &Loader, on: On) -> Result<Big> {
+    let load = |file| session(&models::supertonic_path(file), on);
+    Ok(Big { steps_on: load("vector_estimator.onnx")?, sound: load("vocoder.onnx")? })
 }
 
 impl Supertonic {
-    /// `session` loads a model; `file` says where each is.
-    pub fn load(session: impl Fn(&Path) -> Result<Session>, options: RunOptions, file: impl Fn(&str) -> std::path::PathBuf, lang: &'static str, style: &str) -> Result<Self> {
+    pub fn load(session: Loader, on: On, options: RunOptions, lang: &'static str, style: &str) -> Result<Self> {
         let read = |f: &str| {
-            let path = file(f);
+            let path = models::supertonic_path(f);
             std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
         };
         let style: Style = serde_json::from_str(&read(&format!("{style}.json"))?)?;
         Ok(Self {
-            duration: session(&file("duration_predictor.onnx"))?,
-            text: session(&file("text_encoder.onnx"))?,
-            steps_on: session(&file("vector_estimator.onnx"))?,
-            sound: session(&file("vocoder.onnx"))?,
+            // Next to no work: quickest where the text is.
+            duration: session(&models::supertonic_path("duration_predictor.onnx"), On::Cpu)?,
+            text: session(&models::supertonic_path("text_encoder.onnx"), On::Cpu)?,
+            big: big(&session, on)?,
+            on,
+            session,
             options,
             letters: serde_json::from_str(&read("unicode_indexer.json")?)?,
             manner: style.style_ttl.tensor()?,
             timing: style.style_dp.tensor()?,
             lang,
-            steps: STEPS,
         })
     }
 
-    /// `text` as mono f32 at `SAMPLE_RATE`, `rate` times as fast as usual.
-    /// Nothing when there's nothing to say in it.
-    pub fn say(&mut self, text: &str, rate: f32) -> Result<Vec<f32>> {
+    /// Have the other do the work from now on.
+    pub fn change(&mut self, on: On) -> Result<()> {
+        self.big = big(&self.session, on)?;
+        self.on = on;
+        Ok(())
+    }
+
+    /// `text` as mono f32 at `SAMPLE_RATE`, `rate` times as fast as usual, in
+    /// fewer steps if there's a `hurry`. Nothing when there's nothing to say
+    /// in it.
+    pub fn say(&mut self, text: &str, rate: f32, hurry: bool) -> Result<Vec<f32>> {
+        match self.try_say(text, rate, hurry) {
+            // The graphics can go at any time: a driver that restarts, a
+            // laptop that wakes up, a game that takes all of its memory.
+            Err(e) if self.on == On::Graphics => {
+                eprintln!("fsc: the voice leaves the graphics for the CPU: {e:#}");
+                self.change(On::Cpu)?;
+                self.try_say(text, rate, hurry)
+            }
+            said => said,
+        }
+    }
+
+    fn try_say(&mut self, text: &str, rate: f32, hurry: bool) -> Result<Vec<f32>> {
+        let steps = if hurry { FEWER_STEPS } else { STEPS };
         let text = readable(text, self.lang);
         if !text.chars().any(char::is_alphanumeric) {
             return Ok(Vec::new());
@@ -121,10 +166,10 @@ impl Supertonic {
         };
         let shape = [1usize, CHANNELS, columns];
         let mask = Tensor::from_array(([1usize, 1, columns], vec![1f32; columns]))?;
-        let total = Tensor::from_array(([1usize], vec![self.steps as f32]))?;
+        let total = Tensor::from_array(([1usize], vec![steps as f32]))?;
         let mut speech = noise(&text, CHANNELS * columns);
-        for step in 0..self.steps {
-            let out = self.steps_on.run_with_options(
+        for step in 0..steps {
+            let out = self.big.steps_on.run_with_options(
                 ort::inputs![
                     "noisy_latent" => Tensor::from_array((shape, speech))?,
                     "text_emb" => &words,
@@ -138,7 +183,7 @@ impl Supertonic {
             )?;
             speech = out[0].try_extract_tensor::<f32>()?.1.to_vec();
         }
-        let out = self.sound.run_with_options(ort::inputs!["latent" => Tensor::from_array((shape, speech))?], &self.options)?;
+        let out = self.big.sound.run_with_options(ort::inputs!["latent" => Tensor::from_array((shape, speech))?], &self.options)?;
         let (_, pcm) = out[0].try_extract_tensor::<f32>()?;
         Ok(trimmed(&pcm[..samples.min(pcm.len())]).iter().map(|s| louder(*s)).collect())
     }

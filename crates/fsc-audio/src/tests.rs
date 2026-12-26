@@ -95,7 +95,7 @@ fn supertonic_round_trip() {
             }
         };
         for style in list("FSC_TEST_STYLES", "F1,M1") {
-            let mut tts = Tts::load(env, &format!("{}-{style}-supertonic", l.code), 1.0).unwrap();
+            let mut tts = Tts::load(env, &format!("{}-{style}-supertonic", l.code), 1.0, true).unwrap();
             let (mut bad, mut count) = (0, 0);
             for (i, line) in lines.iter().enumerate() {
                 let pcm = tts.synth(line).unwrap();
@@ -176,7 +176,7 @@ fn languages_round_trip() {
         }
         let voice = l.voice(if l.code == "pt" { "PT" } else { "" });
         fetch(voice);
-        let mut tts = Tts::load(env, voice, 1.0).unwrap();
+        let mut tts = Tts::load(env, voice, 1.0, true).unwrap();
         stt.set_language(l.code);
         let heard = |tts: &mut Tts, text: &str| stt.transcribe(&say(tts, text)).unwrap();
         let sample = heard(&mut tts, l.phrases.sample);
@@ -207,8 +207,8 @@ fn languages_round_trip() {
     if only.as_ref().is_none_or(|o| o.contains("wake")) {
         let de = lang::find("de").unwrap();
         fetch(de.voice(""));
-        let mut alan = Tts::load(env, "en_GB-alan-medium", 1.0).unwrap();
-        let mut thorsten = Tts::load(env, de.voice(""), 1.0).unwrap();
+        let mut alan = Tts::load(env, "en_GB-alan-medium", 1.0, true).unwrap();
+        let mut thorsten = Tts::load(env, de.voice(""), 1.0, true).unwrap();
         stt.set_language("de");
         let mut cfg = base.clone();
         cfg.language = "de".into();
@@ -293,7 +293,7 @@ fn short_window_hears_as_well() {
         for code in ["en", "de", "fr", "es"] {
             let l = lang::LANGUAGES.iter().find(|l| l.code == code).unwrap();
             models::voice_files(l.voice("")).iter().for_each(fetch);
-            let mut tts = Tts::load(env, l.voice(""), 1.0).unwrap();
+            let mut tts = Tts::load(env, l.voice(""), 1.0, true).unwrap();
             stt.set_language(code);
             let mut lines = vec![l.phrases.sample.to_string(), l.question(lang::AskKind::Command, "")];
             lines.push(format!("{}, {}.", l.answers.consent[0], l.answers.always.last().unwrap()));
@@ -383,7 +383,7 @@ fn short_words_over_speech() {
     let stop = std::sync::atomic::AtomicBool::new(false);
     let (mut wrong, mut missed) = (Vec::new(), 0);
     for name in ["en_US-ryan-high", "en_US-kristin-medium", "en_GB-alan-medium", "en_GB-cori-high"] {
-        let mut tts = match Tts::load(env, name, 1.0) {
+        let mut tts = match Tts::load(env, name, 1.0, true) {
             Ok(t) => t,
             Err(e) => {
                 println!("{name}: {e:#}");
@@ -451,7 +451,7 @@ fn commands_over_speech() {
     let bursts: Vec<(String, Vec<f32>)> =
         [0.02, 0.1, 0.3].iter().map(|l| (format!("noise {l}"), noise(MIC_RATE as usize * 4 / 10, *l))).collect();
     for name in ["en_US-ryan-high", "en_US-kristin-medium", "en_GB-alan-medium", "en_GB-cori-high"] {
-        let Ok(mut tts) = Tts::load(env, name, 1.0) else { continue };
+        let Ok(mut tts) = Tts::load(env, name, 1.0, true) else { continue };
         let mut cases: Vec<(String, Option<C>, Vec<f32>)> = Vec::new();
         for (text, c) in words {
             let pcm = tts.synth(text).unwrap();
@@ -491,7 +491,7 @@ fn only_my_voice_wakes_it() {
     let env = test_env();
     let mut vad = Vad::load(env, &models::vad_path()).unwrap();
     let stt = Arc::new(load_stt(&cfg));
-    let voice = |name: &str| Tts::load(env, name, 1.0).unwrap();
+    let voice = |name: &str| Tts::load(env, name, 1.0, true).unwrap();
     let (mut user, mut kristin, mut alan) = (voice("en_US-ryan-high"), voice("en_US-kristin-medium"), voice("en_GB-alan-medium"));
     let say = |tts: &mut Tts, text: &str| {
         let pcm = tts.synth(text).unwrap();
@@ -568,7 +568,7 @@ fn wake_detector_end_to_end() {
     let env = test_env();
     let mut vad = Vad::load(env, &models::vad_path()).unwrap();
     let voice = std::env::var("FSC_TEST_VOICE").unwrap_or_else(|_| cfg.voice());
-    let mut tts = Tts::load(env, &voice, 1.0).unwrap();
+    let mut tts = Tts::load(env, &voice, 1.0, true).unwrap();
     let stt = Arc::new(load_stt(&cfg));
     let say = |tts: &mut Tts, text: &str| {
         let pcm = tts.synth(text).unwrap();
@@ -747,7 +747,7 @@ fn probe_prompt_words() {
     let mut unfinished = vec![0; prompts.len()];
     let mut total = 0;
     for voice in voices.split(',') {
-        let mut tts = Tts::load(env, voice, 1.0).unwrap();
+        let mut tts = Tts::load(env, voice, 1.0, true).unwrap();
         for line in lines {
             let pcm = tts.synth(line).unwrap();
             let mut rs = io::Resampler::new(tts.sample_rate(), MIC_RATE);
@@ -811,7 +811,7 @@ fn probe_trailing_fillers() {
     let (mut trailing, mut done) = (0, 0);
     let (mut p_trailing, mut p_done) = (Vec::new(), Vec::new());
     for voice in voices.split(',') {
-        let mut tts = Tts::load(env, voice, 1.0).unwrap();
+        let mut tts = Tts::load(env, voice, 1.0, true).unwrap();
         let mut say = |text: &str| {
             let pcm = tts.synth(text).unwrap();
             let mut rs = io::Resampler::new(tts.sample_rate(), MIC_RATE);
@@ -914,7 +914,7 @@ fn turn_ends_when_they_sound_done() {
     let run = |vad: &mut Vad, audio: &[f32], spoken: usize, turn: Option<turn::Shared>| run_late(vad, audio, spoken, turn, paced());
     let (mut sooner, mut was) = (Vec::new(), Vec::new());
     for voice in voices.split(',') {
-        let mut tts = Tts::load(env, voice, 1.0).unwrap();
+        let mut tts = Tts::load(env, voice, 1.0, true).unwrap();
         let say = |tts: &mut Tts, text: &str| {
             let pcm = tts.synth(text).unwrap();
             let mut rs = io::Resampler::new(tts.sample_rate(), MIC_RATE);
@@ -1033,7 +1033,7 @@ fn the_phrase_is_heard_without_the_prompt() {
     let cfg = test_cfg();
     let env = test_env();
     let voice = cfg.voice();
-    let mut tts = Tts::load(env, &voice, 1.0).unwrap();
+    let mut tts = Tts::load(env, &voice, 1.0, true).unwrap();
     let stt = load_stt(&cfg);
     let hit = |heard: &str| wake::match_wake_after(heard, &cfg.wake_phrase, wake::Lead::Fillers, "en").is_some();
     let (mut takes, mut spotted, mut unprompted) = (0, 0, 0);
@@ -1090,7 +1090,7 @@ fn wake_phrase_rate() {
     let env = test_env();
     let usual = VoiceConfig::default();
     let voice = usual.voice();
-    let mut tts = Tts::load(env, &voice, 1.0).unwrap();
+    let mut tts = Tts::load(env, &voice, 1.0, true).unwrap();
     let mut clips = Vec::new();
     // FSC's phrase, and the one it had up to 0.31.
     let said = [
@@ -1161,7 +1161,7 @@ fn wake_phrase_rate() {
 fn a_short_pause_hears_the_phrase_as_well() {
     let (cfg, env) = (test_cfg(), test_env());
     let voice = cfg.voice();
-    let mut tts = Tts::load(env, &voice, 1.0).unwrap();
+    let mut tts = Tts::load(env, &voice, 1.0, true).unwrap();
     let mut stt = Stt::load(&models::speech_models(&cfg), "en", cfg.gpu, &cfg.wake_phrase).unwrap();
     stt.set_short_window(Some(stt::LEAST_WINDOW));
     let whole = cfg.end_silence_ms as usize * MIC_RATE as usize / 1000;
@@ -1204,7 +1204,7 @@ fn false_wake_probe() {
     let cfg = test_cfg();
     let env = test_env();
     let voice = cfg.voice();
-    let mut tts = Tts::load(env, &voice, 1.0).unwrap();
+    let mut tts = Tts::load(env, &voice, 1.0, true).unwrap();
     let stt = load_stt(&cfg);
     let say = |tts: &mut Tts, text: &str| {
         let pcm = tts.synth(text).unwrap();
@@ -1394,11 +1394,11 @@ fn onset_needs_a_run_and_tolerates_dips() {
 fn reply_without_pauses() {
     let cfg = test_cfg();
     let voice = cfg.voice();
-    let tts = Tts::load(test_env(), &voice, 1.0).unwrap();
+    let tts = Tts::load(test_env(), &voice, 1.0, true).unwrap();
     eprintln!("{:.1} times as fast as it's said", tts.speed());
     let stt = Arc::new(load_stt(&cfg));
     for listening in [false, true] {
-        let tts = Tts::load(test_env(), &voice, 1.0).unwrap();
+        let tts = Tts::load(test_env(), &voice, 1.0, true).unwrap();
         let player = Player::silent(tts.sample_rate());
         let said = report::say_reply(&cfg, Voice::start(tts).unwrap(), stt.clone(), player, listening);
         eprintln!("listening {listening}: {said:.2?}");
@@ -1783,4 +1783,47 @@ fn our_own_words_are_left_out_of_what_was_said_over_them() {
     assert_eq!(without("...", ours), "");
     assert_eq!(without_ours("Je vérifie. Quelle heure est-il ?", "Je vérifie.", "fr"), "Quelle heure est-il ?");
     assert_eq!(without_ours("我查一下。现在几点？", "我查一下。", "zh"), "现在几点？");
+}
+
+/// How soon Supertonic starts and how fast it goes on, on the graphics and on
+/// the CPU, and what memory it takes. `taskset -c 12,13` for a small PC.
+/// `cargo test -p fsc-audio --release --features voice-gpu -- --ignored --nocapture supertonic_speed`
+#[test]
+#[ignore]
+fn supertonic_speed() {
+    const REPLY: &str = "I looked through the folder, and three files match what you asked for. \
+        The newest is the report from last Thursday, which is in your documents. \
+        The other two are older drafts, so you can probably delete them. \
+        Do you want me to open the report, or should I clean up the drafts first?";
+    let used = || std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmRSS"))?.split_whitespace().nth(1)?.parse::<u64>().ok()).unwrap_or(0) / 1024;
+    // Seconds of processor time so far, over all cores.
+    let cores = || {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+        let after: Vec<&str> = stat.rsplit(')').next().unwrap_or("").split_whitespace().collect();
+        [11, 12].iter().filter_map(|i| after.get(*i)?.parse::<f32>().ok()).sum::<f32>() / 100.0
+    };
+    for gpu in [true, false] {
+        if std::env::var("FSC_TEST_ON").is_ok_and(|on| (on == "gpu") != gpu) {
+            continue;
+        }
+        let (before, t) = (used(), Instant::now());
+        let mut tts = Tts::load(test_env(), "en-F5-supertonic", 1.0, gpu).unwrap();
+        let (on, loaded) = (tts.on().unwrap(), t.elapsed());
+        for go in 0..3 {
+            let (t, busy, mut first, mut secs, mut dry, mut parts) = (Instant::now(), cores(), None, 0.0, 0.0f32, 0);
+            tts.synth_parts(REPLY, 0.0, |pcm| {
+                let now = t.elapsed().as_secs_f32();
+                let start = *first.get_or_insert(now);
+                // Said so far, had it played since the first part came.
+                dry = dry.max(now - start - secs);
+                secs += pcm.len() as f32 / 44_100.0;
+                parts += 1;
+                true
+            })
+            .unwrap();
+            let all = t.elapsed().as_secs_f32();
+            println!("{on:?} go {go}: starts after {:.2}s, {secs:.1}s of speech in {all:.2}s ({:.1}x), {parts} parts, longest pause {dry:.2}s, {:.2}s of processor time", first.unwrap(), secs / all, cores() - busy);
+        }
+        println!("{on:?}: loaded in {loaded:.1?}, {} MB more memory", used().saturating_sub(before));
+    }
 }

@@ -260,16 +260,30 @@ the voice when the language changes. Supertone stopped working on it in Septembe
 files come from their archive; the code that runs them is FSC's own, and there's no way to
 train it further, as neither the means nor the recordings were released.
 
-Measured 2026-12-26 on a Ryzen 7 5800XT, beside Alan (Piper):
+Measured 2026-12-26 on a Ryzen 7 5800XT with a Radeon RX 9060 XT, a reply of 15 seconds
+(`supertonic_speed`):
 
-| | Supertonic | Alan |
-|---|---|---|
-| Speech made, against the time it takes to say | about 5 times as fast | 39 times |
-| Memory | 470 MB | 130 MB |
+| | Starts after | Speech made, against the time it takes to say | Processor time |
+|---|---|---|---|
+| Graphics | 0.13 s | 28 times as fast | 0.4 s |
+| CPU, 4 threads | 0.30 s | 9 times | 5.6 s |
+| CPU, one core of it | 0.34 s | 5 times | 4.8 s |
 
-- **Steps:** 8, or 5 on a PC that makes speech less than 3 times as fast as it's said
-  (`KEEPS_UP`). Whisper heard 1.5% of the letters wrong with 8, 1.6% with 5 and 38% with 3.
-- **Threads:** 2. More are no quicker.
+Alan (Piper) makes it 39 times as fast in 130 MB of memory; Supertonic takes 400 to 500.
+
+- **Graphics or CPU:** `Tts::load` times the graphics (ONNX Runtime's WebGPU: Vulkan,
+  Direct3D 12 or Metal). Under 8 times as fast, it times the CPU too, and stays with the
+  graphics unless the CPU is over 1.5 times quicker, as whisper and the agent need the CPU.
+  If the graphics fail while it's speaking, it says the sentence again on the CPU. Not yet
+  tried on graphics built into a processor. It needs a build with `--features voice-gpu`,
+  and on Linux libwebgpu_dawn.so beside fscd; no package has either yet.
+- **Every core:** `quick.rs` changes the models as they're loaded, or they'd use only two.
+- **Steps:** 8, or 5 when 8 wouldn't be done in time. Whisper heard 1.5% of the letters
+  wrong with 8, 1.6% with 5 and 38% with 3.
+- **Tried and dropped:** reusing the guidance (every step does its work twice, with and
+  without the voice and text) on every other step makes it hiss. 8-bit weights are 1.5
+  times as fast on the CPU but less clear on one without VNNI. A lower priority for busy
+  programs did next to nothing.
 - **Ends:** it leaves about half a second of quiet on both sides of everything it says;
   `trimmed` takes that off. It's also about 8 dB quieter than Alan, which `louder` makes up.
 - **Numbers:** two of the ten voices said "$1,250.99" as "1,050.99". `numbers.rs` writes
