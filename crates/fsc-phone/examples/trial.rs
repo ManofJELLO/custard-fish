@@ -12,10 +12,12 @@ use fsc_phone::code::{self, Code};
 use fsc_phone::message::{self, FromComputer, FromPhone};
 use iroh::endpoint::{Incoming, presets};
 use iroh::{Endpoint, SecretKey};
+use std::collections::HashMap;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Instant;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 const PERSONA: &str = "You are Custard Fish, a voice assistant. What you write is read aloud by a phone, so answer in one to three short, plain sentences, with no lists, headings or Markdown.";
 
@@ -55,11 +57,13 @@ async fn main() -> Result<()> {
     write_private(&dir.join("code"), code.to_string().as_bytes())?;
     endpoint.online().await;
     println!("ready; the code is in {}", dir.join("code").display());
+    let answers = Arc::new(Answers::start(echo)?);
     while let Some(incoming) = endpoint.accept().await {
         let secret = code.secret_text();
+        let answers = answers.clone();
         tokio::spawn(async move {
             let from = incoming.remote_addr();
-            if let Err(e) = serve(incoming, secret, echo).await {
+            if let Err(e) = serve(incoming, secret, &answers).await {
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() % 86400);
                 println!("{at} s, from {from:?}: {e:#}");
             }
@@ -75,7 +79,52 @@ fn write_private(file: &std::path::Path, what: &[u8]) -> Result<()> {
     Ok(())
 }
 
-async fn serve(incoming: Incoming, secret: String, echo: bool) -> Result<()> {
+/// The answers so far. They go on when the phone's connection breaks, and it
+/// asks for the rest over the next one.
+struct Answers {
+    ask: mpsc::UnboundedSender<(u64, String)>,
+    given: watch::Sender<HashMap<u64, Given>>,
+}
+
+#[derive(Default)]
+struct Given {
+    text: String,
+    /// `Some(error)` when that was all.
+    done: Option<Option<String>>,
+}
+
+impl Answers {
+    fn start(echo: bool) -> Result<Self> {
+        let (ask, mut asked) = mpsc::unbounded_channel::<(u64, String)>();
+        let given = watch::Sender::new(HashMap::new());
+        let to = given.clone();
+        tokio::spawn(async move {
+            let mut claude = None;
+            while let Some((id, text)) = asked.recv().await {
+                println!("asked: {text}");
+                if echo {
+                    to.send_modify(|g| *g.entry(id).or_default() = Given { text: format!("You said: {text}"), done: Some(None) });
+                    continue;
+                }
+                if claude.is_none() {
+                    claude = Claude::start().inspect_err(|e| println!("{e:#}")).ok();
+                }
+                let answered = match &mut claude {
+                    Some(c) => c.answer(id, &text, &to).await,
+                    None => Err(anyhow::anyhow!("Claude couldn't be started")),
+                };
+                if let Err(e) = answered {
+                    println!("{e:#}");
+                    claude = None;
+                    to.send_modify(|g| g.entry(id).or_default().done = Some(Some(e.to_string())));
+                }
+            }
+        });
+        Ok(Self { ask, given })
+    }
+}
+
+async fn serve(incoming: Incoming, secret: String, answers: &Answers) -> Result<()> {
     let connection = incoming.await?;
     let (mut to, from) = connection.accept_bi().await?;
     let mut from = BufReader::new(from);
@@ -90,43 +139,67 @@ async fn serve(incoming: Incoming, secret: String, echo: bool) -> Result<()> {
     }
     let name = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
     message::write(&mut to, &FromComputer::Welcome { name }).await?;
-    let (say, mut said) = mpsc::unbounded_channel();
-    let writing = tokio::spawn(async move {
-        while let Some(m) = said.recv().await {
-            message::write(&mut to, &m).await?;
+    // Read apart: a read given up halfway would lose half a line.
+    let (heard, mut hearing) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok(Some(m)) = message::read::<FromPhone>(&mut from).await {
+            if heard.send(m).is_err() {
+                break;
+            }
         }
-        anyhow::Ok(())
     });
-    let mut claude = if echo { None } else { Some(Claude::start(say.clone())?) };
-    while let Some(m) = message::read(&mut from).await? {
-        match m {
-            FromPhone::Ask { id, text } => {
-                println!("asked: {text}");
-                match &mut claude {
-                    Some(c) => c.ask(id, &text).await?,
-                    None => {
-                        say.send(FromComputer::Text { id, text: format!("You said: {text}") })?;
-                        say.send(FromComputer::Done { id, error: None })?;
+    let mut given = answers.given.subscribe();
+    // The question it waits for, and how much of the answer it has.
+    let mut telling: Option<(u64, usize)> = None;
+    loop {
+        tokio::select! {
+            m = hearing.recv() => match m {
+                None => break,
+                Some(FromPhone::Ask { id, text, have }) => {
+                    message::write(&mut to, &FromComputer::Got { id }).await?;
+                    telling = Some((id, have));
+                    let mut new = false;
+                    answers.given.send_modify(|g| {
+                        g.entry(id).or_insert_with(|| {
+                            new = true;
+                            Given::default()
+                        });
+                    });
+                    if new {
+                        answers.ask.send((id, text))?;
+                    } else {
+                        println!("asked again, with {have} letters");
                     }
                 }
-            }
-            FromPhone::Ping { id } => say.send(FromComputer::Pong { id })?,
-            FromPhone::Stop | FromPhone::Hello { .. } => {}
+                Some(FromPhone::Ping { id }) => message::write(&mut to, &FromComputer::Pong { id }).await?,
+                Some(FromPhone::Stop) => telling = None,
+                Some(FromPhone::Hello { .. }) => {}
+            },
+            _ = given.changed() => {}
+        }
+        let Some((id, have)) = telling else { continue };
+        let (more, done) = given.borrow_and_update().get(&id).map(|g| (g.text.chars().skip(have).collect::<String>(), g.done.clone())).unwrap_or_default();
+        if !more.is_empty() {
+            telling = Some((id, have + more.chars().count()));
+            message::write(&mut to, &FromComputer::Text { id, text: more }).await?;
+        }
+        if let Some(error) = done {
+            telling = None;
+            message::write(&mut to, &FromComputer::Done { id, error }).await?;
         }
     }
     println!("the phone left");
-    writing.abort();
     Ok(())
 }
 
 struct Claude {
     _child: tokio::process::Child,
     input: tokio::process::ChildStdin,
-    asked: std::sync::Arc<std::sync::Mutex<(u64, Instant)>>,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
 }
 
 impl Claude {
-    fn start(say: mpsc::UnboundedSender<FromComputer>) -> Result<Self> {
+    fn start() -> Result<Self> {
         let mut child = tokio::process::Command::new("claude")
             .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             .args(["--include-partial-messages", "--no-session-persistence", "--tools", "", "--strict-mcp-config"])
@@ -138,35 +211,30 @@ impl Claude {
             .spawn()
             .context("couldn't start claude")?;
         let input = child.stdin.take().context("no way in")?;
-        let mut lines = BufReader::new(child.stdout.take().context("no way out")?).lines();
-        let asked = std::sync::Arc::new(std::sync::Mutex::new((0, Instant::now())));
-        let now = asked.clone();
-        tokio::spawn(async move {
-            let mut first = true;
-            while let Ok(Some(line)) = lines.next_line().await {
-                let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
-                let (id, at) = *now.lock().unwrap();
-                if let Some(text) = v["event"]["delta"]["text"].as_str() {
-                    if std::mem::take(&mut first) {
-                        println!("first words after {} ms", at.elapsed().as_millis());
-                    }
-                    let _ = say.send(FromComputer::Text { id, text: text.into() });
-                } else if v["type"] == "result" {
-                    first = true;
-                    let error = (v["is_error"] == true).then(|| v["result"].as_str().unwrap_or("Claude failed").to_string());
-                    println!("answered after {} ms", at.elapsed().as_millis());
-                    let _ = say.send(FromComputer::Done { id, error });
-                }
-            }
-        });
-        Ok(Self { _child: child, input, asked })
+        let lines = BufReader::new(child.stdout.take().context("no way out")?).lines();
+        Ok(Self { _child: child, input, lines })
     }
 
-    async fn ask(&mut self, id: u64, text: &str) -> Result<()> {
-        *self.asked.lock().unwrap() = (id, Instant::now());
+    async fn answer(&mut self, id: u64, text: &str, to: &watch::Sender<HashMap<u64, Given>>) -> Result<()> {
+        let at = Instant::now();
         let line = serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } });
         self.input.write_all(format!("{line}\n").as_bytes()).await?;
         self.input.flush().await?;
-        Ok(())
+        let mut first = true;
+        while let Some(line) = self.lines.next_line().await? {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            if let Some(more) = v["event"]["delta"]["text"].as_str() {
+                if std::mem::take(&mut first) {
+                    println!("first words after {} ms", at.elapsed().as_millis());
+                }
+                to.send_modify(|g| g.entry(id).or_default().text.push_str(more));
+            } else if v["type"] == "result" {
+                println!("answered after {} ms", at.elapsed().as_millis());
+                let error = (v["is_error"] == true).then(|| v["result"].as_str().unwrap_or("Claude failed").to_string());
+                to.send_modify(|g| g.entry(id).or_default().done = Some(error));
+                return Ok(());
+            }
+        }
+        anyhow::bail!("Claude stopped")
     }
 }

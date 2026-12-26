@@ -21,6 +21,7 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 anyhow.workspace = true
+fsc-core.workspace = true
 getrandom = "0.4"
 iroh = "1.7"
 serde.workspace = true

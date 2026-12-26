@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
 import android.os.Bundle
+import android.os.Handler
 import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognitionSupport
@@ -13,6 +14,7 @@ import android.speech.SpeechRecognizer
 import java.io.File
 import java.util.Locale
 import kotlin.concurrent.thread
+import uniffi.fsc_phone.waitForMore
 
 /** Speech to text on the phone itself: never the kind that asks a server. */
 class Hearing(private val context: Context, private val heard: (Heard) -> Unit) {
@@ -29,6 +31,8 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
     // Kept: one made anew for each question is still "busy" with the last.
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
+    private var spoke = false
+    private val main = Handler(context.mainLooper)
     private val pieces = ArrayList<String>()
     private var piece = ""
 
@@ -40,24 +44,48 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
             // Android may still call back after `stop`.
             private fun say(h: Heard) {
                 if (!listening) return
-                if (h is Heard.Said || h is Heard.Failed) listening = false
+                if (h is Heard.Said || h is Heard.Failed) {
+                    listening = false
+                    main.removeCallbacksAndMessages(null)
+                }
                 heard(h)
             }
 
+            /** They've gone on: a pause it was, not the end. */
+            private fun goesOn() {
+                if (spoke) main.removeCallbacksAndMessages(null)
+            }
+
             override fun onReadyForSpeech(params: Bundle?) = say(Heard.Ready)
-            override fun onBeginningOfSpeech() = say(Heard.Began)
+            override fun onBeginningOfSpeech() {
+                goesOn()
+                say(Heard.Began)
+            }
+
             override fun onEndOfSpeech() = say(Heard.Ended)
             override fun onPartialResults(results: Bundle?) {
-                piece = words(results) ?: return
+                val more = words(results) ?: return
+                if (more == piece) return
+                goesOn()
+                spoke = true
+                piece = more
                 say(Heard.SoFar(all()))
             }
 
-            // What came before a pause: more may follow.
+            // What came before a pause. It's the end if nothing follows
+            // soon: later when the words say more is coming ("what was the").
             override fun onSegmentResults(results: Bundle) {
+                if (!listening) return
                 piece = words(results) ?: piece
-                pieces.add(piece)
+                if (piece.isBlank()) return
+                spoke = true
+                val wait = waitForMore(piece, language()).toLong()
+                // Its question mark was a guess, if more comes.
+                pieces.add(if (wait > 1000) piece.trim().trimEnd('?', '!', '.', '。', '？') else piece)
                 piece = ""
                 say(Heard.SoFar(all()))
+                main.removeCallbacksAndMessages(null)
+                main.postDelayed(::enough, wait)
             }
 
             override fun onEndOfSegmentedSession() = say(Heard.Said(all()))
@@ -80,6 +108,14 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
         return r
     }
 
+    /** Nothing more came. */
+    private fun enough() {
+        if (!listening) return
+        val said = all()
+        stop()
+        heard(Heard.Said(said))
+    }
+
     /** `file`: a recording to hear in place of the microphone (16 kHz, mono, 16 bits, no header). */
     fun listen(file: File? = null) {
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
@@ -89,6 +125,8 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
         stop()
         val r = recognizer ?: make().also { recognizer = it }
         listening = true
+        spoke = false
+        main.postDelayed(::enough, NOBODY)
         pieces.clear()
         piece = ""
         val intent = intent()
@@ -104,6 +142,7 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
     fun stop() {
         if (listening) recognizer?.cancel()
         listening = false
+        main.removeCallbacksAndMessages(null)
     }
 
     /** The recording as a microphone would give it: no faster than it's said. */
@@ -141,10 +180,21 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
 
     private fun intent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language())
+        // Piece by piece, and on until it's stopped: when they're done is for
+        // `onSegmentResults` to say.
+        .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
+        .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 30_000)
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         .putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_LATENCY)
 
+    private fun language() = Locale.getDefault().toLanguageTag()
+
     private fun words(results: Bundle?) =
         results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
+
+    private companion object {
+        // In milliseconds.
+        const val NOBODY = 8_000L
+    }
 }

@@ -1,0 +1,505 @@
+//! Keeps the phone's line to the computer: connects when it's needed, notices
+//! when it's gone, and carries a question over to the next connection. Told
+//! what to do (`Do`), it says what comes of it as `Event`s. How a connection
+//! is made is `Dial`'s part, so that the tests can break it.
+
+use anyhow::Result;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufRead, AsyncWrite};
+use tokio::sync::mpsc::{self, UnboundedReceiver};
+use tokio::time::Instant;
+
+use crate::message::{self, FromComputer, FromPhone};
+use crate::phone::{Event, Listener};
+
+/// What it's to do.
+pub enum Do {
+    Connect(String),
+    Ask { id: u64, text: String },
+    Stop,
+    NetworkChanged,
+    Disconnect,
+}
+
+pub trait Dial: Send + Sync + 'static {
+    fn dial(&self, code: &str) -> impl Future<Output = Result<Wire>> + Send;
+    fn network_changed(&self) -> impl Future<Output = ()> + Send;
+}
+
+/// An open connection. `_close` closes it when it's dropped.
+pub struct Wire {
+    to: Box<dyn AsyncWrite + Send + Unpin>,
+    from: Box<dyn AsyncBufRead + Send + Unpin>,
+    _close: Box<dyn Send>,
+}
+
+impl Wire {
+    pub fn new(to: impl AsyncWrite + Send + Unpin + 'static, from: impl AsyncBufRead + Send + Unpin + 'static, close: impl Send + 'static) -> Self {
+        Self { to: Box::new(to), from: Box::new(from), _close: Box::new(close) }
+    }
+}
+
+/// The computer is there, and won't have this phone: trying again won't help.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("your computer doesn't know this phone. Pair it again.")
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Said something that's always answered at once: no answer for this long, and
+/// the line is taken to be dead. Longer than a slow mobile network takes.
+const QUIET: Duration = Duration::from_secs(4);
+/// While an answer is awaited, ask this often whether the line's still there.
+const LOOK: Duration = Duration::from_secs(3);
+/// One try to connect.
+const REACH: Duration = Duration::from_secs(10);
+/// With a question waiting, go on trying this long.
+const PATIENCE: Duration = Duration::from_secs(30);
+const BETWEEN: Duration = Duration::from_millis(500);
+
+const UNREACHABLE: &str = "your computer can't be reached. Is it awake, with Custard Fish running?";
+
+/// The question being answered.
+struct Asked {
+    id: u64,
+    text: String,
+    /// How much of the answer has come (`char`s).
+    have: usize,
+    /// The computer hasn't been heard about it since: from when patience runs.
+    since: Instant,
+}
+
+impl Asked {
+    fn patient(&self) -> bool {
+        self.since.elapsed() < PATIENCE
+    }
+}
+
+/// Why a connection was left.
+enum Left {
+    Broken,
+    ByUs,
+}
+
+struct Link<D> {
+    dial: Arc<D>,
+    listener: Arc<dyn Listener>,
+    code: Option<String>,
+    asked: Option<Asked>,
+}
+
+pub async fn run<D: Dial>(mut todo: UnboundedReceiver<Do>, dial: Arc<D>, listener: Arc<dyn Listener>) {
+    let mut link = Link { dial, listener, code: None, asked: None };
+    // Whether there's to be a connection.
+    let mut wanted = false;
+    loop {
+        if !wanted {
+            match todo.recv().await {
+                None => return,
+                Some(d) => wanted = link.idle(d).await,
+            }
+            continue;
+        }
+        let Some(code) = link.code.clone() else {
+            link.give_up("this phone isn't paired with a computer.");
+            wanted = false;
+            continue;
+        };
+        link.listener.heard(Event::Connecting);
+        let dial = link.dial.clone();
+        let dialling = tokio::time::timeout(REACH, dial.dial(&code));
+        tokio::pin!(dialling);
+        let wire = loop {
+            tokio::select! {
+                // The user first: a "stop" said meanwhile must count.
+                biased;
+                d = todo.recv() => match d {
+                    None => return,
+                    // Anew, over the network there is now.
+                    Some(Do::NetworkChanged) => {
+                        link.dial.network_changed().await;
+                        break None;
+                    }
+                    Some(Do::Disconnect) => {
+                        wanted = false;
+                        break None;
+                    }
+                    Some(d) => {
+                        link.idle(d).await;
+                    }
+                },
+                w = &mut dialling => break Some(w.unwrap_or_else(|_| Err(anyhow::anyhow!(UNREACHABLE)))),
+            }
+        };
+        match wire {
+            None => {}
+            Some(Ok(wire)) => {
+                let began = Instant::now();
+                match link.talk(wire, &mut todo).await {
+                    // Anew: for the question, or for the one that's perhaps
+                    // being said. Not for ever, nor over and over.
+                    Some(Left::Broken) if link.asked.as_ref().map_or(began.elapsed() > QUIET, Asked::patient) => {}
+                    Some(Left::Broken) => {
+                        link.give_up(UNREACHABLE);
+                        wanted = false;
+                    }
+                    Some(Left::ByUs) => wanted = false,
+                    None => return,
+                }
+            }
+            Some(Err(e)) => {
+                let again = link.asked.as_ref().is_some_and(Asked::patient) && !e.is::<Refused>();
+                if again {
+                    tokio::time::sleep(BETWEEN).await;
+                } else {
+                    let why = if e.is::<Refused>() { e.to_string() } else { UNREACHABLE.into() };
+                    link.give_up(&why);
+                    wanted = false;
+                }
+            }
+        }
+    }
+}
+
+impl<D: Dial> Link<D> {
+    /// Something to do while there's no connection. Whether there's to be one.
+    async fn idle(&mut self, d: Do) -> bool {
+        match d {
+            Do::Connect(code) => {
+                self.code = Some(code);
+                true
+            }
+            Do::Ask { id, text } => {
+                self.asked = Some(Asked { id, text, have: 0, since: Instant::now() });
+                true
+            }
+            Do::Stop => {
+                self.asked = None;
+                false
+            }
+            Do::NetworkChanged => {
+                self.dial.network_changed().await;
+                false
+            }
+            Do::Disconnect => false,
+        }
+    }
+
+    fn give_up(&mut self, why: &str) {
+        self.listener.heard(Event::Lost { why: why.into() });
+        if let Some(a) = self.asked.take() {
+            self.listener.heard(Event::Done { id: a.id, error: Some(why.into()) });
+        }
+    }
+
+    /// Pass things both ways until it ends. `None`: the app is gone.
+    async fn talk(&mut self, wire: Wire, todo: &mut UnboundedReceiver<Do>) -> Option<Left> {
+        let Wire { mut to, from, _close } = wire;
+        // Read apart: a read given up halfway would lose half a line.
+        let (heard, mut hearing) = mpsc::unbounded_channel();
+        let reading = tokio::spawn(async move {
+            let mut from = from;
+            while let Ok(Some(m)) = message::read::<FromComputer>(&mut from).await {
+                if heard.send(m).is_err() {
+                    break;
+                }
+            }
+        });
+        let _reading = Abort(reading);
+        // Since when an answer to something is due.
+        let mut due: Option<Instant> = None;
+        let mut look = Instant::now() + LOOK;
+        let mut pings = 0;
+        let mut say = Vec::new();
+        if let Some(a) = &self.asked {
+            say.push(FromPhone::Ask { id: a.id, text: a.text.clone(), have: a.have });
+        }
+        loop {
+            for m in say.drain(..) {
+                if !matches!(m, FromPhone::Stop) {
+                    due.get_or_insert_with(Instant::now);
+                }
+                // Not sent for as long as it takes: that's quiet, too.
+                if !matches!(tokio::time::timeout(QUIET, message::write(&mut to, &m)).await, Ok(Ok(()))) {
+                    return Some(Left::Broken);
+                }
+            }
+            let mut ping = || {
+                pings += 1;
+                FromPhone::Ping { id: pings }
+            };
+            tokio::select! {
+                m = hearing.recv() => {
+                    let Some(m) = m else { return Some(Left::Broken) };
+                    due = None;
+                    self.heard(m);
+                }
+                d = todo.recv() => match d? {
+                    // Already there, as far as anyone knows: look.
+                    Do::Connect(code) if self.code.as_ref() == Some(&code) => say.push(ping()),
+                    Do::Connect(code) => {
+                        self.code = Some(code);
+                        return Some(Left::Broken);
+                    }
+                    Do::Ask { id, text } => {
+                        say.push(FromPhone::Ask { id, text: text.clone(), have: 0 });
+                        self.asked = Some(Asked { id, text, have: 0, since: Instant::now() });
+                    }
+                    Do::Stop => {
+                        if self.asked.take().is_some() {
+                            say.push(FromPhone::Stop);
+                        }
+                    }
+                    Do::NetworkChanged => {
+                        self.dial.network_changed().await;
+                        say.push(ping());
+                    }
+                    Do::Disconnect => return Some(Left::ByUs),
+                },
+                _ = tokio::time::sleep_until(due.map_or(look, |d| d + QUIET)) => {
+                    if due.is_some() {
+                        return Some(Left::Broken);
+                    }
+                    look = Instant::now() + LOOK;
+                    if self.asked.is_some() {
+                        say.push(ping());
+                    }
+                }
+            }
+        }
+    }
+
+    fn heard(&mut self, m: FromComputer) {
+        let Some(a) = &mut self.asked else { return };
+        a.since = Instant::now();
+        match m {
+            FromComputer::Text { id, text } if id == a.id => {
+                a.have += text.chars().count();
+                self.listener.heard(Event::Text { id, text });
+            }
+            FromComputer::Done { id, error } if id == a.id => {
+                self.asked = None;
+                self.listener.heard(Event::Done { id, error });
+            }
+            _ => {}
+        }
+    }
+}
+
+struct Abort(tokio::task::JoinHandle<()>);
+
+impl Drop for Abort {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use tokio::io::{BufReader, DuplexStream, ReadHalf, WriteHalf};
+
+    /// What each connection in turn does.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Computer {
+        Works,
+        /// Takes everything and says nothing.
+        Dead,
+        /// Says half the answer, then nothing.
+        Halfway,
+        /// Can't be connected to.
+        Away,
+        Refuses,
+    }
+
+    struct Fake {
+        next: Mutex<VecDeque<Computer>>,
+        /// (`text`, `have`) of each question that arrived.
+        asked: Arc<Mutex<Vec<(String, usize)>>>,
+    }
+
+    const ANSWER: &str = "Paris, naturally.";
+
+    impl Dial for Fake {
+        async fn dial(&self, _: &str) -> Result<Wire> {
+            // The last one goes on as it is.
+            let mut next = self.next.lock().unwrap();
+            let how = if next.len() > 1 { next.pop_front().unwrap() } else { next[0] };
+            drop(next);
+            match how {
+                Computer::Away => anyhow::bail!("no route"),
+                Computer::Refuses => return Err(Refused.into()),
+                _ => {}
+            }
+            let (ours, theirs) = tokio::io::duplex(4096);
+            let (from, to) = tokio::io::split(ours);
+            tokio::spawn(computer(tokio::io::split(theirs), how, self.asked.clone()));
+            Ok(Wire::new(to, BufReader::new(from), ()))
+        }
+
+        async fn network_changed(&self) {}
+    }
+
+    async fn computer((from, mut to): (ReadHalf<DuplexStream>, WriteHalf<DuplexStream>), how: Computer, asked: Arc<Mutex<Vec<(String, usize)>>>) {
+        let mut from = BufReader::new(from);
+        let mut quiet = how == Computer::Dead;
+        while let Ok(Some(m)) = message::read::<FromPhone>(&mut from).await {
+            if let FromPhone::Ask { text, have, .. } = &m {
+                asked.lock().unwrap().push((text.clone(), *have));
+            }
+            if quiet {
+                continue;
+            }
+            let says = match m {
+                FromPhone::Ask { id, have, .. } => {
+                    let rest: String = ANSWER.chars().skip(have).collect();
+                    if how == Computer::Halfway {
+                        quiet = true;
+                        vec![FromComputer::Got { id }, FromComputer::Text { id, text: rest[..5].into() }]
+                    } else {
+                        vec![FromComputer::Got { id }, FromComputer::Text { id, text: rest }, FromComputer::Done { id, error: None }]
+                    }
+                }
+                FromPhone::Ping { id } => vec![FromComputer::Pong { id }],
+                _ => vec![],
+            };
+            for s in says {
+                message::write(&mut to, &s).await.unwrap();
+            }
+        }
+    }
+
+    struct Tell(mpsc::UnboundedSender<Event>);
+
+    impl Listener for Tell {
+        fn heard(&self, event: Event) {
+            let _ = self.0.send(event);
+        }
+    }
+
+    struct Rig {
+        todo: mpsc::UnboundedSender<Do>,
+        events: UnboundedReceiver<Event>,
+        asked: Arc<Mutex<Vec<(String, usize)>>>,
+    }
+
+    impl Rig {
+        fn new(next: &[Computer]) -> Self {
+            let asked = Arc::default();
+            let (todo, doing) = mpsc::unbounded_channel();
+            let (tell, events) = mpsc::unbounded_channel();
+            let fake = Fake { next: Mutex::new(next.iter().copied().collect()), asked: Arc::clone(&asked) };
+            tokio::spawn(run(doing, Arc::new(fake), Arc::new(Tell(tell))));
+            let _ = todo.send(Do::Connect("code".into()));
+            Self { todo, events, asked }
+        }
+
+        fn ask(&self, id: u64) {
+            let _ = self.todo.send(Do::Ask { id, text: "What's the capital of France?".into() });
+        }
+
+        /// The answer to `id` as it came, why it failed, and how long it took.
+        async fn answer(&mut self, id: u64) -> (String, Option<String>, Duration) {
+            let began = Instant::now();
+            let mut all = String::new();
+            loop {
+                match tokio::time::timeout(Duration::from_secs(120), self.events.recv()).await.expect("it never ended").unwrap() {
+                    Event::Text { id: i, text } if i == id => all += &text,
+                    Event::Done { id: i, error } if i == id => return (all, error, began.elapsed()),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn asks_and_hears() {
+        let mut r = Rig::new(&[Computer::Works]);
+        r.ask(1);
+        assert_eq!(r.answer(1).await.0, ANSWER);
+        r.ask(2);
+        assert_eq!(r.answer(2).await.0, ANSWER);
+        assert_eq!(r.asked.lock().unwrap().len(), 2);
+    }
+
+    /// Asked over a line that's dead without a word, as when the phone went
+    /// from Wi-Fi to a hotspot: it's asked again over a new one.
+    #[tokio::test(start_paused = true)]
+    async fn a_dead_line_is_noticed() {
+        let mut r = Rig::new(&[Computer::Dead, Computer::Works]);
+        r.ask(1);
+        let (all, error, took) = r.answer(1).await;
+        assert_eq!((all.as_str(), error), (ANSWER, None));
+        assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    /// Connected before there's anything to ask: opening the app looks
+    /// whether the line is there, so it's a new one by the time it's asked.
+    #[tokio::test(start_paused = true)]
+    async fn opening_the_app_looks() {
+        let mut r = Rig::new(&[Computer::Dead, Computer::Works]);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let _ = r.todo.send(Do::Connect("code".into()));
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        r.ask(1);
+        let (all, _, took) = r.answer(1).await;
+        assert_eq!(all, ANSWER);
+        assert!(took < Duration::from_millis(1500), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_rest_of_an_answer_follows() {
+        let mut r = Rig::new(&[Computer::Halfway, Computer::Works]);
+        r.ask(1);
+        assert_eq!(r.answer(1).await.0, ANSWER);
+        assert_eq!(r.asked.lock().unwrap().iter().map(|a| a.1).collect::<Vec<_>>(), [0, 5]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn gives_up_and_says_so() {
+        for away in [Computer::Away, Computer::Dead] {
+            let mut r = Rig::new(&[away]);
+            r.ask(1);
+            let (_, error, took) = r.answer(1).await;
+            assert_eq!(error.as_deref(), Some(UNREACHABLE));
+            assert!(took > Duration::from_secs(25) && took < Duration::from_secs(45), "{took:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refused_is_said_at_once() {
+        let mut r = Rig::new(&[Computer::Refuses]);
+        r.ask(1);
+        let (_, error, took) = r.answer(1).await;
+        assert!(error.unwrap().contains("Pair it again"));
+        assert!(took < Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn back_after_being_away() {
+        let mut r = Rig::new(&[Computer::Away, Computer::Away, Computer::Works]);
+        r.ask(1);
+        assert_eq!(r.answer(1).await.0, ANSWER);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopped_while_trying() {
+        let mut r = Rig::new(&[Computer::Away, Computer::Away, Computer::Works]);
+        r.ask(1);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let _ = r.todo.send(Do::Stop);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert!(r.asked.lock().unwrap().is_empty());
+        r.ask(2);
+        assert_eq!(r.answer(2).await.0, ANSWER);
+    }
+}

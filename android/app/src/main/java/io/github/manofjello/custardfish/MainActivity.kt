@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,16 +20,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -51,6 +55,7 @@ class MainActivity : ComponentActivity() {
     private fun trial(intent: Intent) {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         if (intent.getBooleanExtra("compare", false)) Compare(application as App).start()
+        talk.showVoices = intent.getBooleanExtra("voices", false)
         intent.getStringExtra("clip")?.let { talk.clip = File(File(filesDir, "clips"), File(it).name) }
     }
 
@@ -70,6 +75,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // Out of sight, it doesn't listen; it may finish what it's saying.
         if (talk.state == Talk.State.Opening || talk.state == Talk.State.Listening) talk.stop()
+        talk.hidden()
     }
 
     private fun button() = if (talk.state == Talk.State.Idle) listen() else talk.stop()
@@ -86,7 +92,11 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
     MaterialTheme(if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding().padding(20.dp), Arrangement.spacedBy(12.dp)) {
-                Text(talk.link, style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text(talk.link, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                    if (!locked) TextButton({ talk.showVoices = !talk.showVoices }) { Text(if (talk.showVoices) "Back" else "Voices") }
+                }
+                if (talk.showVoices) return@Column Voices(talk)
                 // Whoever holds a locked phone sees only what's just been said.
                 val turns = if (locked) talk.turns.takeLast(1) else talk.turns
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -99,8 +109,25 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
                     }
                 }
                 Text(talk.soFar.ifEmpty { talk.problem }, Modifier.fillMaxWidth().height(72.dp), style = MaterialTheme.typography.titleMedium)
-                Button(press, Modifier.fillMaxWidth().height(88.dp)) { Text(talk.state.says, style = MaterialTheme.typography.titleLarge) }
+                Button(press, Modifier.fillMaxWidth().height(88.dp)) { Text(talk.says, style = MaterialTheme.typography.titleLarge) }
             }
+        }
+    }
+}
+
+/** Tap one to hear it, and to have it from then on. */
+@Composable
+private fun Voices(talk: Talk) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        item { Text("On this phone: tap to hear it and use it", style = MaterialTheme.typography.titleMedium) }
+        itemsIndexed(talk.voices()) { i, name ->
+            TextButton({ talk.pick(name) }, Modifier.fillMaxWidth()) {
+                Text("Voice ${i + 1}  (${name.removeSuffix("-local")})" + if (name == talk.voice) "  ✓" else "", Modifier.fillMaxWidth())
+            }
+        }
+        item { Text("Your computer's, to compare: tap to hear it", style = MaterialTheme.typography.titleMedium) }
+        items(talk.computerVoices) {
+            TextButton({ talk.sample(it) }, Modifier.fillMaxWidth()) { Text(it.nameWithoutExtension, Modifier.fillMaxWidth()) }
         }
     }
 }

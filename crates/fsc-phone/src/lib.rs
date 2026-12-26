@@ -7,6 +7,7 @@
 //! where it can, otherwise through a relay, which can't read it.
 
 pub mod code;
+mod link;
 pub mod message;
 pub mod phone;
 

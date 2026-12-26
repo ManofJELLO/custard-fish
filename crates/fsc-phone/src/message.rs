@@ -14,7 +14,15 @@ const MAX_LINE: u64 = 256 * 1024;
 pub enum FromPhone {
     /// Always first. `secret`: the code's, the first time only.
     Hello { secret: Option<String>, name: String },
-    Ask { id: u64, text: String },
+    /// `id`: its own among all this phone ever asked. Asked again after the
+    /// connection broke, it goes on where it was: `have` letters (`char`s) of
+    /// the answer had come.
+    Ask {
+        id: u64,
+        text: String,
+        #[serde(default)]
+        have: usize,
+    },
     /// Stop answering.
     Stop,
     /// Answered with `Pong`, to time the way there and back.
@@ -28,6 +36,8 @@ pub enum FromComputer {
     Welcome { name: String },
     /// Not a phone it knows.
     Refused,
+    /// `Ask` arrived: it's being answered.
+    Got { id: u64 },
     /// More of the answer to `id`.
     Text { id: u64, text: String },
     /// That was all of it. `error`: why there's no (more) answer.
@@ -68,7 +78,7 @@ mod tests {
 
     #[tokio::test]
     async fn messages_read_back() {
-        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into() }];
+        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0 }];
         let mut wire = Vec::new();
         for m in &said {
             write(&mut wire, m).await.unwrap();

@@ -1573,6 +1573,7 @@ name = "fsc-phone"
 version = "0.36.0"
 dependencies = [
  "anyhow",
+ "fsc-core",
  "getrandom 0.4.4",
  "iroh",
  "jni 0.22.4",

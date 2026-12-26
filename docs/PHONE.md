@@ -4,7 +4,8 @@ Your phone as a remote for Custard Fish on your computer. Being built on the `ph
 branch: so far a trial app and a stand-in for the computer's end.
 
 - `crates/fsc-phone`: the link. `message.rs` is what the two say to each other, `code.rs`
-  the pairing code, `phone.rs` the phone's end, which the app calls through UniFFI. The
+  the pairing code, `phone.rs` the phone's end, which the app calls through UniFFI, and
+  `link.rs` what keeps its connection going. The
   connection is [iroh](https://docs.rs/iroh)'s: dialled by the computer's public key,
   encrypted, direct where it can be, else through a relay.
 - `android/`: the app. The phone hears and speaks by itself (`Hearing.kt`: only
@@ -22,7 +23,27 @@ which Arch's `rust` package doesn't have (rustup does).
 
 The trial app reads the code from `files/code` in its own folder (`adb shell run-as`).
 From `adb`, `am start ... --es clip NAME.pcm` has it hear a recording from `files/clips`
-at the next question, and `--ez compare true` hears them all into `files/clips.txt`.
+at the next question, `--ez compare true` hears them all into `files/clips.txt`, and
+`--ez voices true` opens the list of voices. Recordings of the computer's voices in
+`files/voices` are listed there, too.
+
+## When the connection breaks
+
+Nothing tells a connection that the phone has gone from Wi-Fi to a hotspot. So `link.rs`
+wants a sign of life within 4 s of anything it says, and asks for one every 3 s while an
+answer is awaited. Without it, it connects anew and asks the same question (same `id`)
+again, saying how much of the answer it `have`s; the computer goes on from there and
+never asks its agent twice. It gives up 30 to 40 s after the last word from the computer,
+and says why. The app passes on Android's network changes (`network_changed`), and hangs up
+a minute after it's out of sight. `link.rs`'s tests break the connection in each way.
+
+## When they're done talking
+
+Android would send "What was the" at the first pause. So it listens piece by piece (a
+"segmented session"), and `wait_for_more` says how long to wait after each: 3 s after
+"what was the" or "um", 0.25 s after a whole question, in between when it can't be
+sure. Speech in the meantime goes on with the same question. Android's own question marks
+don't count: it puts one after "What was the", too.
 
 ## Measured on a Nothing Phone (2), Android 16 (2026-12-26)
 
@@ -43,5 +64,4 @@ at the next question, and `--ez compare true` hears them all into `files/clips.t
   using the phone's usual one.
 - The relay's address test shows up at the computer as failed connections from
   `*.relay.n0.iroh.link` port 7842. They're harmless.
-- When the computer goes away without a word, the phone takes up to half a minute to
-  notice.
+- Its voices all call themselves the same quality (400), so only ears can choose one.

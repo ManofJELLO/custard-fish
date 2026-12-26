@@ -2,7 +2,10 @@ package io.github.manofjello.custardfish
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
+import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -38,6 +41,11 @@ class Talk(private val app: Context) {
         private set
     var problem by mutableStateOf("")
         private set
+    /** Trying to connect. */
+    var reaching by mutableStateOf(false)
+        private set
+    private var online = true
+    val says get() = if (state == State.Thinking && reaching) "Reaching your computer…" else state.says
     val turns = mutableStateListOf<Turn>()
 
     /** When the assistant button was held, until that's been acted on. */
@@ -45,10 +53,12 @@ class Talk(private val app: Context) {
 
     /** Trial only: a recording to hear next, in place of the microphone. */
     var clip: File? = null
+    var showVoices by mutableStateOf(false)
 
     private val times = LinkedHashMap<String, Long>()
     private var began = 0L
-    private var asking = 0L
+    private var asking = 0UL
+    private val main = Handler(app.mainLooper)
 
     val hearing = Hearing(app, ::heard)
     private val speaking = Speaking(app, began = ::voiceBegan, done = {
@@ -61,13 +71,38 @@ class Talk(private val app: Context) {
 
     private val codeFile = File(app.filesDir, "code")
 
+    init {
+        // Nobody else tells the connection.
+        app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = changed(true)
+            override fun onLost(network: Network) = changed(false)
+
+            private fun changed(there: Boolean) {
+                app.mainExecutor.execute { online = there }
+                phone.networkChanged()
+            }
+        })
+    }
+
+    /** Out of sight and with nothing going on, a connection only costs battery. */
+    fun hidden() {
+        main.postDelayed({
+            if (state == State.Idle) {
+                phone.disconnect()
+                link = "Not connected"
+            } else hidden()
+        }, IDLE_TOKEN, IDLE)
+    }
+
     fun connect() {
+        main.removeCallbacksAndMessages(IDLE_TOKEN)
         if (codeFile.exists()) phone.connect(codeFile.readText()) else link = "Not paired"
     }
 
     /** Listen for a question, dropping whatever goes on. */
     fun listen() {
         speaking.stop()
+        samples.stop()
         phone.stop()
         connect()
         problem = ""
@@ -82,9 +117,10 @@ class Talk(private val app: Context) {
 
     fun stop() {
         hearing.stop()
+        samples.stop()
         speaking.stop()
         phone.stop()
-        asking = 0
+        asking = 0UL
         state = State.Idle
     }
 
@@ -93,7 +129,7 @@ class Talk(private val app: Context) {
         soFar = ""
         state = State.Thinking
         connect()
-        asking = phone.ask(text)?.toLong() ?: return failed("There's no connection to your computer.")
+        asking = phone.ask(text)
         mark("asked")
     }
 
@@ -114,22 +150,20 @@ class Talk(private val app: Context) {
     private fun linkHeard(e: Event) {
         Log.i(TAG, "link: ${if (e is Event.Text) "text" else e}")
         when (e) {
-            Event.Connecting -> link = "Connecting…"
-            is Event.Connected -> { link = "Connected to ${e.computer}"; mark("connected") }
+            Event.Connecting -> { link = "Connecting…"; reaching = true }
+            is Event.Connected -> { reaching = false; link = "Connected to ${e.computer}"; mark("connected") }
             is Event.Way -> link = link.substringBefore(" ·") + if (e.directly) " · directly" else " · through a relay"
-            is Event.Text -> if (e.id.toLong() == asking) {
+            is Event.Text -> if (e.id == asking) {
                 mark("answer")
                 turns.last().answer += e.text
                 speaking.add(e.text)
             }
-            is Event.Done -> if (e.id.toLong() == asking) {
+            is Event.Done -> if (e.id == asking) {
                 mark("all of it")
-                e.error?.let { failed(it) } ?: speaking.finish()
+                e.error?.let { failed(if (online) it.replaceFirstChar(Char::uppercase) else "This phone has no internet connection.") } ?: speaking.finish()
             }
-            is Event.Lost -> {
-                link = "Not connected: ${e.why}"
-                if (state == State.Thinking) failed("The connection to your computer was lost.")
-            }
+            // (A question that was waiting gets its own `Done`.)
+            is Event.Lost -> { reaching = false; link = "Not connected" }
         }
     }
 
@@ -154,9 +188,30 @@ class Talk(private val app: Context) {
         if (what == "spoken" || what == "all of it") Log.i(TAG, "times (ms): $line; voice ${speaking.voice}; locked ${locked()}")
     }
 
+    val voice get() = speaking.voice
+
+    fun voices() = speaking.voices()
+
+    fun pick(voice: String) {
+        stop()
+        samples.stop()
+        speaking.pick(voice)
+    }
+
+    /** Trial only: how the computer's voices sound here (`files/voices`). */
+    val samples = Samples(app)
+    val computerVoices = File(app.filesDir, "voices").listFiles().orEmpty().sorted()
+
+    fun sample(file: File) {
+        stop()
+        samples.play(file)
+    }
+
     fun locked() = app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
     companion object {
         const val TAG = "CustardFish"
+        private const val IDLE = 60_000L
+        private val IDLE_TOKEN = Any()
     }
 }

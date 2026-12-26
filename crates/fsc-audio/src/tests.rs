@@ -1714,11 +1714,13 @@ fn phone_clips_said() {
         "Yes, go ahead.",
     ];
     let dir = std::path::PathBuf::from(std::env::var("FSC_CLIPS").unwrap());
+    // Others to say, one a line.
+    let say = std::env::var("FSC_CLIPS_SAY").unwrap_or(SAID.join("\n"));
     let env = test_env();
     let mut list = String::new();
     for voice in ["en_GB-alan-medium", "en_GB-cori-high", "en_US-kristin-medium", "en_US-ryan-high", "en_US-lessac-high"] {
         let mut tts = Tts::load(env, &models::piper_path(voice), &models::piper_config_path(voice), 1.0).unwrap();
-        for (i, said) in SAID.iter().enumerate() {
+        for (i, said) in say.lines().enumerate() {
             let mut out = vec![0.0; MIC_RATE as usize / 2];
             io::Resampler::new(tts.sample_rate(), MIC_RATE).push(&tts.synth(said).unwrap(), &mut out);
             out.extend(vec![0.0; MIC_RATE as usize * 3 / 2]);

@@ -1,17 +1,23 @@
 //! The phone's end. The app makes one `Phone`, says which computer to call,
 //! and hears what happens through its `Listener`.
+//!
+//! A phone changes network, loses it, and sleeps, and nobody tells the
+//! connection. So it's never taken to be there: whatever is asked is checked
+//! to have arrived, and when it hasn't, or the answer stops coming, `link`
+//! connects anew and asks for the rest.
 
 use anyhow::{Context, Result, bail};
 use iroh::endpoint::{Connection, presets};
 use iroh::{Endpoint, SecretKey};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
 use crate::code::Code;
+use crate::link::{self, Do, Wire};
 use crate::message::{self, FromComputer, FromPhone};
 
 /// Called from one of `Phone`'s own threads.
@@ -23,26 +29,44 @@ pub trait Listener: Send + Sync {
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum Event {
     Connecting,
-    /// `took_ms`: from asking to connect until it was ready.
+    /// `took_ms`: from beginning to connect until it was ready.
     Connected { computer: String, took_ms: u64 },
     /// The connection now goes `directly`, or through a relay.
     Way { directly: bool, round_trip_ms: u64 },
     Text { id: u64, text: String },
+    /// `error`: why there's no (more) answer.
     Done { id: u64, error: Option<String> },
-    /// It isn't connected, and why.
+    /// It isn't connected, and has stopped trying until it's needed; and why.
     Lost { why: String },
+}
+
+/// How long to wait for more once a piece of speech has ended, in
+/// milliseconds, going by its words. `language`: a tag ("en-US").
+#[uniffi::export]
+pub fn wait_for_more(text: &str, language: &str) -> u64 {
+    use fsc_core::turn_words;
+    let language = language.split(['-', '_']).next().unwrap_or("").to_lowercase();
+    // Android ends "What was the" with a question mark, as a guess: go by the
+    // words alone. ("Where are you from?" then waits a little longer.)
+    let words = text.trim_end().trim_end_matches(['?', '!', '.', '？', '！', '。']);
+    let question = text.trim_end().ends_with('?');
+    match words.split_whitespace().count() {
+        // Still thinking.
+        _ if turn_words::ending(words, &language) == turn_words::Ending::Unfinished => 3000,
+        // "What was?": hardly all of it.
+        ..=3 if question => 1300,
+        // "Yes." or "Stop."
+        ..=2 => 250,
+        // "What was the cause": perhaps "of World War Two".
+        3..=6 => 600,
+        _ => 250,
+    }
 }
 
 #[derive(uniffi::Object)]
 pub struct Phone {
-    runtime: tokio::runtime::Runtime,
-    listener: Arc<dyn Listener>,
-    dir: PathBuf,
-    name: String,
-    /// To the connection there is, if any.
-    say: Mutex<Option<mpsc::UnboundedSender<FromPhone>>>,
-    /// Kept between connections: starting it takes a while.
-    endpoint: Arc<tokio::sync::OnceCell<Endpoint>>,
+    _runtime: tokio::runtime::Runtime,
+    link: mpsc::UnboundedSender<Do>,
     asked: AtomicU64,
 }
 
@@ -52,56 +76,87 @@ impl Phone {
     /// computer is to call this phone.
     #[uniffi::constructor]
     pub fn new(dir: String, name: String, listener: Arc<dyn Listener>) -> Arc<Self> {
-        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
-        Arc::new(Self {
-            runtime: runtime.expect("no threads left"),
-            listener,
-            dir: dir.into(),
-            name,
-            say: Mutex::default(),
-            endpoint: Arc::default(),
-            asked: AtomicU64::new(0),
-        })
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("no threads left");
+        let (link, todo) = mpsc::unbounded_channel();
+        let dial = Arc::new(Dial { dir: dir.into(), name, endpoint: Default::default(), listener: listener.clone() });
+        runtime.spawn(link::run(todo, dial, listener));
+        // Numbers from the clock: none comes twice, whatever is forgotten.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        Arc::new(Self { _runtime: runtime, link, asked: AtomicU64::new(now.as_millis() as u64) })
     }
 
-    /// Connect to the computer in this code, unless it's connected already.
+    /// Connect to the computer in this code, or see that it's still there.
     pub fn connect(&self, code: String) {
-        let mut say = self.say.lock().unwrap();
-        if say.as_ref().is_some_and(|s| !s.is_closed()) {
-            return;
-        }
-        let (tx, rx) = mpsc::unbounded_channel();
-        *say = Some(tx);
-        let (listener, dir, name, endpoint) = (self.listener.clone(), self.dir.clone(), self.name.clone(), self.endpoint.clone());
-        self.runtime.spawn(async move {
-            listener.heard(Event::Connecting);
-            let why = match talk(&code, dir, name, &endpoint, rx, &listener).await {
-                Ok(()) => "the computer closed the connection".into(),
-                Err(e) => format!("{e:#}"),
-            };
-            listener.heard(Event::Lost { why });
-        });
+        let _ = self.link.send(Do::Connect(code));
     }
 
-    /// Ask, even while still connecting: it goes once that's done. Returns
-    /// the question's number, or `None` if there's no connection.
-    pub fn ask(&self, text: String) -> Option<u64> {
+    /// Ask, connected or not: it goes as soon as it can. `Done` always
+    /// follows, unless `stop` comes first. Returns the question's number.
+    pub fn ask(&self, text: String) -> u64 {
         let id = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
-        self.send(FromPhone::Ask { id, text }).then_some(id)
+        let _ = self.link.send(Do::Ask { id, text });
+        id
     }
 
     pub fn stop(&self) {
-        self.send(FromPhone::Stop);
+        let _ = self.link.send(Do::Stop);
+    }
+
+    /// The phone is on another network, or has one again.
+    pub fn network_changed(&self) {
+        let _ = self.link.send(Do::NetworkChanged);
     }
 
     pub fn disconnect(&self) {
-        self.say.lock().unwrap().take();
+        let _ = self.link.send(Do::Disconnect);
     }
 }
 
-impl Phone {
-    fn send(&self, message: FromPhone) -> bool {
-        self.say.lock().unwrap().as_ref().is_some_and(|s| s.send(message).is_ok())
+/// How `link` gets a connection: over iroh.
+struct Dial {
+    dir: PathBuf,
+    name: String,
+    /// Kept between connections: starting it takes a while.
+    endpoint: tokio::sync::OnceCell<Endpoint>,
+    listener: Arc<dyn Listener>,
+}
+
+impl link::Dial for Dial {
+    async fn dial(&self, code: &str) -> Result<Wire> {
+        let began = Instant::now();
+        let code: Code = code.parse()?;
+        let endpoint = self
+            .endpoint
+            .get_or_try_init(|| async { anyhow::Ok(Endpoint::builder(presets::N0).secret_key(key(&self.dir)?).bind().await?) })
+            .await?;
+        let connection = endpoint.connect(code.computer, crate::ALPN).await?;
+        let (mut to, from) = connection.open_bi().await?;
+        let mut from = BufReader::new(from);
+        message::write(&mut to, &FromPhone::Hello { secret: Some(code.secret_text()), name: self.name.clone() }).await?;
+        let computer = match message::read(&mut from).await? {
+            Some(FromComputer::Welcome { name }) => name,
+            Some(FromComputer::Refused) => return Err(link::Refused.into()),
+            _ => bail!("the computer didn't answer"),
+        };
+        self.listener.heard(Event::Connected { computer, took_ms: began.elapsed().as_millis() as u64 });
+        let way = tokio::spawn(watch_way(connection.clone(), self.listener.clone()));
+        Ok(Wire::new(to, from, Closing(connection, way)))
+    }
+
+    async fn network_changed(&self) {
+        if let Some(endpoint) = self.endpoint.get() {
+            endpoint.network_change().await;
+        }
+    }
+}
+
+/// Closes the connection once `link` is done with it.
+struct Closing(Connection, tokio::task::JoinHandle<()>);
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.1.abort();
+        self.0.close(0u32.into(), b"bye");
     }
 }
 
@@ -118,61 +173,6 @@ fn key(dir: &std::path::Path) -> Result<SecretKey> {
     Ok(key)
 }
 
-const REACH: Duration = Duration::from_secs(15);
-
-/// Connect, and pass messages both ways until it ends.
-async fn talk(
-    code: &str,
-    dir: PathBuf,
-    name: String,
-    endpoint: &tokio::sync::OnceCell<Endpoint>,
-    mut say: mpsc::UnboundedReceiver<FromPhone>,
-    listener: &Arc<dyn Listener>,
-) -> Result<()> {
-    let began = Instant::now();
-    let code: Code = code.parse()?;
-    let endpoint = endpoint
-        .get_or_try_init(|| async { anyhow::Ok(Endpoint::builder(presets::N0).secret_key(key(&dir)?).bind().await?) })
-        .await?;
-    let connection = tokio::time::timeout(REACH, endpoint.connect(code.computer, crate::ALPN))
-        .await
-        .context("the computer can't be reached: is it awake, with Custard Fish running?")??;
-    let (mut to, from) = connection.open_bi().await?;
-    let mut from = BufReader::new(from);
-    message::write(&mut to, &FromPhone::Hello { secret: Some(code.secret_text()), name }).await?;
-    let computer = match message::read(&mut from).await? {
-        Some(FromComputer::Welcome { name }) => name,
-        Some(FromComputer::Refused) => bail!("the computer doesn't know this phone"),
-        _ => bail!("the computer didn't answer"),
-    };
-    listener.heard(Event::Connected { computer, took_ms: began.elapsed().as_millis() as u64 });
-    let ways = tokio::spawn(watch_way(connection.clone(), listener.clone()));
-    let writes = async {
-        while let Some(m) = say.recv().await {
-            message::write(&mut to, &m).await?;
-        }
-        // `disconnect`.
-        anyhow::Ok(())
-    };
-    let reads = async {
-        while let Some(m) = message::read(&mut from).await? {
-            match m {
-                FromComputer::Text { id, text } => listener.heard(Event::Text { id, text }),
-                FromComputer::Done { id, error } => listener.heard(Event::Done { id, error }),
-                FromComputer::Welcome { .. } | FromComputer::Refused | FromComputer::Pong { .. } => {}
-            }
-        }
-        anyhow::Ok(())
-    };
-    let ended = tokio::select! {
-        r = writes => r,
-        r = reads => r,
-    };
-    ways.abort();
-    connection.close(0u32.into(), b"bye");
-    ended
-}
-
 /// Say which way the connection goes, whenever that changes.
 async fn watch_way(connection: Connection, listener: Arc<dyn Listener>) {
     let mut last = None;
@@ -185,5 +185,23 @@ async fn watch_way(connection: Connection, listener: Arc<dyn Listener>) {
             listener.heard(Event::Way { directly, round_trip_ms: rtt.as_millis() as u64 });
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_sentences_are_told() {
+        for more in ["What was the?", "What was the", "Set a timer for", "Remind me to call Ann and.", "What's the weather, um"] {
+            assert_eq!(wait_for_more(more, "en-US"), 3000, "{more}");
+        }
+        for done in ["What was the cause of World War II?", "Yes.", "Stop", ""] {
+            assert_eq!(wait_for_more(done, "en-US"), 250, "{done}");
+        }
+        assert_eq!(wait_for_more("What was?", "en-US"), 1300);
+        assert_eq!(wait_for_more("What was the cause?", "en-US"), 600);
+        assert_eq!(wait_for_more("Wie ist das Wetter und", "de-DE"), 3000);
     }
 }

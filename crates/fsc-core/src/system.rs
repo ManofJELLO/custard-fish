@@ -140,6 +140,7 @@ pub fn cores() -> Option<u32> {
 }
 
 /// How much memory this program is using, in MB.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos", windows)), allow(unreachable_code))]
 pub fn own_memory_mb() -> Option<u32> {
     #[cfg(target_os = "linux")]
     let kb: u64 = {
