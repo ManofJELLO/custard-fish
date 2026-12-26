@@ -349,7 +349,9 @@ impl Tts {
             eprintln!("fsc: the voice keeps the memory it works in: {e:#}");
             *tts.engine.options() = RunOptions::new()?;
         }
-        tts.time()?;
+        if !tts.hopeless()? {
+            tts.time()?;
+        }
         if tts.on() == Some(On::Graphics) {
             // They were fine once: slow now is a game, say, unless it can't
             // keep up at all.
@@ -401,6 +403,20 @@ impl Tts {
             Engine::Piper(_) => None,
             Engine::Supertonic(s) => Some(s.on),
         }
+    }
+
+    /// Graphics so slow that timing them properly would take a minute or more,
+    /// with nothing said meanwhile: Windows does the work on the processor
+    /// where there are none (0.1 times as fast as it's said, 2026-12-26).
+    fn hopeless(&mut self) -> Result<bool> {
+        if self.on() != Some(On::Graphics) {
+            return Ok(false);
+        }
+        // Not the first time, which has more to get ready.
+        self.pace = Pace { work: 0.0, speech: 0.0 };
+        self.said.clear();
+        self.synth("One.")?;
+        Ok(self.on() == Some(On::Graphics) && self.speed() < 0.5)
     }
 
     /// How fast this PC is with it. The first run is slower than the rest;
