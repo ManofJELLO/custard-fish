@@ -19,8 +19,14 @@ import uniffi.fsc_phone.waitForMore
 /**
  * Speech to text on the phone itself: never the kind that asks a server.
  * `ends`: going quiet is the end of a question; else only `finish` is.
+ * `patient`: they may take a while to begin.
  */
-class Hearing(private val context: Context, private val ends: () -> Boolean, private val heard: (Heard) -> Unit) {
+class Hearing(
+    private val context: Context,
+    private val ends: () -> Boolean,
+    private val patient: () -> Boolean = { false },
+    private val heard: (Heard) -> Unit,
+) {
     sealed interface Heard {
         data object Ready : Heard
         data object Began : Heard
@@ -73,14 +79,15 @@ class Hearing(private val context: Context, private val ends: () -> Boolean, pri
                 heard(h)
             }
 
-            /** They've gone on: a pause it was, not the end. */
-            private fun goesOn() {
-                if (spoke) main.removeCallbacksAndMessages(null)
+            /** A sound: they may be going on, or it was only an "mmm" or a chair. */
+            private fun sounds() {
+                if (!spoke || finishing || SystemClock.elapsedRealtime() - worded > LONGEST) return
+                endIn(maxOf(SOUND, waitForMore(all(), language()).toLong()))
             }
 
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {
-                goesOn()
+                sounds()
                 say(Heard.Began)
             }
 
@@ -88,7 +95,8 @@ class Hearing(private val context: Context, private val ends: () -> Boolean, pri
             override fun onPartialResults(results: Bundle?) {
                 val more = words(results) ?: return
                 if (more == piece) return
-                goesOn()
+                // They've gone on: a pause it was, not the end.
+                if (!finishing) main.removeCallbacksAndMessages(null)
                 spoke = true
                 piece = more
                 say(Heard.SoFar(all()))
@@ -108,8 +116,7 @@ class Hearing(private val context: Context, private val ends: () -> Boolean, pri
                 pieces.add(if (wait > 1000) open(piece) else piece)
                 piece = ""
                 say(Heard.SoFar(all()))
-                main.removeCallbacksAndMessages(null)
-                if (finishing || ends()) main.postDelayed(::enough, wait)
+                endIn(wait)
                 perhaps()
             }
 
@@ -136,13 +143,20 @@ class Hearing(private val context: Context, private val ends: () -> Boolean, pri
         return r
     }
 
+    /** That's all of it, unless something comes first. */
+    private fun endIn(wait: Long) {
+        main.removeCallbacksAndMessages(null)
+        if (finishing || ends()) main.postDelayed(::enough, wait)
+    }
+
     /**
      * Android gives up after some 10 s of quiet. Where only `finish` ends a
-     * question they may be thinking: hear on, with the microphone as it is.
+     * question, or they haven't begun one, they may be thinking: hear on, with
+     * the microphone as it is.
      */
     private fun goOn(): Boolean {
         val open = microphone
-        if (!listening || finishing || ends() || open == null || !spoke) return false
+        if (!listening || finishing || open == null || !(if (spoke) !ends() else patient())) return false
         if (SystemClock.elapsedRealtime() - worded > THINKING || again > 9) return false
         again += 1
         if (piece.isNotBlank()) pieces.add(piece)
@@ -168,6 +182,8 @@ class Hearing(private val context: Context, private val ends: () -> Boolean, pri
         val since = SystemClock.elapsedRealtime() - worded
         // (The last word is written a little after it's said.)
         if (spoke && (since > SETTLED && quiet.lasted() > STOPPED.toULong() || since > NOISY)) perhaps()
+        // Whatever Android makes of the noise around them: no words, no more to wait for.
+        if (spoke && !finishing && ends() && since > SILENT && since > SILENT + waitForMore(all(), language()).toLong()) return enough()
         looking.postDelayed(::look, 50)
     }
 
@@ -222,7 +238,7 @@ class Hearing(private val context: Context, private val ends: () -> Boolean, pri
         listening = true
         finishing = false
         spoke = false
-        main.postDelayed(::enough, NOBODY)
+        main.postDelayed(::enough, if (patient()) PATIENT else NOBODY)
         pieces.clear()
         if (before.isNotEmpty()) pieces.add(open(before))
         piece = ""
@@ -277,6 +293,11 @@ class Hearing(private val context: Context, private val ends: () -> Boolean, pri
     private companion object {
         // In milliseconds.
         const val NOBODY = 8_000L
+        const val PATIENT = 30_000L
+        // From a sound to the word it may be the start of.
+        const val SOUND = 1_500L
+        const val SILENT = 3_000L
+        const val LONGEST = 5_000L
         const val LAST = 1_200L
         const val THINKING = 60_000L
         const val SETTLED = 150L

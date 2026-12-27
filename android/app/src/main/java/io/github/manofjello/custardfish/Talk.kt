@@ -69,8 +69,8 @@ class Talk(private val app: Context) {
     /** When the assistant button was held, until that's been acted on. */
     @Volatile var called: Long? = null
 
-    /** Trial only: a recording to hear next, in place of the microphone. */
-    var clip: File? = null
+    /** Trial only: recordings to hear next, in place of the microphone. */
+    var clips = emptyList<File>()
     var showVoices by mutableStateOf(false)
     /** The app's windows in sight. */
     var windows = 0
@@ -99,14 +99,18 @@ class Talk(private val app: Context) {
         if (!on) forget()
     }
 
-    val hearing = Hearing(app, { sendsItself }, ::heard)
-    private val speaking = Speaking(app, began = ::voiceBegan, done = {
-        if (state == State.Speaking) state = State.Idle
-    })
+    /** After an answer it listens again, until they pause or stop it. */
+    var keepsGoing by mutableStateOf(settings.getBoolean("keeps going", false))
+        private set
 
-    private val playing = Playing(app, began = ::voiceBegan, done = {
-        if (state == State.Speaking) state = State.Idle
-    })
+    fun keepGoing(on: Boolean) {
+        keepsGoing = on
+        settings.edit().putBoolean("keeps going", on).apply()
+    }
+
+    val hearing = Hearing(app, { sendsItself }, { keepsGoing }, ::heard)
+    private val speaking = Speaking(app, began = ::voiceBegan, done = ::answered)
+    private val playing = Playing(app, began = ::voiceBegan, done = ::answered)
     /** The computer's, once it's been connected. */
     var computerVoices by mutableStateOf(emptyList<Voice>())
         private set
@@ -231,8 +235,27 @@ class Talk(private val app: Context) {
         began = at
         kept = before
         state = State.Opening
-        hearing.listen(clip, before)
-        clip = null
+        hearing.listen(clips.firstOrNull(), before)
+        clips = clips.drop(1)
+    }
+
+    /** The answer has been said. */
+    private fun answered() {
+        if (state != State.Speaking) return
+        // (Its last sound may still be in the room.)
+        if (keepsGoing) main.postDelayed(::next, ECHO) else state = State.Idle
+    }
+
+    private fun next() {
+        if (state != State.Speaking) return
+        // Out of sight, it doesn't listen.
+        if (hushed || windows == 0) hold() else listen()
+    }
+
+    /** The conversation waits for them, with nothing said yet. */
+    private fun hold() {
+        stop()
+        state = State.Held
     }
 
     fun stop() {
@@ -308,6 +331,8 @@ class Talk(private val app: Context) {
                 kept = h.text
                 soFar = h.text
                 state = State.Held
+            } else if (h.text.isEmpty() && keepsGoing) {
+                hold()
             } else if (h.text.isEmpty()) {
                 forget()
                 state = State.Idle
@@ -416,6 +441,7 @@ class Talk(private val app: Context) {
         private const val IDLE = 60_000L
         private const val TWICE = 700L
         private const val LATE = 1_000L
+        private const val ECHO = 200L
         private val IDLE_TOKEN = Any()
     }
 }

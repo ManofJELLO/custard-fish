@@ -62,14 +62,14 @@ class MainActivity : ComponentActivity() {
         trial(intent)
     }
 
-    /** From `adb`, in the trial build: compare recordings, or hear one at the next question. */
+    /** From `adb`, in the trial build: compare recordings, or hear some at the next questions. */
     private fun trial(intent: Intent) {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         if (intent.getBooleanExtra("compare", false)) Compare(application as App).start()
         talk.showVoices = intent.getBooleanExtra("voices", false)
         Trial.quiet = intent.getBooleanExtra("quiet", false)
         intent.getStringExtra("pick")?.let { id -> talk.computerVoices.find { it.id == id }?.let(talk::pick) ?: talk.pick(id) }
-        intent.getStringExtra("clip")?.let { talk.clip = File(File(filesDir, "clips"), File(it).name) }
+        intent.getStringExtra("clip")?.let { names -> talk.clips = names.split(",").map { File(File(filesDir, "clips"), File(it).name) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -94,9 +94,10 @@ class MainActivity : ComponentActivity() {
         // The held power button opens another window than the icon does, and
         // that one is listening by the time this one goes.
         talk.windows -= 1
-        if (talk.windows > 0) return
+        // (Nor when Android makes this one anew, as it did when the phone was turned.)
+        if (talk.windows > 0 || isChangingConfigurations) return
         // Out of sight, it doesn't listen; it may finish what it's saying.
-        if (talk.hears) if (talk.soFar.isEmpty()) talk.stop() else talk.pause()
+        if (talk.hears) if (talk.soFar.isEmpty() && !talk.keepsGoing) talk.stop() else talk.pause()
         talk.hidden()
     }
 
@@ -118,8 +119,8 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
     val context = LocalContext.current
     // Else the phone sleeps while they think, and that pauses the question.
     val view = LocalView.current
-    val hears = talk.hears
-    SideEffect { view.keepScreenOn = hears }
+    val awake = talk.hears || talk.keepsGoing && !talk.hushed && (talk.state == Talk.State.Thinking || talk.state == Talk.State.Speaking)
+    SideEffect { view.keepScreenOn = awake }
     MaterialTheme(if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding().padding(20.dp), Arrangement.spacedBy(12.dp)) {
@@ -128,14 +129,8 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
                     if (!locked) TextButton({ talk.showVoices = !talk.showVoices }) { Text(if (talk.showVoices) "Back" else "Voices") }
                 }
                 if (talk.showVoices) return@Column Voices(talk)
-                Row(
-                    Modifier.fillMaxWidth().toggleable(talk.sendsItself, role = Role.Switch, onValueChange = talk::sendItself),
-                    Arrangement.SpaceBetween,
-                    Alignment.CenterVertically,
-                ) {
-                    Text("Send when I go quiet", style = MaterialTheme.typography.bodyLarge)
-                    Switch(talk.sendsItself, null)
-                }
+                Choice("Send when I go quiet", talk.sendsItself, talk::sendItself)
+                Choice("Listen again after each answer", talk.keepsGoing, talk::keepGoing)
                 // Whoever holds a locked phone sees only what's just been said.
                 val turns = if (locked) talk.turns.takeLast(1) else talk.turns
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -151,6 +146,7 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
                 Text(talk.soFar.ifEmpty { talk.problem }, Modifier.fillMaxWidth().height(72.dp), style = MaterialTheme.typography.titleMedium)
                 // Always the same three in the same places.
                 val held = talk.hushed || talk.state == Talk.State.Held
+                val send = talk.hears || talk.state == Talk.State.Held && talk.soFar.isNotEmpty()
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
                     val on = talk.state != Talk.State.Idle
                     val go = Modifier.weight(1f).height(64.dp)
@@ -159,11 +155,19 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
                     }
                     OutlinedButton(talk::stop, go, on) { Text("Stop", style = MaterialTheme.typography.titleMedium) }
                 }
-                Button(press, Modifier.fillMaxWidth().height(88.dp), talk.state != Talk.State.Thinking, interactionSource = touches(talk) { talk.state != Talk.State.Held }) {
-                    Text(if (talk.hears || talk.state == Talk.State.Held) "Send" else "Tap to talk", style = MaterialTheme.typography.titleLarge)
+                Button(press, Modifier.fillMaxWidth().height(88.dp), talk.state != Talk.State.Thinking, interactionSource = touches(talk) { talk.state != Talk.State.Held || talk.soFar.isEmpty() }) {
+                    Text(if (send) "Send" else "Tap to talk", style = MaterialTheme.typography.titleLarge)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Choice(name: String, on: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.bodyLarge)
+        Switch(on, null)
     }
 }
 

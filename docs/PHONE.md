@@ -27,7 +27,7 @@ which Arch's `rust` package doesn't have (rustup does).
 
 The trial app reads the code from `files/code` in its own folder (`adb shell run-as`).
 From `adb`, `am start ... --es clip NAME.pcm` has it hear a recording from `files/clips`
-at the next question, `--ez compare true` hears them all into `files/clips.txt`, and
+at the next question (`A.pcm,B.pcm`: at the next ones), `--ez compare true` hears them all into `files/clips.txt`, and
 `--ez voices true` opens the list of voices, `--es pick ID` picks one, and `--ez quiet true`
 makes it do everything without a sound. How long each part took is kept in `files/times.txt`.
 
@@ -49,6 +49,10 @@ Android would send "What was the" at the first pause. So it listens piece by pie
 sure. Speech in the meantime goes on with the same question. Android's own question marks
 don't count: it puts one after "What was the", too.
 
+Any sound puts that off, as it may be the next word: but only by 1.5 s, unless words do
+come. A mere "mmm" used to cancel it, and the question stayed on "Listening" until
+Android gave up. After 3 s without a new word it's the end, whatever Android says.
+
 ## Asking early
 
 Android says that they've stopped 0.8 s after they have, and then comes the wait above.
@@ -64,13 +68,17 @@ leave nothing in the conversation. The trial's Claude has no tools, and is inter
 ## Pause, Stop, and the big button
 
 A phone is used among other people and noises (the user, 2026-12-27). So it listens only
-when it's asked to, never by itself after an answer, and anything can be held:
+when it's asked to, by itself after an answer only if they chose that, and anything can be held:
 
 - **Tap to talk**, which is **Send** during a question: no need to wait for quiet.
 - The switch "Send when I go quiet" (on at first): off, a question goes only by "Send", and
   nothing leaves the phone before that, no early question either. After a minute's silence
   it's paused, not sent. (Android's recognizer gives up after some 10 s; it's started again
   on the same microphone.)
+- The switch "Listen again after each answer" (off at first) keeps a conversation going.
+  Pause holds it, whether it's speaking or listening, and Continue goes on with the same.
+  After 30 s in which nobody says anything it pauses itself, and it does so in place of
+  listening when it's out of sight.
 - **Pause / Continue**: a question keeps its words with the microphone off; an answer stops
   where it is (Android's own voices: at the start of the sentence); one that's still
   being thought of comes in writing only.
@@ -96,6 +104,11 @@ was meant for "Send" does nothing.
 
 - The held power button and the icon each open a window of their own (two tasks). The old one's
   `onStop` comes 0.4 s after the new one has begun to listen, so only the last may stop it.
+- Turned on its side, the phone made the window anew, and the old one's `onStop` ended the
+  listening that the power button had just begun. So the app stays upright, and takes such
+  changes itself (`configChanges`).
+- A power button held for less than 0.5 s only wakes the phone. With the app in front since
+  before, that looks as if it had opened and didn't listen.
 - Kill the app's process a few times and Android stops starting it as the assistant: holding
   power does nothing until it's installed again (`dumpsys voiceinteraction`: `mService=null`).
 - One `SpeechRecognizer`, kept: made anew for each question it's still busy with the last.
