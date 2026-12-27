@@ -21,8 +21,10 @@ use fsc_core::lang::{self, Language, Spoken};
 use fsc_core::permission::{self, Answer, PermissionAsk};
 use fsc_core::timings::{self, Step};
 use fsc_core::ui_text::{fill, tr, upper};
+use fsc_phone::computer::Id;
 
 mod asides;
+mod phones;
 mod reports;
 mod settings;
 mod updates;
@@ -36,6 +38,7 @@ use crate::draw::{Canvas, Frame, dotfont, panel, viz::Viz};
 use crate::history::{Card, History, Kind};
 use crate::icon::IconState;
 use crate::outside;
+use crate::phones::{Line, Phones, Question};
 use crate::platform::notify;
 use crate::speech_text::SentenceBuffer;
 use crate::style::{self, Palette, Rgb, SystemColors, ThemeMode};
@@ -78,6 +81,8 @@ fn prompt_mark(voice: bool) -> &'static str {
 
 pub const STATUS_PITCH: f64 = 3.0;
 const STATUS_DOT: f64 = 1.15;
+/// A permission question on a phone waits this long for its answer.
+const PHONE_ANSWERS: Duration = Duration::from_secs(5 * 60);
 /// A push-to-talk release sooner than this after the press counts as a
 /// tap: keep listening and let the VAD decide when you've finished.
 const TAP: Duration = Duration::from_millis(350);
@@ -149,7 +154,8 @@ pub enum Effect {
     /// back what was there, and read it (`Controller::selection`).
     TakeCopied { serial: i64, allowed: bool },
     /// The settings window has something new to show; `show`: put it up.
-    Settings { show: bool },
+    /// `show`: bring it up, on this page if there's one.
+    Settings { show: bool, page: Option<usize> },
 }
 
 /// A timer the controller set, come due (`AppEvent::Timer`).
@@ -169,6 +175,12 @@ pub enum Timer {
     Marker(u64),
     /// What kept a waiting prompt is over.
     Waiting,
+    /// A phone has had long enough to say whether its question was all of it.
+    PhoneSure(Id),
+    /// ... and to answer this permission question (its card).
+    PhoneAsk(u64),
+    /// The code for a phone to read is too old.
+    PhoneCode(u64),
 }
 
 /// Dictating into another app.
@@ -224,6 +236,8 @@ Esc stops.";
 /// A permission question on screen.
 struct OpenAsk {
     ask: PermissionAsk,
+    /// It's asked on the phone the question came from.
+    phone: Option<Question>,
     /// Its card in the history.
     card: u64,
 }
@@ -253,6 +267,11 @@ struct Exchange {
     looks: bool,
     /// Its session has ended meanwhile.
     left: bool,
+    /// Asked on a phone, and answered there.
+    phone: Option<Question>,
+    /// That phone's user may not be done asking: it isn't shown or saved
+    /// before it's certain (`phones`).
+    early: bool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -360,6 +379,12 @@ struct State {
     heard_at: Option<Instant>,
     /// The current prompt was spoken, so the reply should be too.
     voice_turn: bool,
+    /// It was asked on a phone: nothing of the reply is spoken here.
+    phone_turn: bool,
+    /// A phone's early question that was answered before it was certain that
+    /// it was all of it, and why it failed, if it did.
+    unsure: Option<(Exchange, Option<String>)>,
+    phone_page: phones::Page,
     sentences: SentenceBuffer,
     /// A two-way voice conversation is open: the mic stays live (headset in
     /// its two-way profile) and we listen again after each reply, until the
@@ -505,6 +530,9 @@ struct Waiting {
     /// It needs what's before it to be done: the agent's turn, and the
     /// asides up to this one. Not to be asked beside those.
     in_turn: Option<u64>,
+    /// See `Exchange`. While it's early, it's in no group.
+    phone: Option<Question>,
+    early: bool,
 }
 
 /// For the agent: where the user cut its speech off.
@@ -540,6 +568,9 @@ pub struct Controller {
     tray_tx: mpsc::UnboundedSender<TrayUpdate>,
     /// For work done off the UI thread (timers, downloads) to report back.
     events: async_channel::Sender<AppEvent>,
+    /// The user's phones, and the way back to them.
+    phones: Option<std::sync::Arc<Phones>>,
+    line: Option<std::sync::Arc<dyn Line>>,
     st: State,
     pub history: History,
     effects: Vec<Effect>,
@@ -612,6 +643,8 @@ impl Controller {
             audio,
             tray_tx,
             events,
+            phones: None,
+            line: None,
             st: State {
                 claude: Phase::Idle,
                 listening: None,
@@ -664,6 +697,9 @@ impl Controller {
                 wait: None,
                 heard_at: None,
                 voice_turn: false,
+                phone_turn: false,
+                unsure: None,
+                phone_page: phones::Page::default(),
                 sentences,
                 conversation: false,
                 speech_pending: false,
@@ -783,6 +819,7 @@ impl Controller {
             }
             AppEvent::Agent(e) => self.agent_event(e),
             AppEvent::Aside(id, e) => self.aside_event(id, e),
+            AppEvent::Phone(h) => self.phone_event(h),
             AppEvent::Capture(c) => self.capture_event(c),
             AppEvent::Audio(e) => self.audio_event(e),
             AppEvent::VoiceFetch { voice, progress } => self.voice_fetch(voice, progress),
@@ -825,6 +862,12 @@ impl Controller {
                 }
             }
             Timer::Waiting => _ = self.send_waiting(),
+            Timer::PhoneSure(id) => self.phone_unsure(id),
+            Timer::PhoneAsk(card) => self.phone_silent(card),
+            Timer::PhoneCode(nth) => {
+                self.drop_code(Some(nth), tr("That code is too old now."));
+                self.refresh();
+            }
             Timer::HangUp => {
                 let st = &self.st;
                 let idle = !st.conversation
@@ -991,6 +1034,7 @@ impl Controller {
             Command::Update { install } => return self.update_command(install),
             Command::SendReport => return self.send_report(),
             Command::Analyze => return self.analyze(),
+            Command::ConnectPhone => return self.connect_phone(),
             Command::Speed { percent } => return self.set_speed(percent),
             Command::Restart => return self.restart(),
             Command::Quit => {
@@ -1023,6 +1067,9 @@ impl Controller {
                 if let Some(cur) = st.current.as_mut() {
                     cur.text.push_str(&t);
                     cur.stale = true;
+                    if let Some(q) = cur.phone.as_ref().filter(|_| !st.stopping) {
+                        q.text(&t);
+                    }
                 }
                 let ready = if speak { st.sentences.push(&t) } else { Vec::new() };
                 if !ready.is_empty() || (!speak && !t.trim().is_empty()) {
@@ -1110,6 +1157,15 @@ impl Controller {
                     w.ends(Instant::now());
                 }
                 self.log_wait();
+                if let Some(q) = cur.as_ref().and_then(|c| c.phone.as_ref()) {
+                    q.done(if interrupted { Some("it was stopped.".into()) } else { error.clone() });
+                }
+                if let Some(early) = cur.take_if(|c| c.early) {
+                    self.st.unrecorded = false;
+                    if !interrupted {
+                        self.st.unsure = Some((early, error.clone()));
+                    }
+                }
                 if let Some(cur) = &cur {
                     let note = if interrupted { Some(format!("({})", tr("stopped"))) } else { error.as_ref().map(|e| format!("! {e}")) };
                     if !std::mem::take(&mut self.st.unrecorded) {
@@ -1157,7 +1213,7 @@ impl Controller {
                     && !spoken
                     && (!self.is_open() || self.headless())
                     && self.cfg.ui.notify_when_hidden
-                    && let Some(cur) = cur
+                    && let Some(cur) = cur.filter(|c| c.phone.is_none())
                 {
                     notify(&cur.text);
                 }
@@ -1779,7 +1835,10 @@ impl Controller {
             waited: false,
             looks: false,
             left: false,
+            phone: None,
+            early: false,
         });
+        st.phone_turn = false;
         st.sentences.clear();
         self.set_claude(if self.st.asks.is_empty() { Phase::Thinking } else { Phase::Asking });
         self.scroll_to_end(false);
@@ -1811,7 +1870,7 @@ impl Controller {
         let shot = if image.is_some() { crate::history::SHOT_MARK } else { "" };
         self.history.push(group, Kind::Prompt, &format!("{} {shot}{text}", prompt_mark(voice)));
         self.effects.push(Effect::HistoryShown(true));
-        Waiting { text: text.to_string(), voice, speak: voice, cut: self.st.cut_off.take(), image, group, note: None, in_turn: None }
+        Waiting { text: text.to_string(), voice, speak: voice, cut: self.st.cut_off.take(), image, group, note: None, in_turn: None, phone: None, early: false }
     }
 
     /// What goes with `question`: the time, so that it needn't be looked up,
@@ -1834,14 +1893,17 @@ impl Controller {
         // (If it already waited for what it needs, it needn't again.)
         // (0: there were none to wait for.)
         let waited = w.in_turn.is_some_and(|last| last > 0);
-        let again = (self.st.asides_running() > 0 && w.in_turn.is_none()).then(|| Waiting { cut: None, note: None, in_turn: Some(self.st.asides_made), ..w.clone() });
-        let Waiting { text, voice, speak, mut cut, image, group, note, in_turn: _ } = w;
+        let again = (self.st.asides_running() > 0 && w.in_turn.is_none() && w.phone.is_none()).then(|| Waiting { cut: None, note: None, in_turn: Some(self.st.asides_made), ..w.clone() });
+        let Waiting { text, voice, speak, mut cut, image, group, note, in_turn: _, phone, early } = w;
         // Typed instead of said: the mic isn't waited on for it. (In a
         // conversation it opens again after the reply.)
+        // (What's asked on a phone leaves what goes on here alone.)
         if !voice && self.st.listening.is_some() {
             self.cancel_listen();
         }
-        self.stop_speaking();
+        if phone.is_none() {
+            self.stop_speaking();
+        }
         // A highlight from before is done with: Ctrl+C during this reply stops it.
         if now {
             self.effects.push(Effect::ClearPick);
@@ -1856,18 +1918,17 @@ impl Controller {
         }
         self.st.session_dirty = true;
         let recorded = if image.is_some() { format!("[screenshot] {text}") } else { text.clone() };
-        self.st.unrecorded = false;
-        self.record_question(&recorded, voice);
+        self.st.unrecorded = early;
+        if !early {
+            self.record_question(&recorded, voice);
+        }
 
         self.show_current();
         if let Some(note) = note {
             self.history.remove(note);
         }
         // (Its own place is gone if the conversation shown was cleared.)
-        let reply = self.history.append_to_group(group, Kind::Reply, "").unwrap_or_else(|| self.history.push(group, Kind::Reply, ""));
-        self.history.set_visible(reply, false);
-        self.history.trim(MAX_EXCHANGES);
-        self.effects.push(Effect::HistoryShown(true));
+        let reply = if early { 0 } else { self.new_reply(group) };
 
         let st = &mut self.st;
         st.current = Some(Exchange {
@@ -1883,19 +1944,23 @@ impl Controller {
             waited,
             looks: false,
             left: false,
+            phone: phone.clone(),
+            early,
         });
         st.voice_turn = speak;
+        st.phone_turn = phone.is_some();
         st.stopping = false;
         st.deaf = 0;
         st.sentences.clear();
         let sent_at = Instant::now();
-        st.wait = Some(Wait::new(st.heard_at.take().filter(|_| voice).unwrap_or(sent_at), sent_at));
+        // (Not timed for a phone: the wait there isn't known here.)
+        st.wait = phone.is_none().then(|| Wait::new(st.heard_at.take().filter(|_| voice).unwrap_or(sent_at), sent_at));
         if speak {
             self.timer(CHECKING_AFTER, Timer::Checking(group));
         }
         let can_wait = self.st.current.as_ref().is_some_and(|c| c.again.is_some());
         self.set_claude(if self.st.asks.is_empty() { Phase::Thinking } else { Phase::Asking });
-        let mut sent = self.context_note(&text);
+        let mut sent = if phone.is_some() { self.phone_note(&text) } else { self.context_note(&text) };
         sent.push_str(&self.meanwhile(can_wait));
         if let Some(note) = self.st.language_note.take() {
             sent.push_str(&format!("({note})\n\n"));
@@ -1907,19 +1972,32 @@ impl Controller {
             sent.push_str("(This waited for what came before it. That's done now, so answer this one.)\n\n");
         }
         sent.push_str(&text);
-        self.claude.ask(fsc_core::agent::Prompt { text: sent, images: image.into_iter().collect() });
+        self.claude.ask(fsc_core::agent::Prompt { text: sent, images: image.into_iter().collect(), early });
         self.scroll_to_end(now);
         self.tell_ready();
-        if self.listen_along() {
+        if phone.is_none() && self.listen_along() {
             let stop = upper(fsc_core::commands::say(SpokenCommand::Stop, self.st.spoken.code));
             self.flash_meta_for(&fill("STILL LISTENING · SAY {stop} TO STOP IT", &[("stop", &stop)]), Duration::from_secs(5));
         }
+    }
+
+    /// The line for the reply to the question in `group`, shown once there's
+    /// something in it.
+    fn new_reply(&mut self, group: u64) -> u64 {
+        let reply = self.history.append_to_group(group, Kind::Reply, "").unwrap_or_else(|| self.history.push(group, Kind::Reply, ""));
+        self.history.set_visible(reply, false);
+        self.history.trim(MAX_EXCHANGES);
+        self.effects.push(Effect::HistoryShown(true));
+        reply
     }
 
     /// Tell what the asides have found, or else send the next prompt that's
     /// waiting, if it's its turn: the reply before it is over, and heard,
     /// and the user isn't speaking. Whether one was sent.
     fn send_waiting(&mut self) -> bool {
+        if self.send_phones() {
+            return true;
+        }
         self.tell_ready();
         let st = &self.st;
         let theirs = st.transcribing || (st.listening.is_some() && (st.speech_started || !st.follow_up));
@@ -1927,7 +2005,7 @@ impl Controller {
         if theirs || ours || st.claude.busy() || !st.asks.is_empty() || st.dictating.is_some() || st.learning.is_some() || st.quitting {
             return false;
         }
-        let its_turn = |w: &Waiting| w.in_turn.is_none_or(|last| !st.asides.iter().any(|a| a.runs() && a.id() <= last));
+        let its_turn = |w: &Waiting| !w.early && w.in_turn.is_none_or(|last| !st.asides.iter().any(|a| a.runs() && a.id() <= last));
         let Some(w) = st.waiting.iter().position(its_turn).and_then(|i| self.st.waiting.remove(i)) else { return false };
         self.send(w, false);
         true
@@ -1952,7 +2030,7 @@ impl Controller {
             self.claude.add(text);
             group
         };
-        let w = Waiting { text: text.into(), voice, speak: voice, cut: None, image: None, group, note: None, in_turn: None };
+        let w = Waiting { text: text.into(), voice, speak: voice, cut: None, image: None, group, note: None, in_turn: None, phone: None, early: false };
         self.st.added.push_back(w);
         if self.st.added.len() > 8 {
             self.st.added.pop_front();
@@ -2236,7 +2314,7 @@ impl Controller {
     }
 
     fn should_speak(&self) -> bool {
-        self.speaks(self.st.voice_turn)
+        !self.st.phone_turn && self.speaks(self.st.voice_turn)
     }
 
     /// Whether what answers a question is spoken. `spoken`: that was.
@@ -3946,7 +4024,8 @@ impl Controller {
 
     pub fn hide(&mut self) {
         // Closing the popup is a "no" to anything still waiting for permission.
-        let open: Vec<String> = self.st.asks.iter().map(|a| a.ask.id.clone()).collect();
+        // (Not to what's asked on a phone.)
+        let open: Vec<String> = self.st.asks.iter().filter(|a| a.phone.is_none()).map(|a| a.ask.id.clone()).collect();
         for id in open {
             self.send_answer(&id, Answer::Deny);
             self.close_ask(&id, &format!("󰅖 {}", tr("DENIED (CLOSED)")));
@@ -3981,7 +4060,8 @@ impl Controller {
             }
             return;
         }
-        if !self.is_open() || self.headless() {
+        let phone = self.phone_asked(&ask.id);
+        if phone.is_none() && (!self.is_open() || self.headless()) {
             self.show(false);
             let how = if self.headless() { " (fsc allow / fsc deny)" } else { "" };
             let shown = fsc_core::ui_text::language();
@@ -4031,7 +4111,11 @@ impl Controller {
             None => self.history.insert_card(reply, &title, card),
         };
         self.effects.push(Effect::HistoryShown(true));
-        self.st.asks.push(OpenAsk { ask: ask.clone(), card: id });
+        self.st.asks.push(OpenAsk { ask: ask.clone(), phone: phone.clone(), card: id });
+        if let Some(q) = phone {
+            q.permission(&ask);
+            self.timer(PHONE_ANSWERS, Timer::PhoneAsk(id));
+        }
         self.audio.set_asking(true);
         if let Some(w) = &mut self.st.wait {
             w.asks(true, Instant::now());
@@ -4054,7 +4138,7 @@ impl Controller {
     /// Read the question aloud (when replies are spoken) and listen for the answer.
     fn put_question(&mut self, ask: &PermissionAsk) {
         self.st.answer_tries = 0;
-        if self.speaks(self.asked_by_voice(&ask.id)) {
+        if self.phone_asked(&ask.id).is_none() && self.speaks(self.asked_by_voice(&ask.id)) {
             // Finish the sentence in progress first.
             // (Not before what's held back of that reply.)
             if self.should_speak()
@@ -4156,6 +4240,9 @@ impl Controller {
         }
         let Some(i) = self.st.asks.iter().position(|a| a.ask.id == id) else { return false };
         let open = self.st.asks.remove(i);
+        if let Some(q) = &open.phone {
+            q.permission_closed(id);
+        }
         self.st.answer_tries = 0;
         let none_left = self.st.asks.is_empty();
         if none_left {
@@ -4365,6 +4452,7 @@ impl Controller {
     }
 
     fn push_tray(&mut self) {
+        self.tell_phones();
         let st = &mut self.st;
         let state = IconState {
             phase: st.phase(),
@@ -4393,7 +4481,7 @@ impl Controller {
     /// Show the settings window's state again, if it's open.
     fn push_settings(&mut self) {
         if self.settings.is_some() {
-            self.effects.push(Effect::Settings { show: false });
+            self.effects.push(Effect::Settings { show: false, page: None });
         }
     }
 

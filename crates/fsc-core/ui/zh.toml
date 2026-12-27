@@ -318,3 +318,18 @@
 "Some of your changes count once it has restarted." = "有些更改要重新启动后才生效。"
 "{key} can't be used. Write it like alt+shift+a." = "不能用 {key}。请写成 alt+shift+a 这样。"
 "{key} is already used for something else here." = "{key} 在这里已有别的用途。"
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "连接手机…"
+"Phone" = "手机"
+"Show a code" = "显示二维码"
+"To ask from there: this computer does the thinking, and has to be on." = "从手机上提问：思考的是这台电脑，它必须开着。"
+"Code" = "二维码"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "用 Custard Fish 应用扫描。只能用一次，十分钟内有效，并且这个窗口要开着。"
+"The code shows up here." = "二维码会显示在这里。"
+"That code is too old now." = "那个二维码已经过期了。"
+"{name} is connected." = "{name} 已连接。"
+"Your phones" = "你的手机"
+"No phones yet" = "还没有手机"
+"Remove it" = "移除"
+"If you've lost it, or don't use it any more." = "如果手机丢了，或者不再使用。"

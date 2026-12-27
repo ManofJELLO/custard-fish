@@ -317,3 +317,18 @@
 "Some of your changes count once it has restarted." = "Деякі зміни діють лише після перезапуску."
 "{key} can't be used. Write it like alt+shift+a." = "{key} не підходить. Пишіть так: alt+shift+a."
 "{key} is already used for something else here." = "{key} тут уже використовується для іншого."
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "Під'єднати телефон…"
+"Phone" = "Телефон"
+"Show a code" = "Показати код"
+"To ask from there: this computer does the thinking, and has to be on." = "Щоб питати звідти: думає цей комп'ютер, і він має бути ввімкнений."
+"Code" = "Код"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "Відскануйте його застосунком Custard Fish. Він діє один раз, десять хвилин, поки це вікно відкрите."
+"The code shows up here." = "Код з'явиться тут."
+"That code is too old now." = "Цей код уже застарий."
+"{name} is connected." = "Під'єднано: {name}."
+"Your phones" = "Ваші телефони"
+"No phones yet" = "Телефонів ще немає"
+"Remove it" = "Вилучити"
+"If you've lost it, or don't use it any more." = "Якщо ви його загубили або більше ним не користуєтеся."

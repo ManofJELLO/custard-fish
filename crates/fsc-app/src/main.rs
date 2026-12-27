@@ -19,6 +19,7 @@ mod hotkeys;
 mod icon;
 mod log;
 mod outside;
+mod phones;
 mod platform;
 mod qt;
 mod restart;
@@ -86,6 +87,8 @@ pub enum AppEvent {
     Agent(AgentEvent),
     /// The same from the session of a question asked meanwhile, by number.
     Aside(u64, AgentEvent),
+    /// From one of the user's phones.
+    Phone(fsc_phone::computer::Heard),
     Audio(fsc_audio::AudioEvent),
     Theme(ThemeMode),
     /// The desktop's accent colour changed (`None`: it has none).
@@ -289,6 +292,8 @@ fn run() -> Result<()> {
         rt.spawn(tray::run(first_icon, first_menu, tray_rx, ev_tx.clone()));
     }
 
+    // Phones have been connected here: they ask early.
+    AgentHandle::expect_early(fsc_core::paths::phones().is_some_and(|f| f.exists()));
     let agent = {
         let tx = ev_tx.clone();
         AgentHandle::spawn(&cfg, cfg.home(), move |e| {
@@ -333,7 +338,7 @@ fn run() -> Result<()> {
     }
 
     let surface = cfg.ui.surface;
-    let ctl = controller::Controller::new(
+    let mut ctl = controller::Controller::new(
         cfg,
         Palette::new(initial_theme, accent.unwrap_or(style::NOTHING_RED)),
         accent,
@@ -342,6 +347,7 @@ fn run() -> Result<()> {
         tray_tx,
         ev_tx.clone(),
     );
+    ctl.start_phones();
     qt::bridge::STARTUP.with(|s| *s.borrow_mut() = Some(qt::bridge::Startup { ctl, events: ev_rx }));
 
     let mut app = QGuiApplication::new();

@@ -11,7 +11,7 @@ QtObject {
 
     property Connections asked: Connections {
         target: Backend
-        function onShowSettings() {
+        function onShowSettings(page) {
             if (!maker.window) {
                 maker.window = maker.part.createObject(null)
                 if (!maker.window) {
@@ -21,7 +21,7 @@ QtObject {
                 }
                 maker.window.gone.connect(maker.letGo)
             }
-            maker.window.present()
+            maker.window.present(page)
         }
     }
 

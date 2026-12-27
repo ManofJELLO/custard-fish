@@ -317,3 +317,18 @@
 "Some of your changes count once it has restarted." = "Některé změny platí až po restartu."
 "{key} can't be used. Write it like alt+shift+a." = "{key} nelze použít. Napište to jako alt+shift+a."
 "{key} is already used for something else here." = "{key} se tu už používá k něčemu jinému."
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "Připojit telefon…"
+"Phone" = "Telefon"
+"Show a code" = "Ukázat kód"
+"To ask from there: this computer does the thinking, and has to be on." = "Abyste se mohli ptát odtud: přemýšlí tento počítač a musí být zapnutý."
+"Code" = "Kód"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "Naskenujte ho aplikací Custard Fish. Funguje jednou, deset minut, dokud je toto okno otevřené."
+"The code shows up here." = "Kód se zobrazí tady."
+"That code is too old now." = "Ten kód je už příliš starý."
+"{name} is connected." = "{name} je připojený."
+"Your phones" = "Vaše telefony"
+"No phones yet" = "Zatím žádné telefony"
+"Remove it" = "Odebrat"
+"If you've lost it, or don't use it any more." = "Pokud jste ho ztratili nebo ho už nepoužíváte."

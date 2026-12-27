@@ -31,6 +31,21 @@ pub enum Change {
     Key(&'static str),
     /// Open the settings file in the desktop's editor.
     OpenFile,
+    /// Choose this phone in the list (its id).
+    Phone(String),
+    RemovePhone(String),
+}
+
+/// The phones, for their page.
+#[derive(Debug, Clone, Default)]
+pub struct PhonesShown {
+    /// Each one's id, its name, and the day it was connected.
+    pub list: Vec<(String, String, String)>,
+    pub chosen: Option<usize>,
+    /// The code for a phone to read, as a picture, or what's said there
+    /// when there's none.
+    pub code: String,
+    pub said: String,
 }
 
 /// A value for the settings file.
@@ -68,6 +83,8 @@ pub enum Control {
     Text { value: String, to: Change },
     /// The row's buttons (there may be none: a line to read).
     Buttons(Vec<Choice>),
+    /// A picture of a code (a URL), or, if that's empty, this text.
+    Code { picture: String, text: String },
 }
 
 /// An option, or a button. Without a change it's a note, greyed out.
@@ -90,6 +107,7 @@ pub struct View<'a> {
     pub volume: f32,
     /// What "ignore distant voices" goes back to when it's turned on.
     pub distant: f32,
+    pub phones: &'a PhonesShown,
 }
 
 impl Row {
@@ -152,6 +170,7 @@ pub fn pages(v: &View) -> Vec<Page> {
         page(tr("Agent"), agent(v)),
         page(tr("Look"), look(v)),
         page(tr("Keys"), keys(&v.file.keys)),
+        page(tr("Phone"), phone(v.phones)),
         page(tr("This computer"), computer(v)),
     ]
 }
@@ -321,6 +340,31 @@ fn keys(k: &KeysConfig) -> Vec<Row> {
     ]
 }
 
+/// Where `phone` is among the pages.
+pub const PHONE_PAGE: usize = 5;
+
+fn phone(p: &PhonesShown) -> Vec<Row> {
+    let text = if p.said.is_empty() { tr("The code shows up here.").to_string() } else { p.said.clone() };
+    let none = Choice { label: tr("No phones yet").into(), enabled: false, to: None };
+    let phones = p.list.iter().map(|(id, name, added)| Choice {
+        label: format!("{name} · {added}"),
+        enabled: true,
+        to: Some(Change::Phone(id.clone())),
+    });
+    let phones: Vec<_> = if p.list.is_empty() { vec![none] } else { phones.collect() };
+    let chosen = p.chosen.and_then(|i| p.list.get(i));
+    let remove = Choice { label: tr("Remove it").into(), enabled: chosen.is_some(), to: chosen.map(|(id, ..)| Change::RemovePhone(id.clone())) };
+    let connect = Choice { label: tr("Show a code").into(), enabled: true, to: Some(Change::Do(Command::ConnectPhone)) };
+    vec![
+        Row::new(tr("Connect a phone…").trim_end_matches('…').trim(), Control::Buttons(vec![connect]))
+            .note(tr("To ask from there: this computer does the thinking, and has to be on.")),
+        Row::new(tr("Code"), Control::Code { picture: p.code.clone(), text })
+            .note(tr("Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open.")),
+        Row::new(tr("Your phones"), Control::Pick { selected: p.chosen, options: phones }),
+        Row::new("", Control::Buttons(vec![remove])).note(tr("If you've lost it, or don't use it any more.")),
+    ]
+}
+
 fn computer(v: &View) -> Vec<Row> {
     let m = v.menu;
     let version = fill("Version {v}", &[("v", env!("CARGO_PKG_VERSION"))]);
@@ -415,6 +459,7 @@ impl Acts {
             }
             Control::Text { value, to } => json!({ "kind": "text", "value": value, "act": self.number(Some(to)) }),
             Control::Buttons(list) => json!({ "kind": "buttons", "options": choices(list) }),
+            Control::Code { picture, text } => json!({ "kind": "code", "code": picture, "text": text }),
         };
         row["label"] = json!(r.label);
         row["note"] = json!(r.note);
@@ -434,7 +479,23 @@ mod tests {
         let mut m = MenuState::new(cfg);
         (m.my_voice, m.report) = (false, Default::default());
         change(&mut m);
-        pages(&View { menu: &m, muted: false, mics, file: cfg, volume: cfg.voice.volume, distant: 5.0 })
+        pages(&View { menu: &m, muted: false, mics, file: cfg, volume: cfg.voice.volume, distant: 5.0, phones: &PhonesShown::default() })
+    }
+
+    #[test]
+    fn a_phone_is_removed_only_once_chosen() {
+        let mut p = PhonesShown { list: vec![("k1".into(), "Pixel".into(), "2026-12-27".into())], ..Default::default() };
+        let remove = |p: &PhonesShown| match &phone(p)[3].control {
+            Control::Buttons(b) => (b[0].enabled, b[0].to.clone()),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(remove(&p), (false, None));
+        p.chosen = Some(0);
+        assert_eq!(remove(&p), (true, Some(Change::RemovePhone("k1".into()))));
+        let kinds = |p: &PhonesShown| phone(p).iter().map(|r| std::mem::discriminant(&r.control)).collect::<Vec<_>>();
+        assert_eq!(kinds(&p), kinds(&PhonesShown::default()));
+        let cfg = Config::default();
+        assert_eq!(shown(&cfg, |_| {}, &Mics::default())[PHONE_PAGE].title, "Phone");
     }
 
     fn row<'a>(pages: &'a [Page], label: &str) -> &'a Row {
@@ -517,6 +578,7 @@ mod tests {
             match &r.control {
                 Control::Switch { to, .. } | Control::Text { to, .. } => check(to),
                 Control::Pick { options, .. } | Control::Buttons(options) => options.iter().filter_map(|o| o.to.as_ref()).for_each(&mut check),
+                Control::Code { .. } => {}
             }
         }
         assert!(n > 25, "{n}");

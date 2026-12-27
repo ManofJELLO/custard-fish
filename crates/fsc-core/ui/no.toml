@@ -317,3 +317,18 @@
 "Some of your changes count once it has restarted." = "Noen endringer gjelder først etter en omstart."
 "{key} can't be used. Write it like alt+shift+a." = "{key} kan ikke brukes. Skriv det som alt+shift+a."
 "{key} is already used for something else here." = "{key} brukes allerede til noe annet her."
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "Koble til en telefon…"
+"Phone" = "Telefon"
+"Show a code" = "Vis en kode"
+"To ask from there: this computer does the thinking, and has to be on." = "Så du kan spørre derfra: denne datamaskinen tenker, og må være på."
+"Code" = "Kode"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "Skann den med appen Custard Fish. Den virker én gang, i ti minutter, mens dette vinduet er åpent."
+"The code shows up here." = "Koden vises her."
+"That code is too old now." = "Den koden er for gammel nå."
+"{name} is connected." = "{name} er tilkoblet."
+"Your phones" = "Telefonene dine"
+"No phones yet" = "Ingen telefoner ennå"
+"Remove it" = "Fjern den"
+"If you've lost it, or don't use it any more." = "Hvis du har mistet den, eller ikke bruker den lenger."

@@ -317,3 +317,18 @@
 "Some of your changes count once it has restarted." = "Beberapa perubahan baru berlaku setelah dimulai ulang."
 "{key} can't be used. Write it like alt+shift+a." = "{key} tidak bisa dipakai. Tulis seperti alt+shift+a."
 "{key} is already used for something else here." = "{key} sudah dipakai untuk hal lain di sini."
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "Hubungkan ponsel…"
+"Phone" = "Ponsel"
+"Show a code" = "Tampilkan kode"
+"To ask from there: this computer does the thinking, and has to be on." = "Untuk bertanya dari sana: komputer ini yang berpikir, dan harus menyala."
+"Code" = "Kode"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "Pindai dengan aplikasi Custard Fish. Berlaku sekali, selama sepuluh menit, selagi jendela ini terbuka."
+"The code shows up here." = "Kodenya muncul di sini."
+"That code is too old now." = "Kode itu sudah terlalu lama."
+"{name} is connected." = "{name} terhubung."
+"Your phones" = "Ponsel Anda"
+"No phones yet" = "Belum ada ponsel"
+"Remove it" = "Hapus"
+"If you've lost it, or don't use it any more." = "Jika hilang, atau tidak Anda pakai lagi."

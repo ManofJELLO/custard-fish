@@ -196,6 +196,9 @@ enum Cmd {
     /// Find out again which speech models this PC is fast enough for, and use
     /// those (it does so by itself when first started)
     Analyze,
+    /// Show a code that connects your phone (the Custard Fish app reads it),
+    /// and print it. It works once, for ten minutes
+    ConnectPhone,
     /// Start fscd when you log in (on), or stop doing that (off), the way
     /// this desktop does it. Shows the changes and asks first.
     Autostart {
@@ -325,6 +328,7 @@ fn main() -> ExitCode {
         Cmd::Report => return report::run(),
         Cmd::Look => Command::Look,
         Cmd::Analyze => Command::Analyze,
+        Cmd::ConnectPhone => Command::ConnectPhone,
         Cmd::Restart => Command::Restart,
         Cmd::Speed { percent } => Command::Speed { percent },
         Cmd::Mcp => return mcp::run(),

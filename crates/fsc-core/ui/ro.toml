@@ -317,3 +317,18 @@
 "Some of your changes count once it has restarted." = "Unele schimbări contează abia după repornire."
 "{key} can't be used. Write it like alt+shift+a." = "{key} nu poate fi folosită. Scrie-o ca alt+shift+a."
 "{key} is already used for something else here." = "{key} e folosită deja aici pentru altceva."
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "Conectează un telefon…"
+"Phone" = "Telefon"
+"Show a code" = "Arată un cod"
+"To ask from there: this computer does the thinking, and has to be on." = "Ca să întrebi de acolo: acest calculator gândește și trebuie să fie pornit."
+"Code" = "Cod"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "Scanează-l cu aplicația Custard Fish. Merge o singură dată, zece minute, cât timp fereastra aceasta e deschisă."
+"The code shows up here." = "Codul apare aici."
+"That code is too old now." = "Codul acela e prea vechi acum."
+"{name} is connected." = "{name} este conectat."
+"Your phones" = "Telefoanele tale"
+"No phones yet" = "Încă niciun telefon"
+"Remove it" = "Elimină-l"
+"If you've lost it, or don't use it any more." = "Dacă l-ai pierdut sau nu-l mai folosești."

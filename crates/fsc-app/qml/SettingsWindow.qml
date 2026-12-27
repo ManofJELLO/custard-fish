@@ -67,12 +67,23 @@ Window {
 
     function fg(a) { return Qt.rgba(Backend.fg.r, Backend.fg.g, Backend.fg.b, a) }
 
-    function present() {
+    // `to`: the page to show, or -1 for the one it's on.
+    function present(to) {
+        if (to >= 0) win.turnTo(to)
         if (win.visibility === Window.Minimized) win.showNormal()
         else win.show()
         Backend.comeForward()
         win.raise()
         win.requestActivate()
+    }
+
+    function turnTo(page) {
+        win.problem = ""
+        root.forceActiveFocus() // what's being typed is saved first
+        if (page === win.page) return
+        win.page = -1 // the old page's rows go
+        win.page = page
+        view.contentY = 0
     }
 
     function leave() {
@@ -189,14 +200,7 @@ Window {
                             fill: Look.brutal ? Look.pop(Backend.accent) : sunk ? Look.well : Look.face
                         }
                     }
-                    onClicked: {
-                        win.problem = ""
-                        root.forceActiveFocus() // what's being typed is saved first
-                        if (tab.chosen) return
-                        win.page = -1 // the old page's rows go
-                        win.page = tab.index
-                        view.contentY = 0
-                    }
+                    onClicked: win.turnTo(tab.index)
                 }
             }
             Item { Layout.fillHeight: true }

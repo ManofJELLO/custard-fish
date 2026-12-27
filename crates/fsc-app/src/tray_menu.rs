@@ -210,6 +210,7 @@ pub fn items(muted: bool, m: &MenuState, mics: &Mics) -> Vec<Item> {
         position_menu(m),
         style_menu(m),
         action(tr("Settings…"), "preferences-system-symbolic", Command::Settings { own: false }),
+        action(tr("Connect a phone…"), "phone-symbolic", Command::ConnectPhone),
         report_item(m.report),
         analyze_item(m.analyzing),
         action(tr("Restart"), "view-refresh-symbolic", Command::Restart),
@@ -217,7 +218,7 @@ pub fn items(muted: bool, m: &MenuState, mics: &Mics) -> Vec<Item> {
     ];
     // macOS and Windows: the popup follows the system's colours.
     if cfg!(target_os = "linux") {
-        let settings = items.len() - 5;
+        let settings = items.len() - 6;
         items.insert(settings, palette_menu(m));
     }
     // Windows: no package manager updates the zip (see `fsc_core::update`).
@@ -516,8 +517,9 @@ mod tests {
         }
         let all = items(false, &state(), &Mics::default());
         let at = all.iter().position(|i| matches!(i, Item::Action { cmd: Command::Settings { .. }, .. })).unwrap();
-        assert_eq!(all[at + 1], report_item(ReportShown::Ready));
-        assert_eq!(all[at + 2], analyze_item(false));
+        assert!(matches!(&all[at + 1], Item::Action { enabled: true, cmd: Command::ConnectPhone, .. }));
+        assert_eq!(all[at + 2], report_item(ReportShown::Ready));
+        assert_eq!(all[at + 3], analyze_item(false));
     }
 
     #[test]

@@ -1657,3 +1657,220 @@ fn always_answers_the_agents_own_question_about_the_screen() {
     r.agent(AgentEvent::Permission(ask("d", AskKind::Tool, "Screen", "look at your screen", "")));
     assert_eq!(r.c.st.asks.len(), 2);
 }
+
+// --- asked on a phone -------------------------------------------------------
+
+use crate::phones::tests::{Noted, phone};
+use fsc_phone::computer::Heard;
+
+/// The rig with a phone's line to it. The popup is closed.
+fn with_phone(change: impl FnOnce(&mut Config)) -> (Rig, std::sync::Arc<Noted>) {
+    let mut r = Rig::new(change);
+    let line = std::sync::Arc::new(Noted::default());
+    r.c.line = Some(line.clone());
+    r.c.open = false;
+    (r, line)
+}
+
+fn number(n: u64) -> Id {
+    Id { phone: phone(1), number: n }
+}
+
+impl Rig {
+    fn phone(&mut self, h: Heard) {
+        self.with(|c| c.phone_event(h));
+    }
+
+    fn phone_asks(&mut self, n: u64, text: &str, early: bool) {
+        self.phone(Heard::Ask { id: number(n), text: text.into(), voice: None, early });
+    }
+}
+
+#[test]
+fn a_phones_question_is_part_of_the_conversation() {
+    // Even where every reply is spoken: not here, but there.
+    let (mut r, line) = with_phone(|c| c.voice.speak = SpeakMode::Always);
+    r.phone_asks(1, "What's the capital of France?", false);
+    let (agent, audio) = r.told();
+    assert!(agent.len() == 1 && agent[0].starts_with("ask (") && agent[0].ends_with("What's the capital of France?"), "{agent:?}");
+    assert!(agent[0].contains("from their phone"));
+    r.agent(AgentEvent::TextDelta("Paris. ".into()));
+    r.agent(AgentEvent::TextDelta("It's on the Seine.".into()));
+    r.agent(done(false));
+    assert_eq!(line.took(), ["1 text Paris. ", "1 text It's on the Seine.", "1 done"]);
+    let told = r.told().1;
+    assert!(audio.is_empty() && !told.contains(&"speak") && !told.contains(&"stop"), "{audio:?} {told:?}");
+    assert!(!r.c.is_open());
+    let shown = r.c.history.text();
+    assert!(shown.contains("capital of France") && shown.contains("Paris. It's on the Seine."), "{shown}");
+    // Here, it goes on from there.
+    r.with(|c| c.ask("and of Spain?", false));
+    r.agent(AgentEvent::TextDelta("The capital of Spain is Madrid, in the middle. ".into()));
+    assert!(line.took().is_empty() && r.told().1.contains(&"speak"));
+}
+
+#[test]
+fn what_goes_on_here_isnt_disturbed_by_a_phone() {
+    let (mut r, _line) = with_phone(|_| {});
+    r.c.open = true;
+    r.with(Controller::listen);
+    r.told();
+    r.phone_asks(1, "Hello", false);
+    let (agent, audio) = r.told();
+    assert_eq!((agent.len(), audio.len()), (1, 0), "{audio:?}");
+    assert!(r.c.st.listening.is_some());
+    // Closing the popup is no answer to what's asked over there.
+    r.permission("a");
+    r.told();
+    r.with(Controller::hide);
+    assert!(r.told().0.is_empty() && r.c.st.asks.len() == 1);
+}
+
+#[test]
+fn an_early_question_shows_once_it_stands() {
+    let (mut r, line) = with_phone(|_| {});
+    r.phone_asks(1, "What was the cause", true);
+    assert!(r.told().0[0].starts_with("ask early "));
+    r.agent(AgentEvent::TextDelta("The cause".into()));
+    r.with(|c| c.handle(AppEvent::Flush));
+    assert_eq!(line.took(), ["1 text The cause"], "the phone keeps it until it's certain");
+    assert_eq!(r.c.history.text(), "");
+    // They went on talking: no trace, and the next is asked once that ended.
+    r.phone(Heard::Stop(number(1)));
+    r.phone_asks(2, "What was the cause of the war?", true);
+    assert_eq!(r.told().0, ["interrupt"]);
+    r.agent(done(true));
+    let agent = r.told().0;
+    assert!(agent.len() == 1 && agent[0].starts_with("ask early ") && agent[0].ends_with("of the war?"), "{agent:?}");
+    assert!(r.c.history.is_empty() && r.c.history.notes().is_empty());
+    r.agent(AgentEvent::TextDelta("Many things".into()));
+    r.phone(Heard::Stands(number(2)));
+    assert_eq!(r.told().0, ["stands"]);
+    assert!(r.c.history.text().contains("of the war?") && r.c.history.text().contains("Many things"));
+    r.agent(AgentEvent::TextDelta(" at once.".into()));
+    r.agent(done(false));
+    assert!(r.c.history.text().contains("Many things at once."));
+    assert_eq!(line.took().last().unwrap(), "2 done");
+}
+
+#[test]
+fn an_early_question_can_be_answered_before_it_stands() {
+    let dir = std::env::temp_dir().join(format!("fsc-test-phone-{}", std::process::id()));
+    let (mut r, line) = with_phone(|c| {
+        c.history.save = true;
+        c.history.local = false;
+        c.agent.memory_path = Some(dir.clone());
+    });
+    for (n, stands) in [(1, false), (2, true)] {
+        r.phone_asks(n, &format!("Question {n}"), true);
+        r.agent(AgentEvent::TextDelta(format!("Answer {n}.")));
+        r.agent(done(false));
+        assert_eq!(line.took(), [format!("{n} text Answer {n}."), format!("{n} done")]);
+        assert!(r.c.st.claude == Phase::Idle && r.c.history.is_empty());
+        r.phone(if stands { Heard::Stands(number(n)) } else { Heard::Stop(number(n)) });
+    }
+    let shown = r.c.history.text();
+    assert!(shown.contains("Question 2") && shown.contains("Answer 2.") && !shown.contains('1'), "{shown}");
+    let saved = fsc_core::conversations::list(&fsc_core::conversations::dir(&r.c.cfg));
+    let all = fsc_core::conversations::read(&saved[0].path).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((all.len(), all[0].question.as_str(), all[0].answer.as_str()), (1, "Question 2", "Answer 2."));
+}
+
+#[test]
+fn an_early_question_is_dropped_if_the_phone_is_gone() {
+    let (mut r, line) = with_phone(|_| {});
+    r.phone_asks(1, "Delete the", true);
+    r.told();
+    r.with(|c| c.timer_due(Timer::PhoneSure(number(1))));
+    assert_eq!(r.told().0, ["interrupt"]);
+    r.agent(done(true));
+    assert_eq!(line.took().len(), 1);
+    // One that stands goes on.
+    r.phone_asks(2, "Delete the old logs", true);
+    r.phone(Heard::Stands(number(2)));
+    r.told();
+    r.with(|c| c.timer_due(Timer::PhoneSure(number(2))));
+    assert!(r.told().0.is_empty());
+}
+
+#[test]
+fn a_phone_answers_its_own_permission_questions() {
+    let (mut r, line) = with_phone(|_| {});
+    r.phone_asks(1, "List my files", false);
+    r.told();
+    r.permission("a");
+    assert_eq!(line.took(), ["1 may I a run a command"]);
+    assert!(!r.c.is_open() && !r.told().1.contains(&"speak"));
+    let answer = |n, ask: &str, allow| Heard::Answer { phone: phone(n), ask: ask.into(), allow };
+    r.phone(answer(2, "a", true));
+    r.phone(answer(1, "b", true));
+    assert!(r.told().0.is_empty());
+    r.phone(answer(1, "a", true));
+    assert_eq!((r.told().0, line.took()), (vec!["a Once".to_string()], vec!["1 closed a".to_string()]));
+    // Nobody answers: that's a no.
+    r.permission("b");
+    let card = r.c.st.asks[0].card;
+    r.with(|c| c.timer_due(Timer::PhoneAsk(card)));
+    assert_eq!(r.told().0, ["b Deny"]);
+    // It can be answered here too. What was asked here, only here.
+    r.permission("c");
+    r.c.open = true;
+    r.with(|c| c.answer_button("c", "ALLOW"));
+    r.agent(done(false));
+    r.told();
+    line.took();
+    r.with(|c| c.ask("tidy up", false));
+    r.permission("d");
+    r.told();
+    r.phone(answer(1, "d", true));
+    assert!(r.told().0.is_empty() && line.took().is_empty());
+}
+
+#[test]
+fn a_phone_is_answered_beside_longer_work() {
+    let (mut r, mut beside) = at_work_beside(2);
+    let line = std::sync::Arc::new(Noted::default());
+    r.c.line = Some(line.clone());
+    // Not while it's only a guess: an aside can't be kept from acting.
+    r.phone_asks(1, "What time is it?", true);
+    assert!(beside().is_empty() && r.told().0.is_empty());
+    r.phone(Heard::Stands(number(1)));
+    let asked = beside();
+    assert!(asked.len() == 1 && asked[0].ends_with("What time is it?") && !asked[0].contains("As for the match"), "{asked:?}");
+    r.told();
+    aside(&mut r, 1, "Half past eight.");
+    assert_eq!(line.took(), ["1 text Half past eight.", "1 done"]);
+    r.agent(done(false));
+    assert!(!r.told().1.contains(&"speak"), "it's told there, not here");
+    // It asks permission there, too, and can be stopped from there.
+    r.with(|c| c.ask("a long job", false));
+    r.phone_asks(2, "Look it up", false);
+    beside();
+    r.with(|c| c.aside_event(2, AgentEvent::Permission(ask("x", AskKind::Command, "Command", "run a command", "ls"))));
+    assert_eq!(line.took(), ["2 may I aside-2:x run a command"]);
+    r.phone(Heard::Answer { phone: phone(1), ask: "aside-2:x".into(), allow: false });
+    assert_eq!(beside(), ["2: x Deny"]);
+    r.phone(Heard::Stop(number(2)));
+    assert_eq!(beside(), ["2: interrupt"]);
+    assert!(!r.told().0.contains(&"interrupt".to_string()), "the long job goes on");
+}
+
+#[test]
+fn a_phones_question_waits_when_theres_no_other_way() {
+    let (mut r, line) = with_phone(|_| {});
+    r.with(|c| c.ask("a long job", false));
+    r.told();
+    r.phone_asks(1, "What time is it?", false);
+    assert!(r.told().0.is_empty() && r.c.history.notes().contains("WAITING ITS TURN"));
+    // Asked something else instead: only that.
+    r.phone_asks(2, "What day is it?", false);
+    r.agent(done(false));
+    let agent = r.told().0;
+    assert!(agent.len() == 1 && agent[0].ends_with("What day is it?"), "{agent:?}");
+    // Stopped here, the phone hears of it.
+    line.took();
+    r.with(Controller::new_conversation);
+    r.agent(done(true));
+    assert!(line.took().iter().any(|l| l.starts_with("2 done: ")));
+}

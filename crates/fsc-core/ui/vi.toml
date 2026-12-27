@@ -318,3 +318,18 @@
 "Some of your changes count once it has restarted." = "Một số thay đổi chỉ có hiệu lực sau khi khởi động lại."
 "{key} can't be used. Write it like alt+shift+a." = "Không dùng được {key}. Hãy viết như alt+shift+a."
 "{key} is already used for something else here." = "{key} đã được dùng cho việc khác ở đây."
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "Kết nối điện thoại…"
+"Phone" = "Điện thoại"
+"Show a code" = "Hiện mã"
+"To ask from there: this computer does the thinking, and has to be on." = "Để hỏi từ đó: máy tính này lo việc suy nghĩ, nên phải đang bật."
+"Code" = "Mã"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "Quét mã bằng ứng dụng Custard Fish. Mã dùng được một lần, trong mười phút, khi cửa sổ này còn mở."
+"The code shows up here." = "Mã sẽ hiện ở đây."
+"That code is too old now." = "Mã đó đã quá cũ."
+"{name} is connected." = "{name} đã kết nối."
+"Your phones" = "Điện thoại của bạn"
+"No phones yet" = "Chưa có điện thoại nào"
+"Remove it" = "Gỡ bỏ"
+"If you've lost it, or don't use it any more." = "Nếu bạn làm mất hoặc không dùng nó nữa."

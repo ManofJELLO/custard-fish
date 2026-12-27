@@ -317,3 +317,18 @@
 "Some of your changes count once it has restarted." = "Osa muutoksista tulee voimaan vasta uudelleenkäynnistyksen jälkeen."
 "{key} can't be used. Write it like alt+shift+a." = "{key} ei käy. Kirjoita se näin: alt+shift+a."
 "{key} is already used for something else here." = "{key} on jo käytössä johonkin muuhun täällä."
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "Yhdistä puhelin…"
+"Phone" = "Puhelin"
+"Show a code" = "Näytä koodi"
+"To ask from there: this computer does the thinking, and has to be on." = "Jotta voit kysyä sieltä: tämä tietokone ajattelee, ja sen on oltava päällä."
+"Code" = "Koodi"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "Skannaa se Custard Fish -sovelluksella. Se toimii kerran, kymmenen minuutin ajan, kun tämä ikkuna on auki."
+"The code shows up here." = "Koodi näkyy tässä."
+"That code is too old now." = "Koodi on jo liian vanha."
+"{name} is connected." = "{name} on yhdistetty."
+"Your phones" = "Puhelimesi"
+"No phones yet" = "Ei vielä puhelimia"
+"Remove it" = "Poista se"
+"If you've lost it, or don't use it any more." = "Jos olet kadottanut sen tai et enää käytä sitä."

@@ -44,17 +44,29 @@ impl Controller {
             };
         }
         // Broken, it can't be changed from here: show it.
-        if let Err(e) = self.read_settings(None) {
+        if let Err(e) = self.show_own_settings(None) {
             eprintln!("fsc: {e:#}");
             return self.open_settings_file();
         }
-        self.settings.get_or_insert_default();
-        self.effects.push(Effect::Settings { show: true });
         Reply::state("opened the settings")
+    }
+
+    /// FSC's own window, on `page`, or where it was.
+    pub(super) fn show_own_settings(&mut self, page: Option<usize>) -> anyhow::Result<()> {
+        let read = self.read_settings(None);
+        // (The phones aren't in the file.)
+        if page.is_none() {
+            read?;
+        }
+        self.settings.get_or_insert_default();
+        self.effects.push(Effect::Settings { show: true, page });
+        Ok(())
     }
 
     pub fn settings_closed(&mut self) {
         self.settings = None;
+        // Nobody's to use what nobody looks at.
+        self.drop_code(None, "");
     }
 
     /// config.toml in the desktop's editor, made first if there's none.
@@ -107,8 +119,9 @@ impl Controller {
     /// What the window shows (JSON; `None` while it's closed).
     pub fn settings_json(&mut self, mics: &Mics) -> Option<String> {
         let menu = self.menu_state();
+        let phones = self.phones_shown();
         let open = self.settings.as_mut()?;
-        let view = View { menu: &menu, muted: self.st.muted, mics, file: &self.file.read, volume: self.cfg.voice.volume, distant: self.file.distant };
+        let view = View { menu: &menu, muted: self.st.muted, mics, file: &self.file.read, volume: self.cfg.voice.volume, distant: self.file.distant, phones: &phones };
         let pages = settings::pages(&view);
         Some(open.acts.json(pages, Config::changed_outside() || settings::needs_restart(&self.cfg, &self.file.read)))
     }
@@ -124,6 +137,11 @@ impl Controller {
             Change::OpenFile => told(self.open_settings_file()),
             Change::WakePhrase => told(self.set_wake_phrase(text)),
             Change::Key(which) => self.set_key(which, text),
+            Change::Phone(id) => {
+                self.choose_phone(&id);
+                Ok(())
+            }
+            Change::RemovePhone(id) => self.remove_phone(&id),
             Change::Save(table, key, value) => {
                 let saved = match value {
                     Value::On(v) => Config::save_value(table, key, v),

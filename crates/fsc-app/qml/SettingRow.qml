@@ -1,6 +1,7 @@
 // One row of the settings window: what it is on the left, with a note below
 // it, and its control on the right: a switch, a list to pick from, text to
-// type, or buttons. A row stays the kind, and the size, it is.
+// type, buttons, or a code for a phone to read. A row stays the kind, and the
+// size, it is.
 import QtQuick
 import QtQuick.Controls.Basic as C
 import dev.fsc.app
@@ -68,7 +69,7 @@ Item {
     Loader {
         id: control
         anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-        sourceComponent: ({ "switch": switchPart, "pick": pickPart, "text": textPart, "buttons": buttonsPart })[line.kind] ?? null
+        sourceComponent: ({ "switch": switchPart, "pick": pickPart, "text": textPart, "buttons": buttonsPart, "code": codePart })[line.kind] ?? null
     }
 
     Component {
@@ -201,6 +202,65 @@ Item {
                 event.accepted = text !== put
                 line.settle("")
                 take()
+            }
+        }
+    }
+
+    // A square of the same size whether there's a code in it or not.
+    Component {
+        id: codePart
+        Item {
+            implicitWidth: line.controlWidth
+            implicitHeight: line.controlWidth
+            Raised {
+                visible: !Look.original
+                anchors.fill: parent
+                sunk: true
+                radius: Look.radiusSmall
+                depth: Look.depthInset
+                fill: Look.well
+            }
+            Rectangle {
+                visible: Look.original
+                anchors.fill: parent
+                radius: 12
+                color: "transparent"
+                border.width: 1
+                border.color: line.fg(0.22)
+            }
+            Text {
+                anchors { fill: parent; margins: 24 }
+                visible: qr.source == ""
+                text: line.row?.text ?? ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                font.family: Backend.fontFamily
+                font.pixelSize: 12
+                color: line.fg(0.72)
+            }
+            // Black on white in every style, or a camera may not read it; a
+            // whole number of pixels to each of its squares.
+            Rectangle {
+                anchors.centerIn: parent
+                visible: qr.source != ""
+                width: parent.width - 16
+                height: width
+                radius: Look.brutal ? 0 : 6
+                color: "white"
+                Image {
+                    id: qr
+                    anchors.centerIn: parent
+                    source: line.row?.code ?? ""
+                    smooth: false
+                    cache: false
+                    readonly property int side: sourceSize.width
+                    width: side > 0 ? side * Math.max(1, Math.floor(parent.width / side)) : 0
+                    height: width
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: line.row?.label ?? ""
+                }
             }
         }
     }

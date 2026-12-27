@@ -317,3 +317,18 @@
 "Some of your changes count once it has restarted." = "Néhány változtatás csak újraindítás után érvényes."
 "{key} can't be used. Write it like alt+shift+a." = "{key} nem használható. Így írd: alt+shift+a."
 "{key} is already used for something else here." = "{key} itt már másra szolgál."
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "Telefon csatlakoztatása…"
+"Phone" = "Telefon"
+"Show a code" = "Kód mutatása"
+"To ask from there: this computer does the thinking, and has to be on." = "Hogy onnan is kérdezhess: ez a számítógép gondolkodik, és bekapcsolva kell lennie."
+"Code" = "Kód"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "Olvasd be a Custard Fish alkalmazással. Egyszer működik, tíz percig, amíg ez az ablak nyitva van."
+"The code shows up here." = "A kód itt jelenik meg."
+"That code is too old now." = "Az a kód már túl régi."
+"{name} is connected." = "{name} csatlakozott."
+"Your phones" = "A telefonjaid"
+"No phones yet" = "Még nincs telefon"
+"Remove it" = "Eltávolítás"
+"If you've lost it, or don't use it any more." = "Ha elvesztetted, vagy már nem használod."

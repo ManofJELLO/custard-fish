@@ -317,3 +317,18 @@
 "Some of your changes count once it has restarted." = "Einige deiner Änderungen gelten erst nach einem Neustart."
 "{key} can't be used. Write it like alt+shift+a." = "{key} geht nicht. Schreib es wie alt+shift+a."
 "{key} is already used for something else here." = "{key} wird hier schon für etwas anderes verwendet."
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "Telefon verbinden…"
+"Phone" = "Telefon"
+"Show a code" = "Code zeigen"
+"To ask from there: this computer does the thinking, and has to be on." = "Um von dort zu fragen: Dieser Computer denkt und muss an sein."
+"Code" = "Code"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "Scanne ihn mit der App Custard Fish. Er gilt einmal, zehn Minuten lang, solange dieses Fenster offen ist."
+"The code shows up here." = "Hier erscheint der Code."
+"That code is too old now." = "Dieser Code ist inzwischen zu alt."
+"{name} is connected." = "{name} ist verbunden."
+"Your phones" = "Deine Telefone"
+"No phones yet" = "Noch keine Telefone"
+"Remove it" = "Entfernen"
+"If you've lost it, or don't use it any more." = "Wenn du es verloren hast oder nicht mehr benutzt."

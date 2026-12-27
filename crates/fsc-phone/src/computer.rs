@@ -41,6 +41,15 @@ const KEPT_ANSWERS: usize = 8;
 /// About a second of sound: no line gets too long.
 const PACKETS: usize = 50;
 
+/// How a phone is known: by its public key.
+pub type PhoneId = EndpointId;
+
+/// For tests elsewhere: the id of the phone with this secret key.
+#[doc(hidden)]
+pub fn phone_id(secret: [u8; 32]) -> PhoneId {
+    SecretKey::from_bytes(&secret).public()
+}
+
 /// A question: whose, and its number among that phone's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Id {
@@ -182,6 +191,11 @@ impl Computer {
         self.0.changed();
         self.0.given.send_modify(|g| g.retain(|id, _| id.phone != phone));
         self.0.save()
+    }
+
+    /// Whether there's still an answer to `id` to give.
+    pub fn wants(&self, id: Id) -> bool {
+        self.0.given.borrow().get(&id).is_some_and(|g| g.done.is_none())
     }
 
     /// More of the answer to `id`.

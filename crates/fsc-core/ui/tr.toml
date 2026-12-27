@@ -317,3 +317,18 @@
 "Some of your changes count once it has restarted." = "Bazı değişiklikler yeniden başlatınca geçerli olur."
 "{key} can't be used. Write it like alt+shift+a." = "{key} kullanılamaz. alt+shift+a gibi yazın."
 "{key} is already used for something else here." = "{key} burada zaten başka bir şey için kullanılıyor."
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "Telefon bağla…"
+"Phone" = "Telefon"
+"Show a code" = "Kod göster"
+"To ask from there: this computer does the thinking, and has to be on." = "Oradan sormak için: düşünen bu bilgisayardır ve açık olmalıdır."
+"Code" = "Kod"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "Custard Fish uygulamasıyla tarayın. Bu pencere açıkken, on dakika içinde, bir kez çalışır."
+"The code shows up here." = "Kod burada görünür."
+"That code is too old now." = "O kod artık çok eski."
+"{name} is connected." = "{name} bağlandı."
+"Your phones" = "Telefonlarınız"
+"No phones yet" = "Henüz telefon yok"
+"Remove it" = "Kaldır"
+"If you've lost it, or don't use it any more." = "Kaybettiyseniz ya da artık kullanmıyorsanız."

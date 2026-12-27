@@ -29,6 +29,13 @@ pub fn voice_print() -> Option<PathBuf> {
     data_dir().map(|d| d.join("my-voice.json"))
 }
 
+/// This computer's key for phones, and the phones it knows. Not in the
+/// roaming folder: another computer with the same key would be taken for
+/// this one.
+pub fn phones() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|d| d.data_local_dir().join("fsc").join("phones.json"))
+}
+
 /// Write `text` to `path` by way of a copy renamed over it, so a crash can't
 /// leave half a file. If `path` is a link (settings kept with other dotfiles)
 /// the file it leads to is replaced, not the link; one that's private stays so.

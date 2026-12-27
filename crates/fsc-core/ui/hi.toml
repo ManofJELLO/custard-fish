@@ -318,3 +318,18 @@
 "Some of your changes count once it has restarted." = "कुछ बदलाव फिर से शुरू करने के बाद लागू होते हैं।"
 "{key} can't be used. Write it like alt+shift+a." = "{key} का इस्तेमाल नहीं हो सकता। इसे alt+shift+a जैसे लिखें।"
 "{key} is already used for something else here." = "{key} यहाँ पहले से किसी और काम के लिए है।"
+
+# Phones: the tray's item, and their page in the settings window
+"Connect a phone…" = "फ़ोन जोड़ें…"
+"Phone" = "फ़ोन"
+"Show a code" = "कोड दिखाएँ"
+"To ask from there: this computer does the thinking, and has to be on." = "वहाँ से पूछने के लिए: सोचने का काम यह कंप्यूटर करता है, और इसे चालू रहना होगा।"
+"Code" = "कोड"
+"Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open." = "इसे Custard Fish ऐप से स्कैन करें। यह एक बार, दस मिनट तक, और यह विंडो खुली रहने पर ही काम करता है।"
+"The code shows up here." = "कोड यहाँ दिखेगा।"
+"That code is too old now." = "वह कोड अब बहुत पुराना हो गया है।"
+"{name} is connected." = "{name} जुड़ गया है।"
+"Your phones" = "आपके फ़ोन"
+"No phones yet" = "अभी कोई फ़ोन नहीं"
+"Remove it" = "इसे हटाएँ"
+"If you've lost it, or don't use it any more." = "अगर वह खो गया है, या आप उसे अब इस्तेमाल नहीं करते।"

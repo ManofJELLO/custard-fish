@@ -40,6 +40,12 @@ impl Aside {
     pub(super) fn runs(&self) -> bool {
         !self.stopped
     }
+
+    pub(super) fn stop(&mut self) {
+        if !std::mem::replace(&mut self.stopped, true) {
+            self.agent.interrupt();
+        }
+    }
 }
 
 /// An answer that hasn't been told yet: an aside's (or what was left of the
@@ -126,8 +132,8 @@ impl Controller {
         cfg.voice.language = self.st.language.clone();
         cfg.agent.updates = false; // it's heard once it's done
         let agent = (self.asides_from)(&cfg, id);
-        let mut sent = self.context_note(&w.text);
-        sent.push_str(&self.briefing());
+        let mut sent = if w.phone.is_some() { self.phone_note(&w.text) } else { self.context_note(&w.text) };
+        sent.push_str(&self.briefing(w.phone.is_none()));
         if let Some(cut) = w.cut.take() {
             sent.push_str(&cut_note(&cut));
         }
@@ -144,8 +150,8 @@ impl Controller {
     }
 
     /// What an aside has to know: what was said before, what's being worked
-    /// on, and how to answer.
-    fn briefing(&self) -> String {
+    /// on, and how to answer. `after`: its answer is told after another.
+    fn briefing(&self, after: bool) -> String {
         let mut s = String::from(
             "(You're answering beside yourself: the user asked this while you're busy with something else in another session.",
         );
@@ -166,9 +172,13 @@ impl Controller {
             " If this needs the result of that, or would change the same files or settings, do nothing and answer with \
              exactly {WAIT}: it's asked again once that's done. Otherwise go ahead, and finish everything before you \
              answer: this session ends with your answer. Say nothing before that, not even what you're looking up: nobody hears \
-             it until you're done. The answer is told right after another one, as if in one breath, so \
-             begin with a few words that lead over to it and say what it's about, such as \"As for the match, …\", in \
-             the user's language. Don't mention sessions.)\n\n"
+             it until you're done.{} Don't mention sessions.)\n\n",
+            if after {
+                " The answer is told right after another one, as if in one breath, so begin with a few words that lead over \
+                 to it and say what it's about, such as \"As for the match, …\", in the user's language."
+            } else {
+                ""
+            }
         ));
         s
     }
@@ -379,12 +389,18 @@ impl Controller {
         } else {
             eprintln!("fsc: the question asked meanwhile was {} after {:.1}s", if ok && !stopped { "answered" } else { "ended" }, since.elapsed().as_secs_f32());
             let reply = self.show_aside(&w, text, stopped, &error);
+            if let Some(q) = &w.phone {
+                q.text(text);
+                q.done(if stopped { Some("it was stopped.".into()) } else { error });
+            }
             // The conversation goes on from here.
             self.st.last_activity = Some(Instant::now());
             if ok && !stopped && !text.is_empty() {
                 self.remember(&w.text, text);
                 self.st.beside.push((w.text.clone(), short(text)));
-                self.st.ready.push_back(Ready { text: text.to_string(), speak: w.speak, hung_up: false, reply });
+                if w.phone.is_none() {
+                    self.st.ready.push_back(Ready { text: text.to_string(), speak: w.speak, hung_up: false, reply });
+                }
             }
         }
         if next {
@@ -569,7 +585,7 @@ impl Controller {
         while !self.st.stopping
             && (self.st.claude.busy() || self.st.speaking || self.st.speech_pending)
             && self.aside_free()
-            && let Some(i) = self.st.waiting.iter().position(|w| w.in_turn.is_none())
+            && let Some(i) = self.st.waiting.iter().position(|w| w.in_turn.is_none() && !w.early)
             && let Some(w) = self.st.waiting.remove(i)
         {
             self.start_aside(w);
@@ -604,9 +620,6 @@ impl Controller {
         self.st.ready.clear();
         self.st.told.clear();
         self.drop_aside_asks();
-        for a in self.st.asides.iter_mut().filter(|a| !a.stopped) {
-            a.stopped = true;
-            a.agent.interrupt();
-        }
+        self.st.asides.iter_mut().for_each(Aside::stop);
     }
 }

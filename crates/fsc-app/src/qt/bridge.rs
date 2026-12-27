@@ -278,10 +278,11 @@ pub mod qobject {
         #[cxx_name = "placementChanged"]
         fn placement_changed(self: Pin<&mut Backend>);
 
-        /// Put the settings window up (`settings` has what it shows).
+        /// Put the settings window up (`settings` has what it shows), on
+        /// this page, or where it was (-1).
         #[qsignal]
         #[cxx_name = "showSettings"]
-        fn show_settings(self: Pin<&mut Backend>);
+        fn show_settings(self: Pin<&mut Backend>, page: i32);
     }
 
     extern "RustQt" {
@@ -829,7 +830,7 @@ impl qobject::Backend {
                     self.as_mut().set_marker_live(live);
                     self.as_mut().set_marker(QString::from(&text));
                 }
-                Effect::Settings { show } => {
+                Effect::Settings { show, page } => {
                     self.as_mut().settings_refresh();
                     let keeps = self.as_ref().rust().ctl.as_ref().is_some_and(|c| c.cfg.history.save);
                     if keeps && !*self.past_enabled() {
@@ -837,7 +838,7 @@ impl qobject::Backend {
                     }
                     if show {
                         self.as_mut().settings_look();
-                        self.as_mut().show_settings();
+                        self.as_mut().show_settings(page.map_or(-1, |p| p as i32));
                     }
                 }
                 Effect::SaveClipboard => {
