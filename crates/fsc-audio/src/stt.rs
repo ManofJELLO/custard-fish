@@ -239,7 +239,7 @@ fn gpus() -> Vec<String> {
 }
 
 /// The GPU whisper.cpp runs on: the first it lists (its default device).
-fn gpu_name() -> String {
+pub(crate) fn gpu_name() -> String {
     match gpus().split_first() {
         None => "no GPU".into(),
         Some((first, [])) => first.clone(),

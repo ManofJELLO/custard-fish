@@ -6,7 +6,7 @@ Notes for working on the code. Using the assistant is covered in the [README](..
 
 ```
 crates/fsc-core   IPC protocol and transport, config, paths, model registry, agent sessions: Claude stream-json, ACP
-crates/fsc-audio  mic/speaker (cpal), Silero VAD + Piper (ONNX Runtime), whisper.cpp STT, spectrum.
+crates/fsc-audio  mic/speaker (cpal), Silero VAD + Piper or Supertonic (ONNX Runtime), whisper.cpp STT, spectrum.
                   The engine (lib.rs) runs on its own thread; detector.rs hears the wake phrase,
                   listening.rs an utterance, barge.rs talking over a reply, speaking.rs replies,
                   learning.rs the user's voice, live_text.rs live text; later.rs carries every
@@ -249,6 +249,53 @@ A new database needs `npx wrangler d1 create fsc-reports`, then `d1 execute fsc-
 `fsc report`'s code is `crates/fsc-audio/src/report.rs` (`fscd --report`) and
 `crates/fsc-cli/src/report.rs`. `cargo test -p fsc-audio --release -- --ignored reply_`
 checks the same reply against a pretend speaker.
+
+## Supertonic's voices
+
+Supertonic 3 (`fsc-audio/src/supertonic.rs`) is a second kind of voice, for a build without
+eSpeak NG (see COMMERCIAL.md): it reads letters rather than phonemes. Its ten voices speak
+all of FSC's languages but Norwegian and Chinese, from one download of 400 MB. They're
+named "en-F1-supertonic", so the language still comes first, and `config::voice_for` keeps
+the voice when the language changes. Supertone stopped working on it in September 2026. The
+files come from their archive; the code that runs them is FSC's own, and there's no way to
+train it further, as neither the means nor the recordings were released.
+
+Measured 2026-12-26 on a Ryzen 7 5800XT with a Radeon RX 9060 XT, a reply of 15 seconds
+(`supertonic_speed`):
+
+| | Starts after | Speech made, against the time it takes to say | Processor time |
+|---|---|---|---|
+| Graphics | 0.13 s | 28 times as fast | 0.4 s |
+| CPU, 4 threads | 0.30 s | 9 times | 5.6 s |
+| CPU, one core of it | 0.34 s | 5 times | 4.8 s |
+
+Alan (Piper) makes it 39 times as fast in 130 MB of memory; Supertonic takes 400 to 500.
+
+- **Graphics or CPU:** `Tts::load` times the graphics (ONNX Runtime's WebGPU: Vulkan,
+  Direct3D 12 or Metal). Under 8 times as fast, it times the CPU too, and stays with the
+  graphics unless the CPU is over 1.5 times quicker, as whisper and the agent need the CPU.
+  If the graphics fail while it's speaking, it says the sentence again on the CPU. Not yet
+  tried on graphics built into a processor. What was found is
+  kept in voice-place.json until the next version or `fsc analyze`. If fscd ends twice
+  while trying the graphics, it leaves them alone (`voice_place.rs`). It needs a build with
+  `--features fsc-app/voice-gpu` and Dawn's library beside fscd, which all packages have but
+  Nix's. `gh workflow run ci.yml -f voice=true` has it speak on GitHub's Macs and Windows.
+- **Every core:** `quick.rs` changes the models as they're loaded, or they'd use only two.
+- **Steps:** 8, or 5 when 8 wouldn't be done in time. Whisper heard 1.5% of the letters
+  wrong with 8, 1.6% with 5 and 38% with 3.
+- **Tried and dropped:** reusing the guidance (every step does its work twice, with and
+  without the voice and text) on every other step makes it hiss. 8-bit weights are 1.5
+  times as fast on the CPU but less clear on one without VNNI. A lower priority for busy
+  programs did next to nothing.
+- **Ends:** it leaves about half a second of quiet on both sides of everything it says;
+  `trimmed` takes that off. It's also about 8 dB quieter than Alan, which `louder` makes up.
+- **Numbers:** two of the ten voices said "$1,250.99" as "1,050.99". `numbers.rs` writes
+  amounts, decimals and versions out in English; other languages still go as they are, and
+  Hindi's numbers and Hungarian's times come out badly.
+
+`cargo test -p fsc-audio --release -- --ignored --nocapture supertonic_round_trip` says
+FSC's own phrases in all 21 languages and has whisper hear them back. The settings above it
+in `tests.rs` pick languages and voices, take your own lines, and keep the sound.
 
 ## Recognising the user's voice
 

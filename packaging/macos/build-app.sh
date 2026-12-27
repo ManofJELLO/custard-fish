@@ -22,6 +22,10 @@ cp "$target/fscd" "$target/fsc" "$app/Contents/MacOS/"
 sed "s/@VERSION@/${version%%-*}/g" "$root/packaging/macos/Info.plist" > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 
+# What runs Supertonic's voices on the graphics (fsc-app/build.rs).
+mkdir -p "$app/Contents/Frameworks"
+cp -L "$target/libwebgpu_dawn.dylib" "$app/Contents/Frameworks/"
+
 # The icon, from the same SVG as the Linux one.
 iconset="$out/AppIcon.iconset"
 rm -rf "$iconset" && mkdir -p "$iconset"
@@ -45,6 +49,7 @@ rm -rf "$app/Contents/PlugIns/sqldrivers"
 
 # Nothing may point at this machine's build or Homebrew paths. (`otool -L`
 # names the file first; its libraries follow, indented.)
+[ -f "$app/Contents/Frameworks/libwebgpu_dawn.dylib" ] || { echo "error: no libwebgpu_dawn.dylib in the app" >&2; exit 1; }
 for bin in "$app/Contents/MacOS/fscd" "$app/Contents/MacOS/fsc"; do
     if otool -L "$bin" | tail -n +2 | grep -E "/Users/|/opt/homebrew/|/usr/local/"; then
         echo "error: $(basename "$bin") links to libraries outside the app (above)" >&2

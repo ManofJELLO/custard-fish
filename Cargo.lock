@@ -1498,7 +1498,7 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "fsc-app"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -1525,7 +1525,7 @@ dependencies = [
 
 [[package]]
 name = "fsc-audio"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -1537,12 +1537,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sonora",
+ "unicode-normalization",
  "whisper-rs",
 ]
 
 [[package]]
 name = "fsc-cli"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1553,7 +1554,7 @@ dependencies = [
 
 [[package]]
 name = "fsc-core"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "directories",
@@ -1570,13 +1571,16 @@ dependencies = [
 
 [[package]]
 name = "fsc-phone"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
+ "fsc-audio",
  "fsc-core",
  "getrandom 0.4.4",
  "iroh",
  "jni 0.22.4",
+ "opusic-c",
  "serde",
  "serde_json",
  "tokio",
@@ -3454,6 +3458,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "opusic-c"
+version = "1.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89f8e9c909466f15e60277212cc4fec082c68a5e1c9f6e373eee716fec2fed47"
+dependencies = [
+ "opusic-sys",
+]
+
+[[package]]
+name = "opusic-sys"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c7b752cb64088a92cecccb3de3a6f23db8c237faa3ed2191f3ba4479af91532"
+dependencies = [
+ "cmake",
+ "pkg-config",
+]
+
+[[package]]
 name = "ordered-stream"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3482,6 +3505,7 @@ version = "2.0.0-rc.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d22b0417f1838db5a3ac0b3f98dfe39f6fb73624aa0a27c6bbb5040b9c7db2b"
 dependencies = [
+ "glob",
  "hmac-sha256",
  "lzma-rust2",
  "ureq",
@@ -5109,6 +5133,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"

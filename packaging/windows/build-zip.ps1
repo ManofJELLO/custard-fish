@@ -21,6 +21,8 @@ $app = "$Out\CustardFish"
 if (Test-Path $app) { Remove-Item -Recurse -Force $app }
 New-Item -ItemType Directory -Force $app | Out-Null
 Copy-Item "$release\fscd.exe", "$release\fsc.exe" $app
+# What runs Supertonic's voices on the graphics, and the shader compiler it uses.
+Copy-Item "$release\webgpu_dawn.dll", "$release\dxcompiler.dll" $app
 # The licence, and the parts' licences (espeak-ng's GPL asks for them).
 Copy-Item "$root\LICENSE", "$root\THIRD-PARTY.md" $app
 

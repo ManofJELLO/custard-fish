@@ -99,7 +99,7 @@ jobs:
           # whisper.cpp's shader generator can drop shaders and fail the link
           # (see package.yml): on that failure only, rebuild whisper with every
           # glslc run one at a time.
-          build() { cargo build --locked --release -p fsc-app -p fsc-cli 2>&1 | tee "$RUNNER_TEMP/build.log"; }
+          build() { cargo build --locked --release -p fsc-app -p fsc-cli --features fsc-app/voice-gpu 2>&1 | tee "$RUNNER_TEMP/build.log"; }
           if ! build; then
             grep -qE "undefined (reference to|symbol).*_cm1" "$RUNNER_TEMP/build.log" || exit 1
             echo "::warning::whisper.cpp shaders went missing; rebuilding them one at a time"

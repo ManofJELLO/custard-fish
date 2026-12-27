@@ -21,7 +21,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   QT_VERSION: "6.8.3"
-  MACOSX_DEPLOYMENT_TARGET: "13.0"
+  MACOSX_DEPLOYMENT_TARGET: "13.4"
 
 jobs:
   app:
@@ -70,7 +70,7 @@ jobs:
           save-if: false
 
       - name: Build
-        run: cargo build --release --workspace --locked
+        run: cargo build --release --workspace --locked --features fsc-app/voice-gpu
 
       - name: App
         run: packaging/macos/build-app.sh "${{ steps.version.outputs.version }}" "$RUNNER_TEMP/app"

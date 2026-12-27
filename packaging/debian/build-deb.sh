@@ -29,6 +29,11 @@ for lib in "$work"/cpu-code/*.so; do
     strip --strip-unneeded "$lib"
     install -Dm644 "$lib" -t "$stage/usr/lib/$pkg/"
 done
+# What runs Supertonic's voices on the graphics, in a build that has it
+# (--features fsc-app/voice-gpu; fsc-app/build.rs says where fscd looks).
+if [ -e "$target/release/libwebgpu_dawn.so" ]; then
+    install -Dm644 "$target/release/libwebgpu_dawn.so" -t "$stage/usr/lib/$pkg/"
+fi
 install -Dm644 "$root/LICENSE" "$share/doc/$pkg/copyright"
 install -Dm644 "$root/THIRD-PARTY.md" "$share/doc/$pkg/THIRD-PARTY.md"
 install -Dm644 "$root/README.md" -t "$share/doc/$pkg/"
@@ -41,7 +46,14 @@ install -Dm644 "$root/packaging/desktop/dev.fsc.FishsticksAndCustard.svg" -t "$s
 # only runs beside a debian/control).
 mkdir -p "$work/debian"
 printf 'Source: %s\n\nPackage: %s\nArchitecture: any\n' "$pkg" "$pkg" > "$work/debian/control"
-shlibs=$(cd "$work" && dpkg-shlibdeps -O "$stage/usr/bin/fscd" "$stage/usr/bin/fsc" | sed -n 's/^shlibs:Depends=//p')
+linked=("$stage/usr/bin/fscd" "$stage/usr/bin/fsc")
+own=()
+if [ -e "$stage/usr/lib/$pkg/libwebgpu_dawn.so" ]; then
+    linked+=("$stage/usr/lib/$pkg/libwebgpu_dawn.so")
+    # It's in no package but this one.
+    own=("-l$stage/usr/lib/$pkg" --ignore-missing-info)
+fi
+shlibs=$(cd "$work" && dpkg-shlibdeps -O "${own[@]}" "${linked[@]}" | sed -n 's/^shlibs:Depends=//p')
 [ -n "$shlibs" ] || { echo "dpkg-shlibdeps found no libraries" >&2; exit 1; }
 rm -r "$work/debian"
 

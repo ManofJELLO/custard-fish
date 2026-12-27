@@ -10,6 +10,9 @@ publish.workspace = true
 name = "fscd"
 path = "src/main.rs"
 
+[features]
+voice-gpu = ["fsc-audio/voice-gpu"]
+
 [dependencies]
 fsc-core.workspace = true
 fsc-audio.workspace = true
