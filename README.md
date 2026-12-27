@@ -20,7 +20,7 @@ you spoke, reads the reply aloud.
   locally. Only the text of what you ask goes to the agent.
 - **Remembers what matters.** It keeps a short list of facts about you between
   conversations. It's a plain file you can read, edit or delete.
-- **Speaks 21 languages**, with a choice of voices for each, and understands Chinese too.
+- **Speaks 31 languages**, with a choice of voices for each, and understands Chinese too.
   The menus and popup are in all 22.
 - **Fits your desktop.** It takes its colours from your Qt or GTK theme (on a Mac, from
   the system), and comes in four styles: its own, or HyprCustard's neumorphic,
@@ -667,17 +667,22 @@ can be used too: set `backend = "acp"` and its `command` in the settings file.
 ## Languages and voices
 
 It speaks and listens in English, German, French, Spanish, Italian, Portuguese, Dutch,
-Polish, Swedish, Danish, Finnish, Czech, Russian, Ukrainian, Turkish, Hungarian, Romanian,
-Korean, Hindi, Vietnamese and Indonesian. It listens in Chinese (Mandarin) too, but has no
-voice for it for now: replies are only shown. At first it uses your desktop's language, or
-English if that isn't on the list.
+Polish, Swedish, Danish, Finnish, Czech, Slovak, Slovenian, Croatian, Bulgarian, Greek,
+Estonian, Latvian, Lithuanian, Russian, Ukrainian, Turkish, Hungarian, Romanian, Arabic,
+Japanese, Korean, Hindi, Vietnamese and Indonesian. It listens in Chinese (Mandarin) too, but
+has no voice for it for now: replies are only shown. At first it uses your desktop's
+language, or English if that isn't on the list.
 
-Chinese, Korean, Hindi, Vietnamese and Indonesian are new. Their spoken *yes* and *no*
-were tested with synthetic voices only, and Vietnamese answers often weren't recognised
-that way. If you speak one of them, a report of how it does for you would help.
+Arabic, Bulgarian, Croatian, Estonian, Greek, Japanese, Latvian, Lithuanian, Slovak and
+Slovenian are new. Neither they nor Chinese, Korean, Hindi, Vietnamese and Indonesian have
+been tried by people who speak them, only with synthetic voices, and their translations
+haven't been checked by one. Vietnamese answers often weren't recognised that way. Without a
+fast graphics card, when a smaller speech model listens, Latvian and Lithuanian come out with
+about one letter in seven wrong. If you speak any of these, a report of how it does for you
+would help.
 
-On Linux, install `noto-fonts-cjk` for Chinese and Korean text in the popup, and
-`noto-fonts` for Hindi.
+On Linux, install `noto-fonts-cjk` for Chinese, Japanese and Korean text in the popup, and
+`noto-fonts` for Arabic and Hindi.
 
 Pick another language from the tray's **Language** menu, or with `fsc language de`. It
 then listens for that language, speaks it, and tells the agent to reply in it.
@@ -686,16 +691,17 @@ language as well as in English. It says hello in the new language when it's read
 
 The tray menu, the popup and the desktop notifications switch to that language as
 well. The dot-matrix status word (READY, LISTENING…) is translated where its 5×7 letters
-can draw it; in Chinese, Korean, Hindi and Vietnamese it stays in English. Replies on the
-command line (`fsc status` and the rest) stay in English, for scripts. The translations
+can draw it; in Arabic, Chinese, Japanese, Korean, Hindi and Vietnamese it stays in English.
+Replies on the command line (`fsc status` and the rest) stay in English, for scripts. The translations
 are in `crates/fsc-core/ui/`, one file per language: corrections are welcome.
 
 The **Voice** menu lists the voices: five women's (F1 to F5) and five men's (M1 to M5),
 which each speak every language and stay with you when you change it, and for English four
 more, British and New York/New Jersey. They all come in one download (400 MB).
 
-The wake phrase doesn't change with the language. To use one in your own language, see
-below.
+The wake phrase doesn't change with the language, but say it with your own accent: it's
+recognised however the speech model spells it ("Кастерд фиш", "カスタードフィッシュ"). To use one
+in your own language, see below.
 
 ## The wake phrase
 

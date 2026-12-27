@@ -298,24 +298,35 @@ CPU, in 130 MB.)
   Hindi's numbers and Hungarian's times come out badly.
 
 `cargo test -p fsc-audio --release -- --ignored --nocapture supertonic_round_trip` says
-FSC's own phrases in all 21 languages and has whisper hear them back. The settings above it
-in `tests.rs` pick languages and voices, take your own lines, and keep the sound.
+FSC's own phrases in all 31 languages and has whisper hear them back. The settings above it
+in `tests.rs` pick languages and voices, take your own lines, and keep the sound. Of the ten
+added on 2026-12-27, whisper's full model got at most 3.0% of the letters wrong; small-q8_0,
+for PCs without a fast GPU, 2 to 9%, but 17% in Latvian and 13 to 16% in Lithuanian.
+
+`phrase_in_other_languages` says "custard fish" as a speaker of each would and checks that it
+wakes. Whisper writes it in their alphabet, so `wake.rs` compares by sound
+(`alphabets.rs`). Before that it never woke in Russian, Ukrainian, Hindi or Korean. Now 14
+languages do 6 times in 6 with the full model, but for Turkish (3; "To start fish"), Polish
+(4) and Vietnamese (5).
 
 **FSC's own voices** (`voices::OWN`: a British and a New York/New Jersey woman and man, in
 `fsc-audio/voices`, English only) run on the same download. A voice is 50 rows of 256
 numbers for its sound and 8 of 16 for its timing. They were made on 2026-12-27 from VCTK's
 recordings, with scripts that aren't in this repository:
 
-1. For each of 44 people, the numbers with which Supertonic best explains their recordings.
+1. The recordings cleaned of hiss and breaths first: Supertonic learns those as part of the
+   voice, and the first try had them in every pause. Then, for each of 47 people, the numbers
+   with which it best explains their recordings.
    Done to Supertonic's own F3 and M2 from their sound alone, it gave them back (0.92 and
    0.93 alike to CAM++, where two clips of one person are 0.85).
 2. The average of a group: 14 women and 10 men for the British ones; for New York and New
    Jersey the only four there are, the women's numbers moved by the average difference
    between women and men for the man, and the other way round.
-3. Changes that take it away from every person recorded, leaving the accent. The most alike
-   is now 0.50 to 0.55; people's most alike stranger among them is 0.53 on average, 0.66 at
-   most. The plain averages were 0.60 to 0.65. Moved too far, a voice stutters on short
+3. Changes that take it away from every person recorded, leaving the accent, and its timing
+   set so that it talks as fast as F5. The most alike is now 0.51 to 0.56; people's most alike stranger among them is 0.53 on average, 0.66 at
+   most. The plain averages were 0.62 to 0.67. Moved too far, a voice stutters on short
    phrases ("Sorry, sorry"), which only a literal listener shows: whisper small tidies it.
+   The middle of their pauses is at −100 dB, where F5's and M5's is at −60.
 
 The British ones say "grass" and "path" as F5 and M5 do, the only British ones of
 Supertonic's ten. Nothing measured tells New York from other American accents in these
