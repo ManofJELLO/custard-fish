@@ -125,10 +125,28 @@ pub fn is_hangul(c: char) -> bool {
     matches!(c as u32, 0xAC00..=0xD7A3)
 }
 
-/// How much text this is, in letters: a Chinese character or Korean
-/// syllable counts as two.
+/// Japanese's own letters, a syllable each.
+pub fn is_kana(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x30FF)
+}
+
+/// Written without spaces, so counted and matched a character at a time:
+/// Chinese characters and hiragana. Not katakana: a run of it is a word
+/// ("キャンセル").
+pub fn is_unspaced(c: char) -> bool {
+    is_han(c) || matches!(c as u32, 0x3040..=0x309F)
+}
+
+/// A letter that says a syllable or more: a Chinese character, a Korean
+/// syllable, a Japanese one.
+pub fn is_dense(c: char) -> bool {
+    is_han(c) || is_hangul(c) || is_kana(c)
+}
+
+/// How much text this is, in letters: a Chinese character, or a Korean or
+/// Japanese syllable, counts as two.
 pub fn weight(s: &str) -> usize {
-    s.chars().filter(|c| is_word_char(*c)).map(|c| if is_han(c) || is_hangul(c) { 2 } else { 1 }).sum()
+    s.chars().filter(|c| is_word_char(*c)).map(|c| if is_dense(c) { 2 } else { 1 }).sum()
 }
 
 /// Part of a word: a letter or digit, or a Devanagari mark. Unicode doesn't
@@ -163,12 +181,13 @@ pub fn lower(s: &str) -> String {
     s.replace('İ', "i").to_lowercase()
 }
 
-/// `s` with a space either side of each Chinese character, so Chinese
-/// splits into words as spaced languages do. Other text is unchanged.
+/// `s` with a space either side of each Chinese character and hiragana, so
+/// Chinese and Japanese split into words as spaced languages do. Other text
+/// is unchanged.
 pub fn spaced(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for c in s.chars() {
-        if is_han(c) {
+        if is_unspaced(c) {
             out.push(' ');
             out.push(c);
             out.push(' ');
@@ -179,17 +198,17 @@ pub fn spaced(s: &str) -> String {
     out
 }
 
-/// Undo `spaced` for text passed on: no space between two Chinese
-/// characters or Chinese punctuation.
+/// Undo `spaced` for text passed on: no space between two Chinese or
+/// Japanese characters, or before punctuation.
 pub fn unspaced(s: &str) -> String {
-    let cjk = |c: char| is_han(c) || matches!(c as u32, 0x3000..=0x303F | 0xFF00..=0xFFEF);
+    let cjk = |c: char| is_han(c) || is_kana(c) || matches!(c as u32, 0x3000..=0x303F | 0xFF00..=0xFFEF);
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
     for (i, &c) in chars.iter().enumerate() {
         if c == ' ' {
             let before = out.chars().last();
             let after = chars[i + 1..].iter().find(|c| **c != ' ');
-            if before.is_some_and(cjk) && after.is_some_and(|c| cjk(*c)) {
+            if before.is_some_and(cjk) && after.is_some_and(|c| cjk(*c) || matches!(c, '?' | '!' | '.' | ',')) {
                 continue;
             }
             if before == Some(' ') {
