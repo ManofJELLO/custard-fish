@@ -21,6 +21,7 @@ fn cjk_end(c: char) -> bool {
 const MAX_INLINE_CODE: usize = 40;
 
 use fsc_core::lang::{self, Language};
+use fsc_core::short_words::is_short_for;
 
 #[derive(Default)]
 pub struct SentenceBuffer {
@@ -108,8 +109,8 @@ impl SentenceBuffer {
     }
 
     /// Byte index just past a sentence end: `.`/`!`/`?`/`।` followed by
-    /// whitespace (so "3.5" and "e.g.x" don't split), Chinese `。！？`, or a
-    /// newline.
+    /// whitespace (so "3.5" and "e.g.x" don't split, and nor does "U.S. "),
+    /// Chinese `。！？`, or a newline.
     /// The text before each position never changes, so a position that
     /// wasn't a boundary never becomes one: the scan resumes where it stopped.
     fn boundary(&mut self) -> Option<usize> {
@@ -123,7 +124,8 @@ impl SentenceBuffer {
                 found = Some(i + 1);
                 break;
             }
-            if sc.prev.is_some_and(spaced_end) && c.is_whitespace() && sc.chars >= MIN_CHUNK {
+            let ends = |p| spaced_end(p) && !(p == '.' && is_short_for(&self.buf[..i - 1]));
+            if c.is_whitespace() && sc.chars >= MIN_CHUNK && sc.prev.is_some_and(ends) {
                 found = Some(i + c.len_utf8());
                 break;
             }
@@ -284,6 +286,14 @@ mod tests {
             vec!["The kernel is version 6.12.3, released last week.", "It has the fix you wanted."]
         );
         assert_eq!(b.flush().as_deref(), Some("Ok"));
+    }
+
+    #[test]
+    fn short_words_with_a_full_stop_split_nothing() {
+        let first = "The strongest economy is still the U.S. by some way.";
+        assert_eq!(trickled(&format!("{first} It grew.")), vec![first, "It grew."]);
+        let first = "I've asked your dentist, Dr. Smith, for 9 a.m. on Friday, e.g. the 14th.";
+        assert_eq!(trickled(&format!("{first} It's free.")), vec![first, "It's free."]);
     }
 
     #[test]
