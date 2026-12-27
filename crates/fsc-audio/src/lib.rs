@@ -1355,7 +1355,10 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             }
             // Dictating, not at every pause to think: near the end of one.
             let after = if l.dictate { stt.ahead_after().max(DICTATE_PAUSE.as_millis() as usize * rate / 2000) } else { stt.ahead_after() };
-            if l.ahead.is_none() && (silence >= after || transcribe) {
+            // Not before all of `PAD` is in: what's to be transcribed would
+            // still grow, and be begun again behind this, which a GPU can't
+            // stop halfway (2026-12-26: most questions took twice as long).
+            if l.ahead.is_none() && silence >= PAD && (silence >= after || transcribe) {
                 l.ahead = Ahead::start(stt, &l.pcm, of);
             }
         }
