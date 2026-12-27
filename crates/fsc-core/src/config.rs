@@ -180,7 +180,9 @@ pub struct VoiceConfig {
     pub language: String,
     /// Run whisper on the GPU (Vulkan).
     pub gpu: bool,
-    /// Piper voice, e.g. "en_GB-alan-medium". Empty: the language's usual one.
+    /// The voice, e.g. "en-F1-supertonic" (`voices`). Empty: the language's
+    /// usual one. Named after the voices there were before 0.38, as config
+    /// files and HyprCustard know it by that.
     pub piper_voice: String,
     /// >1 speaks faster, <1 slower.
     pub speech_rate: f32,
@@ -299,7 +301,7 @@ impl VoiceConfig {
 
     /// The voice to speak with: `piper_voice`, unless that's for another of
     /// the listed languages (left over from before a language change), else
-    /// the language's usual one. One that speaks both stays.
+    /// the language's usual one. Empty for a language with no voice.
     pub fn voice(&self) -> String {
         voice_for(&self.spoken(), &self.piper_voice)
     }
@@ -307,20 +309,19 @@ impl VoiceConfig {
 
 /// The voice `spoken` uses with `piper_voice` set as given.
 pub fn voice_for(spoken: &crate::lang::Spoken, piper_voice: &str) -> String {
-    let chosen = piper_voice.trim();
-    let listed = spoken.whisper == spoken.code;
-    if !chosen.is_empty() && (!listed || voice_language(chosen) == spoken.code) {
+    use crate::voices;
+    let (chosen, code) = (piper_voice.trim(), spoken.code);
+    let listed = spoken.whisper == code;
+    if voices::find(chosen).is_some_and(|v| !listed || v.lang == code) {
         return chosen.to_string();
     }
-    if let Some(same) = crate::voices::in_language(chosen, spoken.code) {
-        return same.to_string();
-    }
-    spoken.language().voice(&spoken.region).to_string()
+    let voice = voices::in_language(chosen, code).or_else(|| voices::in_place_of(chosen, code)).or_else(|| voices::usual(code));
+    voice.unwrap_or_default().to_string()
 }
 
-/// "pt_BR-faber-medium" -> "pt".
+/// "pt-F1-supertonic" -> "pt".
 pub fn voice_language(voice: &str) -> &str {
-    voice.split(['_', '-']).next().unwrap_or("")
+    voice.split('-').next().unwrap_or("")
 }
 
 /// An agent's usual program and set-up.

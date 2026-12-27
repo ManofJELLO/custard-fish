@@ -1,7 +1,7 @@
 //! Supertonic 3 (Supertone; the model OpenRAIL-M), a voice that reads letters:
-//! no espeak-ng, and the same ten voices in every language it speaks. Its
-//! makers stopped working on it in 2026, so this is FSC's own way of running
-//! it, and only the model comes from them.
+//! no list of how words are said, and the same ten voices in every language
+//! it speaks. Its makers stopped working on it in 2026, so this is FSC's own
+//! way of running it, and only the model comes from them.
 //!
 //! text --its number for each letter--> ids --four models--> PCM
 //!
@@ -34,7 +34,7 @@ const FEWER_STEPS: usize = 5;
 pub const ALL_STEPS_TAKE: f32 = (STEPS + 1) as f32 / (FEWER_STEPS + 1) as f32;
 /// How much faster than it was taught to its makers have it talk.
 const USUAL_SPEED: f32 = 1.05;
-/// It's quieter than Piper's voices by about this.
+/// It's quieter than FSC used to speak by about this.
 const GAIN: f32 = 2.2;
 /// It was taught on no more than this at once. Korean says more with each.
 const LONGEST: usize = 300;
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn own_voices_are_whole() {
         for v in fsc_core::voices::OWN {
-            let (_, style) = fsc_core::voices::supertonic(v.key).unwrap();
+            let (_, style) = fsc_core::voices::parts(v.key).unwrap();
             let (sound, timing) = unpacked(own(style).unwrap_or_else(|| panic!("{style} isn't built in")));
             assert_eq!((sound.len(), timing.len()), (50 * 256, 8 * 16), "{style}");
             // As in Supertonic's own voices, every row's length is 1.

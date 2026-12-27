@@ -176,7 +176,7 @@ mod tests {
                 anchor: Default::default(),
                 placed: true,
                 language: "en",
-                voice: "en_GB-alan-medium".into(),
+                voice: "en-M5-supertonic".into(),
                 fetching: None,
                 speed: 100,
                 my_voice: false,

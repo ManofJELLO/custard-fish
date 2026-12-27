@@ -27,7 +27,6 @@ pub const FILES: &[(&str, &str)] = &[
     ("pl", include_str!("../ui/pl.toml")),
     ("sv", include_str!("../ui/sv.toml")),
     ("da", include_str!("../ui/da.toml")),
-    ("no", include_str!("../ui/no.toml")),
     ("fi", include_str!("../ui/fi.toml")),
     ("cs", include_str!("../ui/cs.toml")),
     ("ru", include_str!("../ui/ru.toml")),

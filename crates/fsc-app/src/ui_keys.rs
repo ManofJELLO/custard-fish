@@ -21,8 +21,6 @@ fn dynamic() -> BTreeSet<String> {
     keys.extend(SpeakMode::ALL.iter().map(|s| s.name().to_string()));
     // Agents' own names are the same everywhere; only "Custom agent" is words.
     keys.insert(AgentKind::Acp.name().to_string());
-    keys.extend(fsc_core::voices::VOICES.iter().filter(|v| !v.terms.is_empty()).map(|v| v.terms.to_string()));
-    keys.insert("high quality".into());
     keys.insert(crate::controller::LEARN_TEXT.to_string());
     keys.extend(crate::controller::BUTTONS.iter().map(|(t, _)| t.to_string()));
     keys.extend(crate::controller::REPORT_BUTTONS.map(str::to_string));

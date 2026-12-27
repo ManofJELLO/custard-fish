@@ -20,7 +20,6 @@ const ADDING: &[(&str, &[&str])] = &[
     ("pl", &["także", "też", "i jeszcze", "a i", "dodatkowo", "jeszcze jedno", "właściwie", "to znaczy", "miałem na myśli", "miałam na myśli"]),
     ("sv", &["också", "och även", "dessutom", "ja och", "en sak till", "egentligen", "faktiskt", "jag menar", "jag menade"]),
     ("da", &["også", "og også", "desuden", "nå og", "en ting til", "egentlig", "faktisk", "jeg mener", "jeg mente"]),
-    ("no", &["også", "og også", "dessuten", "å og", "en ting til", "egentlig", "faktisk", "jeg mener", "jeg mente"]),
     ("fi", &["myös", "ja myös", "lisäksi", "ai niin ja", "vielä yksi asia", "oikeastaan", "itse asiassa", "tarkoitan", "tarkoitin"]),
     ("cs", &["taky", "také", "a taky", "a ještě", "navíc", "ještě něco", "vlastně", "chtěl jsem říct", "chtěla jsem říct", "měl jsem na mysli", "měla jsem na mysli"]),
     ("ru", &["также", "а также", "ещё", "и ещё", "кроме того", "вообще-то", "на самом деле", "точнее", "я имею в виду", "я имел в виду", "я имела в виду"]),

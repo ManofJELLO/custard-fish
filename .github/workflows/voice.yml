@@ -1,4 +1,4 @@
-# The voice tests, which plain `cargo test` skips: speech made with Piper's
+# The voice tests, which plain `cargo test` skips: speech made with FSC's
 # voices, heard by the real models (whisper, the VAD, the end-of-turn and
 # voice-print models). On the CPU, with the model a PC without a fast GPU
 # gets, with the CPU code a release ships, and paced (FSC_TEST_PACED):
@@ -51,8 +51,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git build-essential \
             pkg-config clang libclang-dev cmake libssl-dev \
-            libvulkan-dev glslc libpipewire-0.3-dev libspa-0.2-dev libasound2-dev libpcaudio-dev libsonic-dev \
-            espeak-ng-data
+            libvulkan-dev glslc libpipewire-0.3-dev libspa-0.2-dev libasound2-dev
 
       - name: Rust (stable)
         run: |
@@ -91,7 +90,6 @@ jobs:
         shell: bash
         env:
           XDG_DATA_HOME: ${{ runner.temp }}/voice-data
-          PIPER_ESPEAKNG_DATA_DIRECTORY: /usr/lib/x86_64-linux-gnu
           FSC_TEST_MODEL: small-q8_0
           FSC_TEST_PACED: "1"
           FSC_CPU_CODE: ${{ runner.temp }}/cpu-code

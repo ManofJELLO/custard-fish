@@ -83,7 +83,8 @@ jobs:
           if (-not $dll) { $dll = Get-ChildItem C:\VulkanSDK -Recurse -Filter vulkan-1.dll | Select-Object -First 1 }
           $dll.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
-      # The compiler of Visual Studio 2022: 2026's fails on espeak-ng's headers.
+      # The compiler of Visual Studio 2022: 2026's failed on
+      # espeak-ng's headers, which are gone since; untried without them.
       - name: MSVC developer shell
         uses: ilammy/msvc-dev-cmd@v1.13.0
         with:

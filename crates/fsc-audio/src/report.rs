@@ -12,6 +12,7 @@ use fsc_core::models;
 
 use crate::io::{self, Holes, MIC_RATE, Player};
 use crate::stt::Stt;
+use crate::supertonic;
 use crate::tts::{Tts, Voice};
 use crate::vad::{CHUNK, Vad};
 use crate::{AudioEvent, Engine, Speaking, cpu};
@@ -156,13 +157,13 @@ pub fn report(cfg: &VoiceConfig) -> anyhow::Result<()> {
     println!("voice      {name}, loaded in {:.1}s", secs(t));
     let t = Instant::now();
     let pcm = tts.synth(QUESTION)?;
-    let spoken = pcm.len() as f32 / tts.sample_rate() as f32;
+    let spoken = pcm.len() as f32 / supertonic::SAMPLE_RATE as f32;
     println!("           {spoken:.1}s of speech made in {:.2}s ({:.1} times as fast as it's said)", secs(t), tts.speed());
 
     let t = Instant::now();
     let stt = Arc::new(Stt::load(&models::speech_models(cfg), &cfg.spoken().whisper, cfg.gpu, &cfg.wake_phrase)?);
     println!("hearing    loaded in {:.1}s", secs(t));
-    let mut rs = io::Resampler::new(tts.sample_rate(), MIC_RATE);
+    let mut rs = io::Resampler::new(supertonic::SAMPLE_RATE, MIC_RATE);
     let mut question = Vec::new();
     rs.push(&pcm, &mut question);
     let t = Instant::now();
@@ -186,7 +187,7 @@ pub fn report(cfg: &VoiceConfig) -> anyhow::Result<()> {
     let brief = &question[..question.len().min(MIC_RATE as usize * 3 / 2)];
     times("a check for the wake phrase", &|| stt.transcribe_wake(brief))?;
 
-    let player = match Player::open(tts.sample_rate()) {
+    let player = match Player::open(supertonic::SAMPLE_RATE) {
         Ok(p) => p,
         Err(e) => {
             println!("speaking   not tried: no sound output ({e:#})");

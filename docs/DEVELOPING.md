@@ -6,7 +6,7 @@ Notes for working on the code. Using the assistant is covered in the [README](..
 
 ```
 crates/fsc-core   IPC protocol and transport, config, paths, model registry, agent sessions: Claude stream-json, ACP
-crates/fsc-audio  mic/speaker (cpal), Silero VAD + Piper or Supertonic (ONNX Runtime), whisper.cpp STT, spectrum.
+crates/fsc-audio  mic/speaker (cpal), Silero VAD + Supertonic (ONNX Runtime), whisper.cpp STT, spectrum.
                   The engine (lib.rs) runs on its own thread; detector.rs hears the wake phrase,
                   listening.rs an utterance, barge.rs talking over a reply, speaking.rs replies,
                   learning.rs the user's voice, live_text.rs live text; later.rs carries every
@@ -83,8 +83,9 @@ packaging/        Hyprland snippet, example config, Arch PKGBUILD + signing key,
   "the", "and", a thinking sound, a trailing comma). Otherwise it's asked again at 2/3 of
   `end_silence_ms`, and if it's still not sure and the words agree, it waits up to twice
   `end_silence_ms`. Used after the
-  wake phrase and while listening; not for dictation. Measured on Piper questions through
-  the wake detector (`turn_ends_when_they_sound_done`): done 0.65 s after the voice rather
+  wake phrase and while listening; not for dictation. Measured on spoken questions (in
+  Piper's voices, which FSC had then) through the wake detector
+  (`turn_ends_when_they_sound_done`): done 0.65 s after the voice rather
   than 1.53 s. Synthetic voices fool the model, though: Piper lets its pitch fall on the
   last word of a half sentence, and "how do I change the," scored 0.97 in all six voices
   tried; trailing "um" or "and" scored 0.01. Hence the words. On AMI meetings (real talk,
@@ -139,7 +140,7 @@ packaging/        Hyprland snippet, example config, Arch PKGBUILD + signing key,
 ## Build
 
 ```sh
-sudo pacman -S --needed clang vulkan-headers espeak-ng qt6-base qt6-declarative qt6-wayland layer-shell-qt
+sudo pacman -S --needed clang vulkan-headers qt6-base qt6-declarative qt6-wayland layer-shell-qt
 cargo fetch --locked && packaging/fix-shaders.sh
 cargo build --release
 ```
@@ -153,9 +154,8 @@ dislikes sustained all-core load, limit it: `CMAKE_BUILD_PARALLEL_LEVEL=4 cargo 
 CI (`ci.yml`) runs every crate's tests on Linux (Debian 13), macOS and Windows, and
 clippy (`-D warnings`) on Linux. It also runs `cargo deny check` (`deny.toml`): known
 security advisories, unmaintained direct dependencies, yanked crates, and licences that
-must suit both AGPL-3.0 and a later paid licence. espeak-ng is GPL-3, and espeak-rs-sys
-declares only MIT, so `deny.toml` names it as GPL-3 itself. A new advisory can fail CI
-with nothing changed here: update the crate, or replace it as chrono was (with jiff).
+must suit both AGPL-3.0 and a later paid licence. A new advisory can fail CI with nothing
+changed here: update the crate, or replace it as chrono was (with jiff).
 
 Previews without running the app:
 - `fscd --dump-icons DIR` writes every tray icon variant as a PNG.
@@ -185,7 +185,7 @@ after so many looks (one a 32 ms chunk), by the thread's name ("fsc-turn", "fsc-
 quick, and everything 1 s late. `FSC_TRACE_TURN=1` prints what each pause was decided on.
 
 `FSC_TEST_PACED=1` paces the voice tests the same way, as on a quick PC, and takes out
-the rest of what changes from run to run: Piper's voices leave out their random noise,
+the rest of what changes from run to run (a voice says a text the same way each time):
 whisper counts every run as 0.32 s, and a small model on the CPU goes through the least
 of its window. The same test then hears the same words every time, on any machine. The
 `voice` workflow (`.github/workflows/voice.yml`) runs them that way on CI's CPU with
@@ -252,10 +252,13 @@ checks the same reply against a pretend speaker.
 
 ## Supertonic's voices
 
-Supertonic 3 (`fsc-audio/src/supertonic.rs`) is a second kind of voice, for a build without
-eSpeak NG (see COMMERCIAL.md): it reads letters rather than phonemes. Its ten voices speak
-all of FSC's languages but Norwegian and Chinese, from one download of 400 MB. They're
-named "en-F1-supertonic", so the language still comes first, and `config::voice_for` keeps
+Supertonic 3 (`fsc-audio/src/supertonic.rs`) makes all of FSC's speech since 0.38. Up to
+then most voices were Piper's, which read phonemes from eSpeak NG: that's GPL, which
+rules out a paid licence for FSC, and Supertonic sounds more alive. It reads letters. Its ten
+voices speak 31 languages, among them all of FSC's but Chinese, from one download of 400 MB.
+An old Piper voice in a config file becomes F5 or M5 in the same language
+(`voices::in_place_of`); the setting is still called `piper_voice`, as config files and
+HyprCustard know it. They're named "en-F1-supertonic", so the language still comes first, and `config::voice_for` keeps
 the voice when the language changes. Supertone stopped working on it in September 2026. The
 files come from their archive; the code that runs them is FSC's own, and there's no way to
 train it further, as neither the means nor the recordings were released.
@@ -269,7 +272,8 @@ Measured 2026-12-26 on a Ryzen 7 5800XT with a Radeon RX 9060 XT, a reply of 15 
 | CPU, 4 threads | 0.30 s | 9 times | 5.6 s |
 | CPU, one core of it | 0.34 s | 5 times | 4.8 s |
 
-Alan (Piper) makes it 39 times as fast in 130 MB of memory; Supertonic takes 400 to 500.
+It takes 400 to 500 MB of memory. (Alan, the Piper voice before it: 39 times as fast on the
+CPU, in 130 MB.)
 
 - **Graphics or CPU:** `Tts::load` times the graphics (ONNX Runtime's WebGPU: Vulkan,
   Direct3D 12 or Metal). Under 8 times as fast, it times the CPU too, and stays with the
@@ -288,7 +292,7 @@ Alan (Piper) makes it 39 times as fast in 130 MB of memory; Supertonic takes 400
   times as fast on the CPU but less clear on one without VNNI. A lower priority for busy
   programs did next to nothing.
 - **Ends:** it leaves about half a second of quiet on both sides of everything it says;
-  `trimmed` takes that off. It's also about 8 dB quieter than Alan, which `louder` makes up.
+  `trimmed` takes that off. It's also about 8 dB quieter than FSC used to speak, which `louder` makes up.
 - **Numbers:** two of the ten voices said "$1,250.99" as "1,050.99". `numbers.rs` writes
   amounts, decimals and versions out in English; other languages still go as they are, and
   Hindi's numbers and Hungarian's times come out badly.
@@ -332,7 +336,7 @@ silence makes all voices look alike.
 - `FSC_SV_REF=DIR cargo test -p fsc-audio --release -- --ignored sherpa` checks the
   prints against sherpa-onnx's own (`DIR/ref.json` with the clips as raw f32, made by its
   Python package).
-- `cargo test -p fsc-audio --release -- --ignored only_my_voice` learns one Piper voice
+- `cargo test -p fsc-audio --release -- --ignored only_my_voice` learns one voice
   from a passage and checks that only it wakes the wake detector, over talk too.
 - The log's *like theirs* lines give every score: ask for them if it ignores someone, or
   lets the TV through.
@@ -351,7 +355,7 @@ follow-up `Listening` that starts with what was said (`AudioEvent::Interrupted`)
 Measured in the virtual-mic rig with FSC's speech played through a room impulse response
 into the fake mic (as in the echo rig): onsets from the echo were up to 8 dB above the
 floor, the user's 13 to 18 dB, in a room where the speaker is as loud as the user and
-one 6 dB louder. `short_words_over_speech` (ignored; needs Piper voices) checks that no
+one 6 dB louder. `short_words_over_speech` (ignored) checks that no
 nod is read as a stop. Set `FSC_TRACE_BARGE=1` to log each onset's level above the floor.
 
 ## Spoken commands
@@ -366,7 +370,7 @@ phrase's 2 s timeout) until "go on" or `HELD_MAX`.
 
 What's said over a reply is heard with `Listen::Over`, a prompt listing the commands and
 nods (English only; other languages' prompts get read into short answers). In
-`commands_over_speech` (ignored; four Piper voices, 68 cases) it heard 66 right against 62
+`commands_over_speech` (ignored; four of Piper's voices then, 68 cases) it heard 66 right against 62
 with the usual prompt, and turned no nod or noise into a command, though noise comes out
 as "Yeah." with it: so it isn't used while a permission question is open.
 `phrases_are_unambiguous` checks every language has phrases and none means two things.

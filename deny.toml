@@ -31,16 +31,6 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
-# espeak-ng, compiled in by espeak-rs-sys, is GPL-3: fine under AGPL, but a
-# paid licence needs a build without it (see THIRD-PARTY.md).
-exceptions = [{ crate = "espeak-rs-sys", allow = ["GPL-3.0-or-later"] }]
-
-# espeak-rs-sys says MIT, which covers only its own bindings, not the
-# espeak-ng it builds and links.
-[[licenses.clarify]]
-crate = "espeak-rs-sys"
-expression = "GPL-3.0-or-later"
-license-files = []
 
 [bans]
 multiple-versions = "allow"

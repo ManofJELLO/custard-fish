@@ -97,7 +97,7 @@ pub enum Command {
     /// Speak and listen in another language (a `lang` code; "" or "default"
     /// follows the desktop's), or list them (`None`). Saved.
     Language { code: Option<String> },
-    /// Speak with another Piper voice ("" or "default": the language's
+    /// Speak with another voice ("" or "default": the language's
     /// usual one), or list the language's voices (`None`). Saved.
     Voice { name: Option<String> },
     /// How fast it talks, in percent (`config::SPEEDS`; saved), or say which

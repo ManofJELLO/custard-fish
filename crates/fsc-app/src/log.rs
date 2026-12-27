@@ -12,7 +12,7 @@
 //!
 //! stderr is swapped for a pipe whose other end a thread copies to the file:
 //! file descriptor 2 on Unix; on Windows the process's standard error handle
-//! (Rust's `eprintln!`) and the C runtime's descriptor 2 (Qt, espeak-ng).
+//! (Rust's `eprintln!`) and the C runtime's descriptor 2 (Qt, whisper.cpp).
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, Write};

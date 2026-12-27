@@ -26,8 +26,8 @@ const THINKING: &[&str] = &[
     "ờ", "ừm", "उम", "अं", "음",
 ];
 
-/// Thinking sounds that are words elsewhere: German "er" (he), Danish and
-/// Norwegian "er" (is), Russian "ем" (I eat); and how whisper spells some
+/// Thinking sounds that are words elsewhere: German "er" (he), Danish
+/// "er" (is), Russian "ем" (I eat); and how whisper spells some
 /// in English ("Hum.", "Ah." after a question).
 const THINKING_IN: &[(&str, &[&str])] = &[("en", &["er", "erm", "hum", "ah"]), ("uk", &["ем"])];
 
@@ -131,7 +131,6 @@ const DANGLING: &[(&str, &[&str])] = &[
     ("nl", &["de", "en", "of", "maar", "omdat", "als", "met", "mijn", "jouw"]),
     ("sv", &["och", "eller", "men", "för att", "att", "min", "mitt", "öh"]),
     ("da", &["og", "eller", "men", "fordi", "at", "hvis", "min", "mit", "øh", "øhm"]),
-    ("no", &["og", "eller", "men", "fordi", "at", "hvis", "min", "mitt", "øh"]),
     ("pl", &["i", "a", "albo", "lub", "ale", "bo", "że", "jeśli", "z", "ze", "dla"]),
     ("cs", &["a", "nebo", "ale", "protože", "že", "jestli", "s", "z", "pro"]),
     ("ru", &["и", "или", "но", "потому", "что", "чтобы", "если", "с", "со", "для", "ну"]),

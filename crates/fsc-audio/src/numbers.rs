@@ -1,8 +1,7 @@
 //! English numbers in words, for Supertonic. It reads "250" and "15:30" well,
 //! but two of its ten voices said "$1,250.99" as "1,050.99", and "0.33.0" came
 //! out as nonsense (2026-12-26). So amounts, decimals, versions and numbers
-//! with commas are written out for it. Piper's voices don't need this:
-//! espeak-ng does it for them.
+//! with commas are written out for it.
 
 /// `text` with those numbers in words, and the rest as it was.
 pub fn in_words(text: &str) -> String {

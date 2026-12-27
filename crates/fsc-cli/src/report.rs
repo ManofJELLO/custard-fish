@@ -184,7 +184,7 @@ mod tests {
         let log = "\
 fscd 0.18.1 started 2026-12-16 09:00:00 -08:00
 09:00:01 system: Windows (x86_64)
-09:00:02 fsc: voice en_GB-alan-medium ready in 1.2s; it makes speech 9.1 times as fast as it's said
+09:00:02 fsc: voice en-M5-supertonic ready in 1.2s; it makes speech 9.1 times as fast as it's said
 09:00:09 fsc: wake phrase heard: \"Custard fish, secret\"
 09:00:10 fsc: transcribed 3.1s of audio in 0.52s: \"my secret: a question\"
 09:00:11 fsc: not the wake phrase after all: heard \"secret\" at first, then \"secret\"
@@ -198,7 +198,7 @@ fscd 0.18.1 started 2026-12-16 09:00:00 -08:00
         assert_eq!(
             got,
             [
-                "09:00:02 voice en_GB-alan-medium ready in 1.2s; it makes speech 9.1 times as fast as it's said",
+                "09:00:02 voice en-M5-supertonic ready in 1.2s; it makes speech 9.1 times as fast as it's said",
                 "09:00:10 transcribed 3.1s of audio in 0.52s",
                 "09:00:12 speaking after 0.31s (mic held: true, output latency 20 ms)",
                 "09:00:20 finished speaking (output latency 20 ms)",

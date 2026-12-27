@@ -1,6 +1,7 @@
-//! The languages the assistant can talk in: for each, the Piper voice to
-//! speak with, what it says itself (permission questions, prompts), and the
-//! words that answer a permission question or come before the wake phrase.
+//! The languages the assistant can talk in: for each, what it says
+//! itself (permission questions, prompts), and the words that answer a
+//! permission question or come before the wake phrase. Their voices are in
+//! `voices`.
 //!
 //! `voice.language` picks one by code ("de"); empty follows the desktop's
 //! locale. Speech recognition (whisper) uses the same code.
@@ -68,9 +69,6 @@ pub struct Language {
     pub name: &'static str,
     /// In itself, for the menu.
     pub native: &'static str,
-    /// (region, Piper voice): the first whose region matches the locale's,
-    /// else the one with region "".
-    pub voices: &'static [(&'static str, &'static str)],
     pub answers: AnswerWords,
     /// Words people put before a name when they call it.
     pub wake_fillers: &'static [&'static str],
@@ -78,16 +76,6 @@ pub struct Language {
 }
 
 impl Language {
-    /// The voice for `region` ("DE", "BR"; "" for none).
-    pub fn voice(&self, region: &str) -> &'static str {
-        self.voices
-            .iter()
-            .find(|(r, _)| !r.is_empty() && r.eq_ignore_ascii_case(region))
-            .or_else(|| self.voices.iter().find(|(r, _)| r.is_empty()))
-            .map(|(_, v)| *v)
-            .unwrap_or(self.voices[0].1)
-    }
-
     /// The permission question for `kind`, about `tool` where it names one
     /// (an ACP agent's unnamed tool comes as "Tool").
     pub fn question(&self, kind: AskKind, tool: &str) -> String {
@@ -207,7 +195,6 @@ pub fn english() -> &'static Language {
 
 pub fn find(code: &str) -> Option<&'static Language> {
     let code = code.trim();
-    let code = if matches!(code, "nb" | "nn") { "no" } else { code };
     LANGUAGES.iter().find(|l| l.code.eq_ignore_ascii_case(code))
 }
 
@@ -219,8 +206,6 @@ pub struct Spoken {
     /// The table used for what's said and heard (English for a language
     /// that isn't in the list).
     pub code: &'static str,
-    /// From the locale, to pick a regional voice ("BR").
-    pub region: String,
 }
 
 impl Spoken {
@@ -247,20 +232,15 @@ pub fn resolve(setting: &str) -> Spoken {
 }
 
 fn resolve_with(setting: &str, locale: &str) -> Spoken {
-    let (loc_lang, region) = parse_locale(locale);
     let setting = setting.trim();
     if setting.is_empty() {
-        let lang = find(&loc_lang).unwrap_or_else(english);
-        return Spoken { whisper: lang.code.into(), code: lang.code, region };
+        let lang = find(&locale_language(locale)).unwrap_or_else(english);
+        return Spoken { whisper: lang.code.into(), code: lang.code };
     }
     let setting = setting.to_lowercase();
     match find(&setting) {
-        // A region only counts when it's this language's ("pt" with pt_BR).
-        Some(lang) => {
-            let region = if find(&loc_lang).is_some_and(|l| l.code == lang.code) { region } else { String::new() };
-            Spoken { whisper: lang.code.into(), code: lang.code, region }
-        }
-        None => Spoken { whisper: setting, code: "en", region: String::new() },
+        Some(lang) => Spoken { whisper: lang.code.into(), code: lang.code },
+        None => Spoken { whisper: setting, code: "en" },
     }
 }
 
@@ -274,25 +254,18 @@ pub fn locale() -> String {
         .unwrap_or_else(|| crate::system::language().to_string())
 }
 
-/// "de_DE.UTF-8@euro" -> ("de", "DE"), and "zh-Hant-TW" (as macOS and Windows
-/// have it, with the script) -> ("zh", "TW"). "C" and "POSIX" are no language.
-fn parse_locale(locale: &str) -> (String, String) {
+/// "de_DE.UTF-8@euro" -> "de", and "zh-Hant-TW" (as macOS and Windows have it)
+/// -> "zh". "C" and "POSIX" are no language.
+fn locale_language(locale: &str) -> String {
     let base = locale.split(['.', '@']).next().unwrap_or("").trim();
-    if base.is_empty() || base == "C" || base == "POSIX" {
-        return (String::new(), String::new());
-    }
-    let mut parts = base.split(['_', '-']);
-    let lang = parts.next().unwrap_or("").to_lowercase();
-    let region = parts.find(|p| p.len() == 2).unwrap_or("").to_uppercase();
-    (lang, region)
+    if matches!(base, "C" | "POSIX") { String::new() } else { base.split(['_', '-']).next().unwrap_or("").to_lowercase() }
 }
 
-pub static LANGUAGES: [Language; 23] = [
+pub static LANGUAGES: [Language; 22] = [
     Language {
         code: "en",
         name: "English",
         native: "English",
-        voices: &[("", "en_GB-alan-medium")],
         answers: AnswerWords {
             always: &["don't ask again", "don't ask me again", "every time", "from now on", "always"],
             deny: &["no", "n", "nope", "nah", "not", "don't", "do not", "deny", "denied", "stop", "cancel", "never", "negative"],
@@ -347,7 +320,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "de",
         name: "German",
         native: "Deutsch",
-        voices: &[("", "de_DE-thorsten-medium")],
         answers: AnswerWords {
             always: &[
                 "nicht mehr fragen", "nicht wieder fragen", "frag nicht mehr", "frag nicht wieder", "frag mich nicht mehr",
@@ -402,7 +374,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "fr",
         name: "French",
         native: "Français",
-        voices: &[("", "fr_FR-siwis-medium")],
         answers: AnswerWords {
             always: &[
                 "ne demande plus", "ne me demande plus", "ne redemande pas", "à chaque fois", "chaque fois", "désormais",
@@ -457,10 +428,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "es",
         name: "Spanish",
         native: "Español",
-        voices: &[
-            ("ES", "es_ES-davefx-medium"),
-            ("", "es_MX-ald-medium"),
-        ],
         answers: AnswerWords {
             always: &[
                 "no preguntes más", "no me preguntes más", "no vuelvas a preguntar", "cada vez", "de ahora en adelante",
@@ -511,7 +478,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "it",
         name: "Italian",
         native: "Italiano",
-        voices: &[("", "it_IT-paola-medium")],
         answers: AnswerWords {
             always: &[
                 "non chiedere più", "non chiedermelo più", "non chiedermi più", "ogni volta", "d'ora in poi", "da ora in poi",
@@ -563,10 +529,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "pt",
         name: "Portuguese",
         native: "Português",
-        voices: &[
-            ("PT", "pt_PT-tugão-medium"),
-            ("", "pt_BR-faber-medium"),
-        ],
         answers: AnswerWords {
             always: &[
                 "não pergunte mais", "não me pergunte mais", "não precisa perguntar", "não perguntes mais", "toda vez",
@@ -616,10 +578,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "nl",
         name: "Dutch",
         native: "Nederlands",
-        voices: &[
-            ("BE", "nl_BE-nathalie-medium"),
-            ("", "nl_NL-pim-medium"),
-        ],
         answers: AnswerWords {
             always: &[
                 "niet meer vragen", "vraag niet meer", "vraag het niet meer", "niet opnieuw vragen", "elke keer", "voortaan",
@@ -670,7 +628,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "pl",
         name: "Polish",
         native: "Polski",
-        voices: &[("", "pl_PL-darkman-medium")],
         answers: AnswerWords {
             always: &[
                 "nie pytaj więcej", "nie pytaj mnie więcej", "nie pytaj ponownie", "nie pytaj już", "za każdym razem",
@@ -721,7 +678,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "sv",
         name: "Swedish",
         native: "Svenska",
-        voices: &[("", "sv_SE-nst-medium")],
         answers: AnswerWords {
             always: &["fråga inte igen", "fråga inte mer", "varje gång", "från och med nu", "hädanefter", "alltid"],
             deny: &["nej", "nä", "inte", "aldrig", "stopp", "sluta", "avbryt", "neka"],
@@ -767,7 +723,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "da",
         name: "Danish",
         native: "Dansk",
-        voices: &[("", "da_DK-talesyntese-medium")],
         answers: AnswerWords {
             always: &["spørg ikke igen", "spørg ikke mere", "hver gang", "fra nu af", "fremover", "altid"],
             deny: &["nej", "ikke", "aldrig", "stop", "stands", "annuller", "afvis"],
@@ -808,54 +763,9 @@ pub static LANGUAGES: [Language; 23] = [
         },
     },
     Language {
-        code: "no",
-        name: "Norwegian",
-        native: "Norsk",
-        voices: &[("", "no_NO-talesyntese-medium")],
-        answers: AnswerWords {
-            always: &["ikke spør igjen", "ikke spør mer", "spør ikke igjen", "hver gang", "fra nå av", "heretter", "alltid"],
-            deny: &["nei", "ikke", "aldri", "stopp", "slutt", "avbryt", "avslå"],
-            hedges: &["vet ikke", "kanskje", "ikke sikker", "jeg tror", "tror jeg", "vent", "øyeblikk", "kommer an på", "hmm"],
-            question_starts: &["hva", "hvorfor", "hvordan", "hvem", "hvor", "når", "hvilken", "hvilket", "hvilke", "kunne", "burde"],
-            consent: &[
-                "ja", "jo", "jepp", "okei", "ok", "okay", "greit", "fint", "bra", "selvfølgelig", "sikkert", "klart", "gjerne",
-                "kjør", "værsågod", "tillatt", "tillat", "absolutt", "perfekt", "javisst",
-            ],
-            filler: &[
-                "og", "så", "bare", "det", "den", "dette", "du", "jeg", "takk", "mange", "eh", "øh", "å", "oh", "nå", "en",
-                "et", "ei", "gang", "gjør",
-            ],
-            agree: &["ikke noe problem", "null problem", "hvorfor ikke", "ingen fare"],
-        },
-        wake_fillers: &["hei", "hallo", "okei", "ok", "eh", "øh", "så", "du", "ja"],
-        phrases: Phrases {
-            questions: [
-                "Kan jeg kjøre en kommando?",
-                "Kan jeg endre en fil?",
-                "Kan jeg skrive en fil?",
-                "Kan jeg slette en fil?",
-                "Kan jeg flytte en fil?",
-                "Kan jeg lese en fil?",
-                "Kan jeg søke på nettet?",
-                "Kan jeg åpne en nettside?",
-                "Kan jeg søke i filene dine?",
-                "Kan jeg tenke over det?",
-                "Kan jeg bruke {}?",
-            ],
-            yes_no: "Ja eller nei?",
-            use_a_tool: "Kan jeg bruke et verktøy?",
-            sorry: "Unnskyld.",
-            checking: "La meg sjekke.",
-            sample: "Hei. Slik høres jeg ut.",
-            code_on_screen: "Koden står på skjermen.",
-            command_on_screen: "(se skjermen)",
-        },
-    },
-    Language {
         code: "fi",
         name: "Finnish",
         native: "Suomi",
-        voices: &[("", "fi_FI-harri-medium")],
         answers: AnswerWords {
             always: &["älä kysy enää", "älä kysy uudestaan", "joka kerta", "tästä lähtien", "jatkossa", "aina"],
             deny: &["ei", "älä", "en", "koskaan", "stop", "seis", "lopeta", "peruuta", "kiellä"],
@@ -902,7 +812,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "cs",
         name: "Czech",
         native: "Čeština",
-        voices: &[("", "cs_CZ-jirka-medium")],
         answers: AnswerWords {
             always: &["už se neptej", "neptej se znovu", "neptej se už", "pokaždé", "od teď", "odteď", "vždy", "vždycky"],
             deny: &["ne", "nikdy", "nedělej", "stop", "zastav", "zruš", "zrušit", "odmítám", "zakazuji", "nesmíš"],
@@ -949,7 +858,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "ru",
         name: "Russian",
         native: "Русский",
-        voices: &[("", "ru_RU-dmitri-medium")],
         answers: AnswerWords {
             always: &[
                 "больше не спрашивай", "не спрашивай больше", "не спрашивай снова", "каждый раз", "с этого момента",
@@ -1000,7 +908,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "uk",
         name: "Ukrainian",
         native: "Українська",
-        voices: &[("", "uk_UA-tetiana-high")],
         answers: AnswerWords {
             always: &[
                 "більше не питай", "не питай більше", "не питай знову", "кожного разу", "щоразу", "відтепер", "надалі",
@@ -1050,7 +957,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "tr",
         name: "Turkish",
         native: "Türkçe",
-        voices: &[("", "tr_TR-dfki-medium")],
         answers: AnswerWords {
             always: &["bir daha sorma", "artık sorma", "tekrar sorma", "her seferinde", "bundan sonra", "her zaman", "hep"],
             deny: &["hayır", "yok", "olmaz", "asla", "dur", "durdur", "iptal", "istemiyorum", "yapma", "reddet"],
@@ -1097,7 +1003,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "hu",
         name: "Hungarian",
         native: "Magyar",
-        voices: &[("", "hu_HU-anna-medium")],
         answers: AnswerWords {
             always: &["ne kérdezd többet", "ne kérdezz többet", "ne kérdezd újra", "minden alkalommal", "mostantól", "ezentúl", "mindig"],
             deny: &["nem", "ne", "soha", "sose", "állj", "stop", "mégse", "tilos"],
@@ -1144,7 +1049,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "ro",
         name: "Romanian",
         native: "Română",
-        voices: &[("", "ro_RO-mihai-medium")],
         answers: AnswerWords {
             always: &[
                 "nu mai întreba", "nu mă mai întreba", "de fiecare dată", "de acum înainte", "de acum", "întotdeauna", "mereu",
@@ -1193,7 +1097,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "zh",
         name: "Chinese (Mandarin)",
         native: "中文",
-        voices: &[("", "zh_CN-huayan-medium")],
         // Matched a character at a time (see `spaced`), so a phrase here
         // matches wherever its characters appear together.
         answers: AnswerWords {
@@ -1245,7 +1148,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "ko",
         name: "Korean",
         native: "한국어",
-        voices: &[("", "ko_KR-kss-medium")],
         answers: AnswerWords {
             always: &[
                 "다시 묻지 마세요", "다시 묻지 마", "다시 안 물어봐도 돼", "묻지 마세요", "묻지 마", "앞으로도", "앞으로",
@@ -1302,7 +1204,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "hi",
         name: "Hindi",
         native: "हिन्दी",
-        voices: &[("", "hi_IN-pratham-medium")],
         answers: AnswerWords {
             always: &[
                 "दोबारा मत पूछो", "दोबारा मत पूछना", "फिर से मत पूछो", "फिर मत पूछना", "मत पूछो", "हर बार", "अब से",
@@ -1352,7 +1253,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "vi",
         name: "Vietnamese",
         native: "Tiếng Việt",
-        voices: &[("", "vi_VN-vais1000-medium")],
         answers: AnswerWords {
             always: &[
                 "không cần hỏi lại", "đừng hỏi lại", "khỏi hỏi lại", "luôn luôn", "luôn", "mỗi lần", "từ nay", "từ giờ",
@@ -1404,7 +1304,6 @@ pub static LANGUAGES: [Language; 23] = [
         code: "id",
         name: "Indonesian",
         native: "Bahasa Indonesia",
-        voices: &[("", "id_ID-news_tts-medium")],
         answers: AnswerWords {
             always: &[
                 "jangan tanya lagi", "tidak usah tanya lagi", "nggak usah tanya lagi", "gak usah tanya lagi",
@@ -1466,22 +1365,15 @@ mod tests {
 
     #[test]
     fn locales() {
-        assert_eq!(parse_locale("de_DE.UTF-8@euro"), ("de".into(), "DE".into()));
-        assert_eq!(parse_locale("pt-BR"), ("pt".into(), "BR".into()));
-        assert_eq!(parse_locale("zh-Hant-TW"), ("zh".into(), "TW".into()));
-        assert_eq!(parse_locale("es-419"), ("es".into(), String::new()));
-        assert_eq!(parse_locale("C.UTF-8"), (String::new(), String::new()));
+        for (locale, want) in [("de_DE.UTF-8@euro", "de"), ("pt-BR", "pt"), ("zh-Hant-TW", "zh"), ("es-419", "es"), ("C.UTF-8", ""), ("POSIX", ""), ("", "")] {
+            assert_eq!(locale_language(locale), want, "{locale}");
+        }
         let r = resolve_with("", "de_DE.UTF-8");
-        assert_eq!((r.whisper.as_str(), r.code, r.region.as_str()), ("de", "de", "DE"));
+        assert_eq!((r.whisper.as_str(), r.code), ("de", "de"));
         // No locale, or one not in the list: English.
         assert_eq!(resolve_with("", "").code, "en");
         assert_eq!(resolve_with("", "ja_JP.UTF-8").code, "en");
-        // Set explicitly: that, with the locale's region only if it's the same language.
-        let r = resolve_with("pt", "pt_PT.UTF-8");
-        assert_eq!(r.language().voice(&r.region), "pt_PT-tugão-medium");
-        let r = resolve_with("pt", "en_GB.UTF-8");
-        assert_eq!(r.language().voice(&r.region), "pt_BR-faber-medium");
-        assert_eq!(resolve_with("", "nb_NO.UTF-8").code, "no");
+        assert_eq!(resolve_with("pt", "en_GB.UTF-8").code, "pt");
         // Something whisper knows but we don't: whisper gets it, the rest is English.
         let r = resolve_with("ja", "de_DE.UTF-8");
         assert_eq!((r.whisper.as_str(), r.code), ("ja", "en"));
@@ -1490,25 +1382,12 @@ mod tests {
     }
 
     #[test]
-    fn regional_voices() {
-        let es = find("es").unwrap();
-        assert_eq!(es.voice("ES"), "es_ES-davefx-medium");
-        assert_eq!(es.voice("MX"), "es_MX-ald-medium");
-        assert_eq!(es.voice(""), "es_MX-ald-medium");
-        assert_eq!(english().voice("US"), "en_GB-alan-medium");
-    }
-
-    #[test]
     fn tables_are_complete() {
         let mut codes = std::collections::HashSet::new();
         for l in &LANGUAGES {
             assert!(codes.insert(l.code), "{} twice", l.code);
-            assert!(l.voices.iter().any(|(r, _)| r.is_empty()), "{} has no default voice", l.code);
-            for (_, v) in l.voices {
-                let info = crate::voices::find(v).unwrap_or_else(|| panic!("{v} isn't in voices::VOICES"));
-                assert_eq!(info.lang, l.code, "{v}");
-            }
-            assert!(crate::voices::for_language(l.code).count() >= 1);
+            // Chinese has none for now.
+            assert_eq!(crate::voices::usual(l.code).is_some(), l.code != "zh", "{}", l.code);
             assert_eq!(l.question(AskKind::Tool, "Gmail").matches("Gmail").count(), 1, "{}", l.code);
             assert_eq!(l.question(AskKind::Tool, "Tool"), l.phrases.use_a_tool);
             for list in [l.answers.consent, l.answers.deny, l.answers.always, l.answers.filler, l.wake_fillers] {

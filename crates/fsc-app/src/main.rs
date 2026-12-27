@@ -164,7 +164,6 @@ fn run() -> Result<()> {
     // What the Nix package's wrapper changed, for the programs fscd starts.
     unsafe { fsc_core::own_env::adopt_launcher_notes() };
     unsafe { restart::note() };
-    fsc_audio::prepare_env();
     // For fscd's own Qt only: the programs it starts get these as they were.
     // (The QML imports QtQuick.Controls.Basic by name, so the user's
     // QT_QUICK_CONTROLS_STYLE can't restyle the popup and needn't be set.)
