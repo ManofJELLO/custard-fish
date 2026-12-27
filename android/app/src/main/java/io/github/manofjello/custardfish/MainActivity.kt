@@ -1,6 +1,7 @@
 package io.github.manofjello.custardfish
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -9,6 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,8 +32,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,10 +86,12 @@ class MainActivity : ComponentActivity() {
     private fun button() = if (talk.state == Talk.State.Idle) listen() else talk.stop()
 
     private fun listen() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) talk.listen()
+        if (allowed(this)) talk.listen()
         else microphone.launch(Manifest.permission.RECORD_AUDIO)
     }
 }
+
+private fun allowed(context: Context) = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 @Composable
 private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
@@ -109,7 +116,14 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
                     }
                 }
                 Text(talk.soFar.ifEmpty { talk.problem }, Modifier.fillMaxWidth().height(72.dp), style = MaterialTheme.typography.titleMedium)
-                Button(press, Modifier.fillMaxWidth().height(88.dp)) { Text(talk.says, style = MaterialTheme.typography.titleLarge) }
+                val touches = remember { MutableInteractionSource() }
+                LaunchedEffect(touches) {
+                    touches.interactions.collect {
+                        if (it is PressInteraction.Press && allowed(context)) talk.press()
+                        if (it is PressInteraction.Cancel) talk.unpress()
+                    }
+                }
+                Button(press, Modifier.fillMaxWidth().height(88.dp), interactionSource = touches) { Text(talk.says, style = MaterialTheme.typography.titleLarge) }
             }
         }
     }

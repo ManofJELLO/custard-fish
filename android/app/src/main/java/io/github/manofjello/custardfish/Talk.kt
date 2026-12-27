@@ -99,6 +99,18 @@ class Talk(private val app: Context) {
         if (codeFile.exists()) phone.connect(codeFile.readText()) else link = "Not paired"
     }
 
+    /** A finger is on the button: hear from now, not from when it's lifted. */
+    fun press() {
+        if (state != State.Idle) return
+        samples.stop()
+        hearing.open()
+    }
+
+    /** It slid off. */
+    fun unpress() {
+        if (state == State.Idle) hearing.stop()
+    }
+
     /** Listen for a question, dropping whatever goes on. */
     fun listen() {
         speaking.stop()

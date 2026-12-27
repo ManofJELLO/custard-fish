@@ -32,6 +32,9 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
     private var recognizer: SpeechRecognizer? = null
     private var listening = false
     private var spoke = false
+    private var microphone: Microphone? = null
+    // Sound came in before `listen`.
+    private var ready = false
     private val main = Handler(context.mainLooper)
     private val pieces = ArrayList<String>()
     private var piece = ""
@@ -46,6 +49,7 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
                 if (!listening) return
                 if (h is Heard.Said || h is Heard.Failed) {
                     listening = false
+                    close()
                     main.removeCallbacksAndMessages(null)
                 }
                 heard(h)
@@ -56,7 +60,7 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
                 if (spoke) main.removeCallbacksAndMessages(null)
             }
 
-            override fun onReadyForSpeech(params: Bundle?) = say(Heard.Ready)
+            override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {
                 goesOn()
                 say(Heard.Began)
@@ -116,45 +120,61 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
         heard(Heard.Said(said))
     }
 
+    /** They're about to press the button: hear from here on. `listen` or `stop` follows. */
+    fun open() {
+        if (microphone != null) return
+        var it: Microphone? = null
+        it = Microphone({ context.mainExecutor.execute { if (microphone === it && listening) heard(Heard.Ready) else ready = true } })
+        ready = false
+        microphone = it
+    }
+
+    private fun close() {
+        microphone?.close()
+        microphone = null
+    }
+
     /** `file`: a recording to hear in place of the microphone (16 kHz, mono, 16 bits, no header). */
     fun listen(file: File? = null) {
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
             heard(Heard.Failed("this phone has no speech recognition of its own"))
             return
         }
-        stop()
+        if (listening) stop()
         val r = recognizer ?: make().also { recognizer = it }
         listening = true
         spoke = false
         main.postDelayed(::enough, NOBODY)
         pieces.clear()
         piece = ""
-        val intent = intent()
-        if (file != null) {
-            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, played(file))
+        if (file == null) open()
+        if (file != null || ready) heard(Heard.Ready)
+        val from = if (file != null) played(file) else microphone!!.pour()
+        r.startListening(
+            intent().putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, from)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
-        }
-        r.startListening(intent)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Microphone.RATE)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1),
+        )
     }
 
     fun stop() {
+        close()
         if (listening) recognizer?.cancel()
         listening = false
         main.removeCallbacksAndMessages(null)
     }
 
-    /** The recording as a microphone would give it: no faster than it's said. */
+    /** The recording as `Microphone` would give it: the first bit at once, the rest no faster than it's said. */
     private fun played(file: File): ParcelFileDescriptor {
         val (from, to) = ParcelFileDescriptor.createPipe()
         thread {
             // It closes its end once it has heard enough.
             runCatching {
                 ParcelFileDescriptor.AutoCloseOutputStream(to).use { out ->
-                    file.readBytes().asSequence().chunked(3200).forEach {
-                        out.write(it.toByteArray())
-                        Thread.sleep(100)
+                    file.readBytes().asSequence().chunked(3200).forEachIndexed { i, some ->
+                        out.write(some.toByteArray())
+                        if (i > 4) Thread.sleep(100)
                     }
                 }
             }
