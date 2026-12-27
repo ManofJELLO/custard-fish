@@ -61,6 +61,20 @@ it's stopped and the longer question asked in its place; nobody hears of it.
 anything for it, only think, until the app says that it stands; and a dropped one should
 leave nothing in the conversation. The trial's Claude has no tools, and is interrupted.
 
+## Pause, Stop, and the big button
+
+A phone is used among other people and noises (the user, 2026-12-27). So it listens only
+when it's asked to, never by itself after an answer, and anything can be held:
+
+- **Tap to talk**, which is **Send** during a question: no need to wait for quiet.
+- **Pause / Continue**: a question keeps its words with the microphone off; an answer stops
+  where it is (Android's own voices: at the start of the sentence); one that's still
+  being thought of comes in writing only.
+- **Stop** drops it. Leaving the app in the middle of a question pauses it.
+
+The three never move or go. For a second after a question went out by itself, a tap that
+was meant for "Send" does nothing.
+
 ## Measured on a Nothing Phone (2), Android 16 (2026-12-26)
 
 - 120 recordings (5 Piper voices, 12 sentences, clean and with an echoing room and

@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -90,11 +91,14 @@ class MainActivity : ComponentActivity() {
         talk.windows -= 1
         if (talk.windows > 0) return
         // Out of sight, it doesn't listen; it may finish what it's saying.
-        if (talk.state == Talk.State.Opening || talk.state == Talk.State.Listening) talk.stop()
+        if (talk.hears) if (talk.soFar.isEmpty()) talk.stop() else talk.pause()
         talk.hidden()
     }
 
-    private fun button() = if (talk.state == Talk.State.Idle) listen() else talk.stop()
+    private fun button() {
+        if (allowed(this)) talk.big()
+        else microphone.launch(Manifest.permission.RECORD_AUDIO)
+    }
 
     private fun listen() {
         if (allowed(this)) talk.listen()
@@ -126,18 +130,38 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
                         }
                     }
                 }
+                Text(talk.says, Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 Text(talk.soFar.ifEmpty { talk.problem }, Modifier.fillMaxWidth().height(72.dp), style = MaterialTheme.typography.titleMedium)
-                val touches = remember { MutableInteractionSource() }
-                LaunchedEffect(touches) {
-                    touches.interactions.collect {
-                        if (it is PressInteraction.Press && allowed(context)) talk.press()
-                        if (it is PressInteraction.Cancel) talk.unpress()
+                // Always the same three in the same places.
+                val held = talk.hushed || talk.state == Talk.State.Held
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+                    val on = talk.state != Talk.State.Idle
+                    val go = Modifier.weight(1f).height(64.dp)
+                    OutlinedButton(talk::pause, go, on, interactionSource = touches(talk) { talk.state == Talk.State.Held }) {
+                        Text(if (held) "Continue" else "Pause", style = MaterialTheme.typography.titleMedium)
                     }
+                    OutlinedButton(talk::stop, go, on) { Text("Stop", style = MaterialTheme.typography.titleMedium) }
                 }
-                Button(press, Modifier.fillMaxWidth().height(88.dp), interactionSource = touches) { Text(talk.says, style = MaterialTheme.typography.titleLarge) }
+                Button(press, Modifier.fillMaxWidth().height(88.dp), talk.state != Talk.State.Thinking, interactionSource = touches(talk) { talk.state != Talk.State.Held }) {
+                    Text(if (talk.hears || talk.state == Talk.State.Held) "Send" else "Tap to talk", style = MaterialTheme.typography.titleLarge)
+                }
             }
         }
     }
+}
+
+/** Opens the microphone as soon as a finger is on a button that will listen, as `listens` says. */
+@Composable
+private fun touches(talk: Talk, listens: () -> Boolean): MutableInteractionSource {
+    val context = LocalContext.current
+    val touches = remember { MutableInteractionSource() }
+    LaunchedEffect(touches) {
+        touches.interactions.collect {
+            if (it is PressInteraction.Press && listens() && allowed(context)) talk.press()
+            if (it is PressInteraction.Cancel) talk.unpress()
+        }
+    }
+    return touches
 }
 
 /** Tap one to hear it, and to have it from then on. */

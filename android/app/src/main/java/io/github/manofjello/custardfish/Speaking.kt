@@ -13,9 +13,11 @@ import java.util.Locale
 /** Text to speech with the phone's own voices, sentence by sentence as the answer arrives. */
 class Speaking(context: Context, private val began: () -> Unit, private val done: () -> Unit) {
     private var ready = false
-    private val waiting = ArrayList<String>()
+    /** The sentences that aren't said yet, by number. */
+    private val waiting = LinkedHashMap<String, String>()
     private val rest = StringBuilder()
-    private var queued = 0
+    private var number = 0
+    private var paused = false
     private var complete = false
     var voice by mutableStateOf("")
         private set
@@ -40,14 +42,13 @@ class Speaking(context: Context, private val began: () -> Unit, private val done
         voice = tts.voice?.name.orEmpty()
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) = main.execute(began)
-            override fun onDone(id: String) = main.execute { if (id != "sample") one() }
+            override fun onDone(id: String) = main.execute { one(id) }
 
             @Deprecated("", ReplaceWith(""))
-            override fun onError(id: String) = main.execute(::one)
+            override fun onError(id: String) = main.execute { one(id) }
         })
         ready = true
-        waiting.forEach(::queue)
-        waiting.clear()
+        if (!paused) waiting.forEach(::queue)
     }
 
     /** The voices on this phone for its language that need no server. */
@@ -75,9 +76,10 @@ class Speaking(context: Context, private val began: () -> Unit, private val done
         kept.edit().putString("computer voice", id).apply()
     }
 
-    private fun one() {
-        queued -= 1
-        if (queued == 0 && complete) done()
+    private fun one(id: String) {
+        // (One that was cut short by a pause is said again.)
+        if (paused || waiting.remove(id) == null) return
+        if (waiting.isEmpty() && complete) done()
     }
 
     /** More of the answer: whole sentences are spoken at once. */
@@ -95,25 +97,33 @@ class Speaking(context: Context, private val began: () -> Unit, private val done
         val last = rest.toString()
         rest.clear()
         complete = true
-        if (last.isNotBlank()) say(last) else if (queued == 0) done()
+        if (last.isNotBlank()) say(last) else if (waiting.isEmpty()) done()
     }
 
     fun stop() {
         rest.clear()
         waiting.clear()
-        queued = 0
         complete = false
+        paused = false
         tts.stop()
     }
 
-    private fun say(sentence: String) {
-        queued += 1
-        if (ready) queue(sentence.trim()) else waiting.add(sentence.trim())
+    /** Hold it, or go on: Android can't pause, so from the start of the sentence it was at. */
+    fun pause(hold: Boolean) {
+        if (hold == paused) return
+        paused = hold
+        if (hold) tts.stop() else if (ready) waiting.forEach(::queue)
     }
 
-    private fun queue(sentence: String) {
+    private fun say(sentence: String) {
+        number += 1
+        waiting["$number"] = sentence.trim()
+        if (ready && !paused) queue("$number", sentence.trim())
+    }
+
+    private fun queue(id: String, sentence: String) {
         val how = if (Trial.quiet) Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0f) } else null
-        tts.speak(sentence, TextToSpeech.QUEUE_ADD, how, "$queued")
+        tts.speak(sentence, TextToSpeech.QUEUE_ADD, how, id)
     }
 
     companion object {

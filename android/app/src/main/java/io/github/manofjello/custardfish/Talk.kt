@@ -28,9 +28,11 @@ class Turn(val question: String) {
 /** The conversation: hears, asks the computer, and speaks the answer. */
 class Talk(private val app: Context) {
     enum class State(val says: String) {
-        Idle("Tap to talk"),
+        Idle("The microphone is off"),
         Opening("Opening the microphone…"),
         Listening("Listening…"),
+        /** Halfway through a question: the microphone is off, and nothing is sent. */
+        Held("Paused. The microphone is off"),
         Thinking("Thinking…"),
         Speaking("Speaking…"),
     }
@@ -47,7 +49,20 @@ class Talk(private val app: Context) {
     var reaching by mutableStateOf(false)
         private set
     private var online = true
-    val says get() = if (state == State.Thinking && reaching) "Reaching your computer…" else state.says
+    /** The answer is held: nothing is said until they go on. */
+    var hushed by mutableStateOf(false)
+        private set
+    val says get() = when {
+        state == State.Thinking && reaching -> "Reaching your computer…"
+        hushed -> State.Held.says
+        else -> state.says
+    }
+    val hears get() = state == State.Opening || state == State.Listening
+    /** Of a question that's paused: what was said so far. */
+    private var kept = ""
+    /** They want it sent as it is. */
+    private var sending = false
+    private var askedAt = 0L
     val turns = mutableStateListOf<Turn>()
 
     /** When the assistant button was held, until that's been acted on. */
@@ -108,7 +123,7 @@ class Talk(private val app: Context) {
     /** Out of sight and with nothing going on, a connection only costs battery. */
     fun hidden() {
         main.postDelayed({
-            if (state == State.Idle) {
+            if (state == State.Idle || state == State.Held || hushed && state == State.Speaking) {
                 phone.disconnect()
                 link = "Not connected"
             } else hidden()
@@ -120,17 +135,72 @@ class Talk(private val app: Context) {
         if (codeFile.exists()) phone.connect(codeFile.readText()) else link = "Not paired"
     }
 
-    /** A finger is on the button: hear from now, not from when it's lifted. */
+    /** A finger is on a button that listens: hear from now, not from when it's lifted. */
     fun press() {
-        if (state != State.Idle) return
-        // (A voice's sample, more of which may still be on its way.)
-        stop()
+        when (state) {
+            // (A voice's sample, more of which may still be on its way.)
+            State.Idle -> stop()
+            State.Held -> settle()
+            State.Speaking -> { playing.pause(true); speaking.pause(true) }
+            else -> return
+        }
         hearing.open()
     }
 
     /** It slid off. */
     fun unpress() {
-        if (state == State.Idle) hearing.stop()
+        if (hears) return
+        hearing.stop()
+        if (state == State.Speaking) { playing.pause(hushed); speaking.pause(hushed) }
+    }
+
+    /** The big button: talk, or send what's been said. */
+    fun big() {
+        val now = SystemClock.elapsedRealtime()
+        when (state) {
+            // Tapped twice, it isn't to send nothing.
+            State.Opening, State.Listening -> if (soFar.isNotEmpty() || now - began > TWICE) {
+                sending = true
+                hearing.finish()
+            }
+            State.Held -> if (hearing.finishing) sending = true else if (kept.isEmpty()) listen() else ask(kept)
+            State.Thinking -> {}
+            // Meant for "Send", which it was a moment ago.
+            else -> if (now - askedAt < LATE) unpress() else listen()
+        }
+    }
+
+    /** Hold whatever goes on, or go on with it. */
+    fun pause() {
+        when (state) {
+            State.Idle -> {}
+            State.Opening, State.Listening -> {
+                forget()
+                kept = soFar
+                sending = false
+                state = State.Held
+                hearing.finish()
+            }
+            State.Held -> goOn()
+            State.Thinking, State.Speaking -> {
+                hushed = !hushed
+                playing.pause(hushed)
+                speaking.pause(hushed)
+            }
+        }
+    }
+
+    /** The last words of a paused question needn't be waited for any more. */
+    private fun settle() {
+        if (hearing.finishing) hearing.stop()
+        sending = false
+    }
+
+    private fun goOn() {
+        settle()
+        connect()
+        problem = ""
+        begin(SystemClock.elapsedRealtime(), kept)
     }
 
     /** Listen for a question, dropping whatever goes on. */
@@ -139,16 +209,26 @@ class Talk(private val app: Context) {
         connect()
         problem = ""
         soFar = ""
-        times.clear()
-        began = called ?: SystemClock.elapsedRealtime()
+        begin(called ?: SystemClock.elapsedRealtime(), "")
         called = null
+    }
+
+    private fun begin(at: Long, before: String) {
+        times.clear()
+        began = at
+        kept = before
         state = State.Opening
-        hearing.listen(clip)
+        hearing.listen(clip, before)
         clip = null
     }
 
     fun stop() {
-        if (state != State.Idle) hearing.stop()
+        // (Not one that a finger has just opened.)
+        if (hears || hearing.finishing) hearing.stop()
+        soFar = ""
+        kept = ""
+        sending = false
+        hushed = false
         playing.stop()
         speaking.stop()
         phone.stop()
@@ -164,6 +244,9 @@ class Talk(private val app: Context) {
         early = null
         turns.add(Turn(text))
         soFar = ""
+        kept = ""
+        sending = false
+        askedAt = SystemClock.elapsedRealtime()
         state = State.Thinking
         connect()
         asking = already?.id ?: phone.ask(text, speaking.computers)
@@ -189,10 +272,11 @@ class Talk(private val app: Context) {
 
     private fun heard(h: Hearing.Heard) {
         when (h) {
-            Hearing.Heard.Ready -> { state = State.Listening; mark("mic") }
+            Hearing.Heard.Ready -> if (hears) { state = State.Listening; mark("mic") }
             Hearing.Heard.Began -> mark("voice")
             is Hearing.Heard.SoFar -> {
                 soFar = h.text
+                if (state == State.Held) kept = h.text
                 mark("words")
                 times.remove("last words")
                 mark("last words")
@@ -200,12 +284,19 @@ class Talk(private val app: Context) {
             }
             is Hearing.Heard.Perhaps -> askEarly(h.text)
             Hearing.Heard.Ended -> mark("ended")
-            is Hearing.Heard.Said -> if (h.text.isEmpty()) {
+            is Hearing.Heard.Said -> if (state == State.Held && !sending) {
+                kept = h.text
+                soFar = h.text
+            } else if (kept.isNotEmpty() && sameWords(h.text, kept) && !sending) {
+                // They went on, but said nothing: it's still theirs to send.
+                state = State.Held
+            } else if (h.text.isEmpty()) {
                 forget()
                 state = State.Idle
                 problem = "I didn't hear anything."
             } else ask(h.text)
-            is Hearing.Heard.Failed -> { forget(); failed(h.why) }
+            // (Of a paused question, what was heard is kept.)
+            is Hearing.Heard.Failed -> if (state != State.Held) { forget(); failed(h.why) } else if (sending) ask(kept)
         }
     }
 
@@ -233,6 +324,8 @@ class Talk(private val app: Context) {
             }
             is Event.Done -> if (e.id == asking) {
                 mark("all of it")
+                // To be read, and answered when they're ready.
+                if (hushed && state == State.Thinking) state = State.Speaking
                 val sample = sampling
                 sampling = false
                 val wrong = e.error?.let { if (online) it.replaceFirstChar(Char::uppercase) else "This phone has no internet connection." }
@@ -258,6 +351,7 @@ class Talk(private val app: Context) {
 
     private fun failed(why: String) {
         state = State.Idle
+        hushed = false
         problem = why
         Log.w(TAG, why)
     }
@@ -298,6 +392,8 @@ class Talk(private val app: Context) {
     companion object {
         const val TAG = "CustardFish"
         private const val IDLE = 60_000L
+        private const val TWICE = 700L
+        private const val LATE = 1_000L
         private val IDLE_TOKEN = Any()
     }
 }

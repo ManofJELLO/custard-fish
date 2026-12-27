@@ -44,10 +44,18 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
     // When there were new words last.
     private var worded = 0L
     private val looking = Handler(context.mainLooper)
+    // The microphone is off, and the last words are on their way.
+    var finishing = false
+        private set
+    // The recording that's heard now, by its number.
+    @Volatile private var recording = 0
     private val pieces = ArrayList<String>()
     private var piece = ""
 
     private fun all() = (pieces + piece).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
+
+    /** As it is when more follows. */
+    private fun open(said: String) = said.trim().trimEnd('?', '!', '.', '。', '？')
 
     private fun make(): SpeechRecognizer {
         val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
@@ -57,6 +65,7 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
                 if (!listening) return
                 if (h is Heard.Said || h is Heard.Failed) {
                     listening = false
+                    finishing = false
                     close()
                     main.removeCallbacksAndMessages(null)
                 }
@@ -92,9 +101,9 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
                 piece = words(results) ?: piece
                 if (piece.isBlank()) return
                 spoke = true
-                val wait = waitForMore(piece, language()).toLong()
+                val wait = if (finishing) 200 else waitForMore(piece, language()).toLong()
                 // Its question mark was a guess, if more comes.
-                pieces.add(if (wait > 1000) piece.trim().trimEnd('?', '!', '.', '。', '？') else piece)
+                pieces.add(if (wait > 1000) open(piece) else piece)
                 piece = ""
                 say(Heard.SoFar(all()))
                 main.removeCallbacksAndMessages(null)
@@ -134,7 +143,7 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
     private fun perhaps() {
         val said = all()
         // (One or two words are hardly ever all of it, or are answered soon enough.)
-        if (listening && said.trim().count { it == ' ' } > 1 && waitForMore(said, language()) <= LIKELY) heard(Heard.Perhaps(said))
+        if (listening && !finishing && said.trim().count { it == ' ' } > 1 && waitForMore(said, language()) <= LIKELY) heard(Heard.Perhaps(said))
     }
 
     /** Nothing more came. */
@@ -160,8 +169,21 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
         microphone = null
     }
 
-    /** `file`: a recording to hear in place of the microphone (16 kHz, mono, 16 bits, no header). */
-    fun listen(file: File? = null) {
+    /** That was all: off with the microphone. `Said` follows once the last words are written. */
+    fun finish() {
+        if (!listening) return
+        finishing = true
+        recording += 1
+        close()
+        main.removeCallbacksAndMessages(null)
+        main.postDelayed(::enough, LAST)
+    }
+
+    /**
+     * `file`: a recording to hear in place of the microphone (16 kHz, mono, 16 bits, no header).
+     * `before`: what they've said already, which this goes on from.
+     */
+    fun listen(file: File? = null, before: String = "") {
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
             heard(Heard.Failed("this phone has no speech recognition of its own"))
             return
@@ -169,9 +191,11 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
         if (listening) stop()
         val r = recognizer ?: make().also { recognizer = it }
         listening = true
+        finishing = false
         spoke = false
         main.postDelayed(::enough, NOBODY)
         pieces.clear()
+        if (before.isNotEmpty()) pieces.add(open(before))
         piece = ""
         if (file == null) open() else quiet = Quiet()
         looking.removeCallbacksAndMessages(null)
@@ -190,17 +214,20 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
         close()
         if (listening) recognizer?.cancel()
         listening = false
+        finishing = false
         main.removeCallbacksAndMessages(null)
     }
 
     /** The recording as `Microphone` would give it: the first bit at once, the rest no faster than it's said. */
     private fun played(file: File): ParcelFileDescriptor {
         val (from, to) = ParcelFileDescriptor.createPipe()
+        recording += 1
+        val mine = recording
         thread {
             // It closes its end once it has heard enough.
             runCatching {
                 ParcelFileDescriptor.AutoCloseOutputStream(to).use { out ->
-                    file.readBytes().asSequence().chunked(3200).forEachIndexed { i, some ->
+                    file.readBytes().asSequence().chunked(3200).takeWhile { recording == mine }.forEachIndexed { i, some ->
                         some.toByteArray().let {
                             out.write(it)
                             quiet.hear(it)
@@ -247,6 +274,7 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
     private companion object {
         // In milliseconds.
         const val NOBODY = 8_000L
+        const val LAST = 1_200L
         const val SETTLED = 150L
         const val STOPPED = 350L
         // It's never quiet: go by the words alone.
