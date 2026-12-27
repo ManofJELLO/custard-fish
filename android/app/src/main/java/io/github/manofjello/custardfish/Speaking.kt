@@ -19,6 +19,9 @@ class Speaking(context: Context, private val began: () -> Unit, private val done
     var voice by mutableStateOf("")
         private set
     private val kept = context.getSharedPreferences("app", Context.MODE_PRIVATE)
+    /** The computer's voice that answers in place of this one, by its id. */
+    var computers by mutableStateOf(kept.getString("computer voice", null))
+        private set
 
     // Called on the main thread; its listener below isn't.
     private val main = context.mainExecutor
@@ -59,8 +62,16 @@ class Speaking(context: Context, private val began: () -> Unit, private val done
         stop()
         tts.voice = v
         voice = name
-        kept.edit().putString("voice", name).apply()
+        computers = null
+        kept.edit().putString("voice", name).remove("computer voice").apply()
         tts.speak(SAMPLE, TextToSpeech.QUEUE_FLUSH, null, "sample")
+    }
+
+    /** The computer is to answer with this one of its voices. */
+    fun pickComputers(id: String) {
+        stop()
+        computers = id
+        kept.edit().putString("computer voice", id).apply()
     }
 
     private fun one() {

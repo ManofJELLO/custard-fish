@@ -16,6 +16,7 @@ import java.io.File
 import uniffi.fsc_phone.Event
 import uniffi.fsc_phone.Listener
 import uniffi.fsc_phone.Phone
+import uniffi.fsc_phone.Voice
 
 /** A question, its answer so far, and how long each part took. */
 class Turn(val question: String) {
@@ -65,6 +66,16 @@ class Talk(private val app: Context) {
         if (state == State.Speaking) state = State.Idle
     })
 
+    private val playing = Playing(app, began = ::voiceBegan, done = {
+        if (state == State.Speaking) state = State.Idle
+    })
+    /** The computer's, once it's been connected. */
+    var computerVoices by mutableStateOf(emptyList<Voice>())
+        private set
+    /** Waiting for the sound of a voice that was picked. */
+    var sampling by mutableStateOf(false)
+        private set
+
     private val phone = Phone(app.filesDir.path, Build.MODEL, object : Listener {
         override fun heard(event: Event) = app.mainExecutor.execute { linkHeard(event) }
     })
@@ -102,7 +113,8 @@ class Talk(private val app: Context) {
     /** A finger is on the button: hear from now, not from when it's lifted. */
     fun press() {
         if (state != State.Idle) return
-        samples.stop()
+        playing.stop()
+        speaking.stop()
         hearing.open()
     }
 
@@ -113,9 +125,7 @@ class Talk(private val app: Context) {
 
     /** Listen for a question, dropping whatever goes on. */
     fun listen() {
-        speaking.stop()
-        samples.stop()
-        phone.stop()
+        stop()
         connect()
         problem = ""
         soFar = ""
@@ -128,11 +138,12 @@ class Talk(private val app: Context) {
     }
 
     fun stop() {
-        hearing.stop()
-        samples.stop()
+        if (state != State.Idle) hearing.stop()
+        playing.stop()
         speaking.stop()
         phone.stop()
         asking = 0UL
+        sampling = false
         state = State.Idle
     }
 
@@ -141,7 +152,7 @@ class Talk(private val app: Context) {
         soFar = ""
         state = State.Thinking
         connect()
-        asking = phone.ask(text)
+        asking = phone.ask(text, speaking.computers)
         mark("asked")
     }
 
@@ -160,19 +171,33 @@ class Talk(private val app: Context) {
     }
 
     private fun linkHeard(e: Event) {
-        Log.i(TAG, "link: ${if (e is Event.Text) "text" else e}")
+        if (e !is Event.Text && e !is Event.Sound) Log.i(TAG, "link: $e")
         when (e) {
             Event.Connecting -> { link = "Connecting…"; reaching = true }
-            is Event.Connected -> { reaching = false; link = "Connected to ${e.computer}"; mark("connected") }
+            is Event.Connected -> { reaching = false; link = "Connected to ${e.computer}"; computerVoices = e.voices; mark("connected") }
             is Event.Way -> link = link.substringBefore(" ·") + if (e.directly) " · directly" else " · through a relay"
             is Event.Text -> if (e.id == asking) {
                 mark("answer")
                 turns.last().answer += e.text
-                speaking.add(e.text)
+                if (speaking.computers == null) speaking.add(e.text)
+            }
+            is Event.Sound -> if (e.id == asking) {
+                sampling = false
+                playing.add(e.pcm)
             }
             is Event.Done -> if (e.id == asking) {
                 mark("all of it")
-                e.error?.let { failed(if (online) it.replaceFirstChar(Char::uppercase) else "This phone has no internet connection.") } ?: speaking.finish()
+                val sample = sampling
+                sampling = false
+                val wrong = e.error?.let { if (online) it.replaceFirstChar(Char::uppercase) else "This phone has no internet connection." }
+                when {
+                    wrong != null -> failed(wrong)
+                    playing.any -> playing.finish()
+                    sample -> problem = "Your computer couldn't use this voice."
+                    // Better in the phone's voice than not at all.
+                    speaking.computers != null -> { speaking.add(turns.last().answer); speaking.finish() }
+                    else -> speaking.finish()
+                }
             }
             // (A question that was waiting gets its own `Done`.)
             is Event.Lost -> { reaching = false; link = "Not connected" }
@@ -197,26 +222,29 @@ class Talk(private val app: Context) {
         times[what] = SystemClock.elapsedRealtime() - began
         val line = times.entries.joinToString("  ") { "${it.key} ${it.value}" }
         turns.lastOrNull()?.takeIf { "asked" in times }?.times = line
-        if (what == "spoken" || what == "all of it") Log.i(TAG, "times (ms): $line; voice ${speaking.voice}; locked ${locked()}")
+        if (what == "spoken" || what == "all of it") Log.i(TAG, "times (ms): $line; voice $voice; locked ${locked()}")
     }
 
-    val voice get() = speaking.voice
+    /** The voice that answers: one of the phone's, or the computer's by its id. */
+    val voice get() = speaking.computers ?: speaking.voice
 
     fun voices() = speaking.voices()
 
+    /** Use this voice of the phone's from now on, and hear it. */
     fun pick(voice: String) {
         stop()
-        samples.stop()
+        problem = ""
         speaking.pick(voice)
     }
 
-    /** Trial only: how the computer's voices sound here (`files/voices`). */
-    val samples = Samples(app)
-    val computerVoices = File(app.filesDir, "voices").listFiles().orEmpty().sorted()
-
-    fun sample(file: File) {
+    /** Use this voice of the computer's from now on, and hear it. */
+    fun pick(voice: Voice) {
         stop()
-        samples.play(file)
+        problem = ""
+        speaking.pickComputers(voice.id)
+        connect()
+        sampling = true
+        asking = phone.say(Speaking.SAMPLE, voice.id)
     }
 
     fun locked() = app.getSystemService(KeyguardManager::class.java).isKeyguardLocked

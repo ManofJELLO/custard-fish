@@ -10,7 +10,11 @@ branch: so far a trial app and a stand-in for the computer's end.
   encrypted, direct where it can be, else through a relay.
 - `android/`: the app. The phone hears and speaks by itself (`Hearing.kt`: only
   Android's on-device recognizer; `Speaking.kt`: only voices that need no server), so
-  that text is all that travels.
+  that text is all that travels. Or, when one of the computer's voices is picked, the
+  computer speaks (`fsc_audio::Aloud`), and its sound travels as Opus, 32 kbit/s
+  (`sound.rs`, played by `Playing.kt`). If it can't, the phone's voice says it.
+- `Microphone.kt` opens the microphone when a finger touches the button, and keeps all
+  it hears for the recognizer. Left to open it by itself, that missed the first second.
 
 ## Building and trying it
 
@@ -24,15 +28,14 @@ which Arch's `rust` package doesn't have (rustup does).
 The trial app reads the code from `files/code` in its own folder (`adb shell run-as`).
 From `adb`, `am start ... --es clip NAME.pcm` has it hear a recording from `files/clips`
 at the next question, `--ez compare true` hears them all into `files/clips.txt`, and
-`--ez voices true` opens the list of voices. Recordings of the computer's voices in
-`files/voices` are listed there, too.
+`--ez voices true` opens the list of voices.
 
 ## When the connection breaks
 
 Nothing tells a connection that the phone has gone from Wi-Fi to a hotspot. So `link.rs`
 wants a sign of life within 4 s of anything it says, and asks for one every 3 s while an
 answer is awaited. Without it, it connects anew and asks the same question (same `id`)
-again, saying how much of the answer it `have`s; the computer goes on from there and
+again, saying how much of the answer it `have`s and has `heard`; the computer goes on from there and
 never asks its agent twice. It gives up 30 to 40 s after the last word from the computer,
 and says why. The app passes on Android's network changes (`network_changed`), and hangs up
 a minute after it's out of sight. `link.rs`'s tests break the connection in each way.
@@ -54,6 +57,9 @@ don't count: it puts one after "What was the", too.
   itself waits 0.5 s to call it held.)
 - Question sent to the first spoken word: 1.2 to 1.6 s, 0.6 to 1.0 s of it Claude's; about the same
   through the relay.
+
+- From the first written words to the first sound, on a desktop's CPU: Alan 0.9 s,
+  Supertonic 0.8 to 1.3 s. A first sentence must be complete before it's said.
 
 ## Worth knowing
 

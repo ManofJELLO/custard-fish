@@ -3,13 +3,15 @@
 //!     cargo run --example trial -- FOLDER [--echo] [--relay]
 //!
 //! Prints the code to give the phone, and answers it with Claude (no tools),
-//! or says what it was asked back. `--relay`: only through the relay, as when
+//! or says what it was asked back. Lends its voices to the phone. `--relay`: only through the relay, as when
 //! away from home behind a strict network. FOLDER keeps its key, so the code
 //! stays.
 
 use anyhow::{Context, Result};
 use fsc_phone::code::{self, Code};
-use fsc_phone::message::{self, FromComputer, FromPhone};
+use base64::Engine;
+use fsc_phone::message::{self, FromComputer, FromPhone, Voice};
+use fsc_phone::sound::Packer;
 use iroh::endpoint::{Incoming, presets};
 use iroh::{Endpoint, SecretKey};
 use std::collections::HashMap;
@@ -83,44 +85,139 @@ fn write_private(file: &std::path::Path, what: &[u8]) -> Result<()> {
 /// asks for the rest over the next one.
 struct Answers {
     ask: mpsc::UnboundedSender<(u64, String)>,
+    say: Sayer,
     given: watch::Sender<HashMap<u64, Given>>,
 }
+
+/// What's to be said in one of the computer's voices.
+type Sayer = std::sync::mpsc::Sender<(u64, Say)>;
+
+enum Say {
+    Text(String),
+    /// That's all of it; `error` is for `Done`.
+    End(Option<String>),
+}
+
+/// The computer's voices, to lend to a phone.
+const VOICES: [(&str, &str); 3] = [("en_GB-alan-medium", "Alan"), ("en-F5-supertonic", "Supertonic F5"), ("en-M5-supertonic", "Supertonic M5")];
 
 #[derive(Default)]
 struct Given {
     text: String,
+    /// The voice to say it with, and the Opus packets so far, in base64.
+    voice: Option<String>,
+    sound: Vec<String>,
+    /// The phone doesn't want it any more.
+    stopped: bool,
     /// `Some(error)` when that was all.
     done: Option<Option<String>>,
+}
+
+type AllGiven = watch::Sender<HashMap<u64, Given>>;
+
+/// Says it all in turn, on a thread of its own.
+fn speak(todo: std::sync::mpsc::Receiver<(u64, Say)>, given: AllGiven) {
+    let mut voices: HashMap<String, fsc_audio::Aloud> = HashMap::new();
+    // Beforehand, or the first answer waits for it.
+    for (name, _) in VOICES {
+        match fsc_audio::Aloud::load(name, 1.0, false) {
+            Ok(v) => drop(voices.insert(name.into(), v)),
+            Err(e) => println!("{name}: {e:#}"),
+        }
+    }
+    println!("{} voices are ready", voices.len());
+    let mut packer: Option<(u64, Packer, Instant, f32)> = None;
+    for (id, say) in todo {
+        let (voice, stopped) = given.borrow().get(&id).map(|g| (g.voice.clone(), g.stopped)).unwrap_or_default();
+        let add = |packets: Vec<Vec<u8>>| {
+            given.send_modify(|g| g.entry(id).or_default().sound.extend(packets.iter().map(|p| base64::engine::general_purpose::STANDARD.encode(p))));
+        };
+        let said = (|| match (&say, voice) {
+            (Say::Text(text), Some(name)) if !stopped => {
+                let at = Instant::now();
+                let voice = voices.get_mut(&name).with_context(|| format!("no voice {name}"))?;
+                let rate = voice.sample_rate();
+                if packer.as_ref().is_none_or(|p| p.0 != id) {
+                    packer = Some((id, Packer::new(rate)?, Instant::now(), 0.0));
+                }
+                let (_, packer, began, seconds) = packer.as_mut().context("no packer")?;
+                let mut first = true;
+                voice.say(text, (*seconds - began.elapsed().as_secs_f32()).max(0.0), |pcm| {
+                    if std::mem::take(&mut first) {
+                        println!("{name}: sound after {} ms", at.elapsed().as_millis());
+                    }
+                    *seconds += pcm.len() as f32 / rate as f32;
+                    packer.push(&pcm).map(add).is_ok()
+                })
+            }
+            (Say::End(_), Some(_)) => match packer.as_mut().filter(|p| p.0 == id) {
+                Some(p) => p.1.finish().map(add),
+                None => Ok(()),
+            },
+            _ => Ok(()),
+        })();
+        if let Err(e) = said {
+            println!("no sound: {e:#}");
+        }
+        if let Say::End(error) = say {
+            given.send_modify(|g| g.entry(id).or_default().done = Some(error));
+        }
+    }
+}
+
+/// Where the first sentence in `text` ends, if one does.
+fn sentence(text: &str) -> Option<usize> {
+    text.char_indices().zip(text.chars().skip(1)).find(|((_, c), next)| matches!(c, '.' | '!' | '?') && next.is_whitespace()).map(|((i, _), _)| i + 1)
 }
 
 impl Answers {
     fn start(echo: bool) -> Result<Self> {
         let (ask, mut asked) = mpsc::unbounded_channel::<(u64, String)>();
         let given = watch::Sender::new(HashMap::new());
+        let (say, todo) = std::sync::mpsc::channel();
+        let (to, sayer) = (given.clone(), say.clone());
+        std::thread::spawn(move || speak(todo, to));
         let to = given.clone();
         tokio::spawn(async move {
             let mut claude = None;
             while let Some((id, text)) = asked.recv().await {
                 println!("asked: {text}");
                 if echo {
-                    to.send_modify(|g| *g.entry(id).or_default() = Given { text: format!("You said: {text}"), done: Some(None) });
+                    let text = format!("You said: {text}");
+                    to.send_modify(|g| g.entry(id).or_default().text = text.clone());
+                    let _ = sayer.send((id, Say::Text(text)));
+                    let _ = sayer.send((id, Say::End(None)));
                     continue;
                 }
                 if claude.is_none() {
                     claude = Claude::start().inspect_err(|e| println!("{e:#}")).ok();
                 }
                 let answered = match &mut claude {
-                    Some(c) => c.answer(id, &text, &to).await,
+                    Some(c) => c.answer(id, &text, &to, &sayer).await,
                     None => Err(anyhow::anyhow!("Claude couldn't be started")),
                 };
                 if let Err(e) = answered {
                     println!("{e:#}");
                     claude = None;
-                    to.send_modify(|g| g.entry(id).or_default().done = Some(Some(e.to_string())));
+                    let _ = sayer.send((id, Say::End(Some(e.to_string()))));
                 }
             }
         });
-        Ok(Self { ask, given })
+        Ok(Self { ask, say, given })
+    }
+}
+
+impl Answers {
+    /// Whether it wasn't asked before.
+    fn new_one(&self, id: u64, voice: Option<String>) -> bool {
+        let mut new = false;
+        self.given.send_modify(|g| {
+            g.entry(id).or_insert_with(|| {
+                new = true;
+                Given { voice, ..Default::default() }
+            });
+        });
+        new
     }
 }
 
@@ -138,7 +235,8 @@ async fn serve(incoming: Incoming, secret: String, answers: &Answers) -> Result<
         }
     }
     let name = std::fs::read_to_string("/etc/hostname").unwrap_or_default().trim().to_string();
-    message::write(&mut to, &FromComputer::Welcome { name }).await?;
+    let voices = VOICES.iter().map(|(id, name)| Voice { id: (*id).into(), name: (*name).into() }).collect();
+    message::write(&mut to, &FromComputer::Welcome { name, voices }).await?;
     // Read apart: a read given up halfway would lose half a line.
     let (heard, mut hearing) = mpsc::unbounded_channel();
     tokio::spawn(async move {
@@ -150,38 +248,49 @@ async fn serve(incoming: Incoming, secret: String, answers: &Answers) -> Result<
     });
     let mut given = answers.given.subscribe();
     // The question it waits for, and how much of the answer it has.
-    let mut telling: Option<(u64, usize)> = None;
+    let mut telling: Option<(u64, usize, usize)> = None;
     loop {
         tokio::select! {
             m = hearing.recv() => match m {
                 None => break,
-                Some(FromPhone::Ask { id, text, have }) => {
+                Some(FromPhone::Ask { id, text, have, voice, heard }) => {
                     message::write(&mut to, &FromComputer::Got { id }).await?;
-                    telling = Some((id, have));
-                    let mut new = false;
-                    answers.given.send_modify(|g| {
-                        g.entry(id).or_insert_with(|| {
-                            new = true;
-                            Given::default()
-                        });
-                    });
-                    if new {
+                    telling = Some((id, have, heard));
+                    if answers.new_one(id, voice) {
                         answers.ask.send((id, text))?;
                     } else {
-                        println!("asked again, with {have} letters");
+                        println!("asked again, with {have} letters and {heard} packets");
+                    }
+                }
+                Some(FromPhone::Say { id, text, voice, heard }) => {
+                    message::write(&mut to, &FromComputer::Got { id }).await?;
+                    telling = Some((id, 0, heard));
+                    if answers.new_one(id, Some(voice)) {
+                        answers.say.send((id, Say::Text(text)))?;
+                        answers.say.send((id, Say::End(None)))?;
                     }
                 }
                 Some(FromPhone::Ping { id }) => message::write(&mut to, &FromComputer::Pong { id }).await?,
-                Some(FromPhone::Stop) => telling = None,
+                Some(FromPhone::Stop) => if let Some((id, ..)) = telling.take() {
+                    answers.given.send_modify(|g| g.entry(id).or_default().stopped = true);
+                },
                 Some(FromPhone::Hello { .. }) => {}
             },
             _ = given.changed() => {}
         }
-        let Some((id, have)) = telling else { continue };
-        let (more, done) = given.borrow_and_update().get(&id).map(|g| (g.text.chars().skip(have).collect::<String>(), g.done.clone())).unwrap_or_default();
+        let Some((id, have, heard)) = telling else { continue };
+        let (more, sound, done) = given
+            .borrow_and_update()
+            .get(&id)
+            .map(|g| (g.text.chars().skip(have).collect::<String>(), g.sound[heard.min(g.sound.len())..].to_vec(), g.done.clone()))
+            .unwrap_or_default();
+        telling = Some((id, have + more.chars().count(), heard + sound.len()));
         if !more.is_empty() {
-            telling = Some((id, have + more.chars().count()));
             message::write(&mut to, &FromComputer::Text { id, text: more }).await?;
+        }
+        // (A second at a time: no line too long.)
+        for packets in sound.chunks(50) {
+            message::write(&mut to, &FromComputer::Sound { id, packets: packets.to_vec() }).await?;
         }
         if let Some(error) = done {
             telling = None;
@@ -215,7 +324,8 @@ impl Claude {
         Ok(Self { _child: child, input, lines })
     }
 
-    async fn answer(&mut self, id: u64, text: &str, to: &watch::Sender<HashMap<u64, Given>>) -> Result<()> {
+    async fn answer(&mut self, id: u64, text: &str, to: &AllGiven, say: &Sayer) -> Result<()> {
+        let mut unsaid = String::new();
         let at = Instant::now();
         let line = serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } });
         self.input.write_all(format!("{line}\n").as_bytes()).await?;
@@ -228,10 +338,15 @@ impl Claude {
                     println!("first words after {} ms", at.elapsed().as_millis());
                 }
                 to.send_modify(|g| g.entry(id).or_default().text.push_str(more));
+                unsaid.push_str(more);
+                while let Some(end) = sentence(&unsaid) {
+                    say.send((id, Say::Text(unsaid.drain(..end).collect())))?;
+                }
             } else if v["type"] == "result" {
                 println!("answered after {} ms", at.elapsed().as_millis());
                 let error = (v["is_error"] == true).then(|| v["result"].as_str().unwrap_or("Claude failed").to_string());
-                to.send_modify(|g| g.entry(id).or_default().done = Some(error));
+                say.send((id, Say::Text(unsaid)))?;
+                say.send((id, Say::End(error)))?;
                 return Ok(());
             }
         }

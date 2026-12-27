@@ -16,13 +16,20 @@ pub enum FromPhone {
     Hello { secret: Option<String>, name: String },
     /// `id`: its own among all this phone ever asked. Asked again after the
     /// connection broke, it goes on where it was: `have` letters (`char`s) of
-    /// the answer had come.
+    /// the answer had come. `voice`: one of the computer's, to say it with;
+    /// `heard` packets of that had come.
     Ask {
         id: u64,
         text: String,
         #[serde(default)]
         have: usize,
+        #[serde(default)]
+        voice: Option<String>,
+        #[serde(default)]
+        heard: usize,
     },
+    /// Only say this, to hear what the voice is like. Answered as `Ask` is.
+    Say { id: u64, text: String, voice: String, heard: usize },
     /// Stop answering.
     Stop,
     /// Answered with `Pong`, to time the way there and back.
@@ -32,17 +39,31 @@ pub enum FromPhone {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "say", rename_all = "snake_case")]
 pub enum FromComputer {
-    /// The answer to `Hello`: which computer this is.
-    Welcome { name: String },
+    /// The answer to `Hello`: which computer this is, and the voices it can
+    /// lend.
+    Welcome {
+        name: String,
+        #[serde(default)]
+        voices: Vec<Voice>,
+    },
     /// Not a phone it knows.
     Refused,
     /// `Ask` arrived: it's being answered.
     Got { id: u64 },
     /// More of the answer to `id`.
     Text { id: u64, text: String },
+    /// More of the answer as sound, if it was asked for with a voice: Opus
+    /// packets (`sound`), in base64. None at all if the voice can't be had.
+    Sound { id: u64, packets: Vec<String> },
     /// That was all of it. `error`: why there's no (more) answer.
     Done { id: u64, error: Option<String> },
     Pong { id: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct Voice {
+    pub id: String,
+    pub name: String,
 }
 
 pub async fn write<T: Serialize>(to: &mut (impl AsyncWrite + Unpin), message: &T) -> Result<()> {
@@ -78,7 +99,7 @@ mod tests {
 
     #[tokio::test]
     async fn messages_read_back() {
-        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0 }];
+        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0, voice: None, heard: 0 }];
         let mut wire = Vec::new();
         for m in &said {
             write(&mut wire, m).await.unwrap();

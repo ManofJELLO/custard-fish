@@ -132,16 +132,22 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
 /** Tap one to hear it, and to have it from then on. */
 @Composable
 private fun Voices(talk: Talk) {
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        item { Text("On this phone: tap to hear it and use it", style = MaterialTheme.typography.titleMedium) }
-        itemsIndexed(talk.voices()) { i, name ->
-            TextButton({ talk.pick(name) }, Modifier.fillMaxWidth()) {
-                Text("Voice ${i + 1}  (${name.removeSuffix("-local")})" + if (name == talk.voice) "  ✓" else "", Modifier.fillMaxWidth())
+    Column {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            item { Text("This phone's voices: the quickest, and nothing to send", style = MaterialTheme.typography.titleMedium) }
+            itemsIndexed(talk.voices()) { i, name ->
+                VoiceRow("Voice ${i + 1}  (${name.removeSuffix("-local")})", name == talk.voice, false) { talk.pick(name) }
             }
+            item { Text("Your computer's voices", style = MaterialTheme.typography.titleMedium) }
+            items(talk.computerVoices) { VoiceRow(it.name, it.id == talk.voice, talk.sampling) { talk.pick(it) } }
         }
-        item { Text("Your computer's, to compare: tap to hear it", style = MaterialTheme.typography.titleMedium) }
-        items(talk.computerVoices) {
-            TextButton({ talk.sample(it) }, Modifier.fillMaxWidth()) { Text(it.nameWithoutExtension, Modifier.fillMaxWidth()) }
-        }
+        Text(talk.problem, Modifier.fillMaxWidth().height(48.dp), style = MaterialTheme.typography.titleSmall)
+    }
+}
+
+@Composable
+private fun VoiceRow(name: String, picked: Boolean, waiting: Boolean, pick: () -> Unit) {
+    TextButton(pick, Modifier.fillMaxWidth()) {
+        Text(name + if (picked) "  ✓" + if (waiting) "  …" else "" else "", Modifier.fillMaxWidth())
     }
 }

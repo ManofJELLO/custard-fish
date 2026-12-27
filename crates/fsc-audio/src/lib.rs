@@ -16,6 +16,7 @@
 //! listens for the wake phrase, so you can talk over a reply).
 //! `take_mic` and `park_mic` move it between them.
 
+mod aloud;
 mod barge;
 mod cpu;
 mod detector;
@@ -68,6 +69,17 @@ use stt::{Listen, Stt, Wanted};
 use tts::{Made, Tts, Voice};
 use vad::{CHUNK, Vad};
 
+/// ONNX Runtime's, shared: it allows only one in a process.
+fn environment() -> ort::Result<ort::environment::Environment> {
+    static ENV: Mutex<Option<ort::environment::Environment>> = Mutex::new(None);
+    let mut env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    if env.is_none() {
+        *env = Some(ort::init().with_name("fsc").build()?);
+    }
+    Ok(env.clone().expect("just made"))
+}
+
+pub use aloud::Aloud;
 pub use report::report;
 pub use spectrum::BANDS;
 pub use io::{Microphone, device_kinds, device_setting, is_device_id, microphones, which_mic};
@@ -646,7 +658,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         let missing = !models::missing(&self.cfg).is_empty();
         took(Step::StartFiles, t.elapsed());
         let t = Instant::now();
-        let env = match ort::init().with_name("fsc").build() {
+        let env = match environment() {
             Ok(e) => Some(e),
             Err(e) => {
                 (self.emit)(AudioEvent::Error(format!("onnxruntime: {e}")));
@@ -1853,7 +1865,7 @@ pub fn self_test(cfg: &VoiceConfig) -> anyhow::Result<()> {
     if !missing.is_empty() {
         anyhow::bail!("missing models (run `fsc fetch-models`): {}", missing.iter().map(|m| m.label).collect::<Vec<_>>().join(", "));
     }
-    let env = ort::init().with_name("fsc-selftest").build()?;
+    let env = environment()?;
 
     let t = Instant::now();
     let mut vad = Vad::load(&env, &models::vad_path())?;

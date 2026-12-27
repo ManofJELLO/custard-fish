@@ -4,6 +4,7 @@
 //! is made is `Dial`'s part, so that the tests can break it.
 
 use anyhow::Result;
+use base64::Engine;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,14 +14,24 @@ use tokio::time::Instant;
 
 use crate::message::{self, FromComputer, FromPhone};
 use crate::phone::{Event, Listener};
+use crate::sound::Unpacker;
 
 /// What it's to do.
 pub enum Do {
     Connect(String),
-    Ask { id: u64, text: String },
+    Ask(Question),
     Stop,
     NetworkChanged,
     Disconnect,
+}
+
+pub struct Question {
+    pub id: u64,
+    pub text: String,
+    /// The computer's voice to say it with.
+    pub voice: Option<String>,
+    /// Not a question: `text` itself is to be said.
+    pub only_say: bool,
 }
 
 pub trait Dial: Send + Sync + 'static {
@@ -68,15 +79,31 @@ const UNREACHABLE: &str = "your computer can't be reached. Is it awake, with Cus
 
 /// The question being answered.
 struct Asked {
-    id: u64,
-    text: String,
+    question: Question,
     /// How much of the answer has come (`char`s).
     have: usize,
+    /// How much of its sound has (packets).
+    heard: usize,
+    unpacker: Option<Unpacker>,
     /// The computer hasn't been heard about it since: from when patience runs.
     since: Instant,
 }
 
 impl Asked {
+    fn new(question: Question) -> Self {
+        Self { question, have: 0, heard: 0, unpacker: None, since: Instant::now() }
+    }
+
+    /// What to say to the computer to get it, or the rest of it.
+    fn say(&self) -> FromPhone {
+        let Question { id, text, voice, only_say } = &self.question;
+        let (id, text, voice, heard) = (*id, text.clone(), voice.clone(), self.heard);
+        match voice {
+            Some(voice) if *only_say => FromPhone::Say { id, text, voice, heard },
+            voice => FromPhone::Ask { id, text, have: self.have, voice, heard },
+        }
+    }
+
     fn patient(&self) -> bool {
         self.since.elapsed() < PATIENCE
     }
@@ -176,8 +203,8 @@ impl<D: Dial> Link<D> {
                 self.code = Some(code);
                 true
             }
-            Do::Ask { id, text } => {
-                self.asked = Some(Asked { id, text, have: 0, since: Instant::now() });
+            Do::Ask(q) => {
+                self.asked = Some(Asked::new(q));
                 true
             }
             Do::Stop => {
@@ -195,7 +222,7 @@ impl<D: Dial> Link<D> {
     fn give_up(&mut self, why: &str) {
         self.listener.heard(Event::Lost { why: why.into() });
         if let Some(a) = self.asked.take() {
-            self.listener.heard(Event::Done { id: a.id, error: Some(why.into()) });
+            self.listener.heard(Event::Done { id: a.question.id, error: Some(why.into()) });
         }
     }
 
@@ -219,7 +246,7 @@ impl<D: Dial> Link<D> {
         let mut pings = 0;
         let mut say = Vec::new();
         if let Some(a) = &self.asked {
-            say.push(FromPhone::Ask { id: a.id, text: a.text.clone(), have: a.have });
+            say.push(a.say());
         }
         loop {
             for m in say.drain(..) {
@@ -248,10 +275,7 @@ impl<D: Dial> Link<D> {
                         self.code = Some(code);
                         return Some(Left::Broken);
                     }
-                    Do::Ask { id, text } => {
-                        say.push(FromPhone::Ask { id, text: text.clone(), have: 0 });
-                        self.asked = Some(Asked { id, text, have: 0, since: Instant::now() });
-                    }
+                    Do::Ask(q) => say.push(self.asked.insert(Asked::new(q)).say()),
                     Do::Stop => {
                         if self.asked.take().is_some() {
                             say.push(FromPhone::Stop);
@@ -280,17 +304,36 @@ impl<D: Dial> Link<D> {
         let Some(a) = &mut self.asked else { return };
         a.since = Instant::now();
         match m {
-            FromComputer::Text { id, text } if id == a.id => {
+            FromComputer::Text { id, text } if id == a.question.id => {
                 a.have += text.chars().count();
                 self.listener.heard(Event::Text { id, text });
             }
-            FromComputer::Done { id, error } if id == a.id => {
+            FromComputer::Sound { id, packets } if id == a.question.id => {
+                a.heard += packets.len();
+                match unpack(&mut a.unpacker, &packets) {
+                    Ok(pcm) => self.listener.heard(Event::Sound { id, pcm }),
+                    Err(e) => eprintln!("fsc-phone: {e:#}"),
+                }
+            }
+            FromComputer::Done { id, error } if id == a.question.id => {
                 self.asked = None;
                 self.listener.heard(Event::Done { id, error });
             }
             _ => {}
         }
     }
+}
+
+fn unpack(unpacker: &mut Option<Unpacker>, packets: &[String]) -> Result<Vec<u8>> {
+    let unpacker = match unpacker {
+        Some(u) => u,
+        None => unpacker.insert(Unpacker::new()?),
+    };
+    let mut pcm = Vec::new();
+    for p in packets {
+        unpacker.unpack(&base64::engine::general_purpose::STANDARD.decode(p)?, &mut pcm)?;
+    }
+    Ok(pcm)
 }
 
 struct Abort(tokio::task::JoinHandle<()>);
@@ -327,6 +370,8 @@ mod tests {
         asked: Arc<Mutex<Vec<(String, usize)>>>,
     }
 
+    /// Packets of sound in the answer said aloud.
+    const SOUND: usize = 10;
     const ANSWER: &str = "Paris, naturally.";
 
     impl Dial for Fake {
@@ -360,6 +405,17 @@ mod tests {
                 continue;
             }
             let says = match m {
+                FromPhone::Say { id, heard, .. } => {
+                    let mut packer = crate::sound::Packer::new(48000).unwrap();
+                    let packets = packer.push(&[0.1; 960 * SOUND]).unwrap();
+                    let packets: Vec<_> = packets[heard..].iter().map(|p| base64::engine::general_purpose::STANDARD.encode(p)).collect();
+                    if how == Computer::Halfway {
+                        quiet = true;
+                        vec![FromComputer::Sound { id, packets: packets[..4].to_vec() }]
+                    } else {
+                        vec![FromComputer::Sound { id, packets }, FromComputer::Done { id, error: None }]
+                    }
+                }
                 FromPhone::Ask { id, have, .. } => {
                     let rest: String = ANSWER.chars().skip(have).collect();
                     if how == Computer::Halfway {
@@ -404,7 +460,7 @@ mod tests {
         }
 
         fn ask(&self, id: u64) {
-            let _ = self.todo.send(Do::Ask { id, text: "What's the capital of France?".into() });
+            let _ = self.todo.send(Do::Ask(Question { id, text: "What's the capital of France?".into(), voice: None, only_say: false }));
         }
 
         /// The answer to `id` as it came, why it failed, and how long it took.
@@ -462,6 +518,21 @@ mod tests {
         r.ask(1);
         assert_eq!(r.answer(1).await.0, ANSWER);
         assert_eq!(r.asked.lock().unwrap().iter().map(|a| a.1).collect::<Vec<_>>(), [0, 5]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_rest_of_the_sound_follows() {
+        let mut r = Rig::new(&[Computer::Halfway, Computer::Works]);
+        let _ = r.todo.send(Do::Ask(Question { id: 1, text: "Hello.".into(), voice: Some("alan".into()), only_say: true }));
+        let mut bytes = 0;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(60), r.events.recv()).await.expect("it never ended").unwrap() {
+                Event::Sound { pcm, .. } => bytes += pcm.len(),
+                Event::Done { error, .. } => break assert_eq!(error, None),
+                _ => {}
+            }
+        }
+        assert_eq!(bytes, SOUND * 960 * 2);
     }
 
     #[tokio::test(start_paused = true)]
