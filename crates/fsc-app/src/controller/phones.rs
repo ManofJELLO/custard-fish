@@ -9,7 +9,7 @@
 use super::*;
 use crate::phones::Speech;
 use crate::settings::PHONE_PAGE;
-use fsc_phone::computer::{CODE_LASTS, Heard, PhoneId};
+use fsc_phone::computer::{CODE_LASTS, Heard, PhoneId, Said};
 
 /// An early question is given up after this long: the phone is certain, or
 /// has dropped it, within a few seconds, unless it's gone.
@@ -47,10 +47,20 @@ impl Controller {
     }
 
     /// The voice, its language or its speed may have changed.
-    pub(super) fn tell_phones(&self) {
-        if let Some(p) = &self.phones {
-            p.set_speech(self.speech());
+    /// So may the conversation.
+    pub(super) fn tell_phones(&mut self) {
+        let Some(p) = &self.phones else { return };
+        p.set_speech(self.speech());
+        let now = self.history.changes();
+        if std::mem::replace(&mut self.st.told_phones, now) != now {
+            p.conversation(self.said());
         }
+    }
+
+    /// The conversation, as a phone shows it.
+    pub(super) fn said(&self) -> Vec<Said> {
+        let said = |(group, question, answer)| Said { key: group, from: self.st.from_phones.get(&group).copied(), question, answer };
+        self.history.exchanges().into_iter().map(said).collect()
     }
 
     // --- pairing ----------------------------------------------------------
@@ -129,11 +139,11 @@ impl Controller {
                 page.said = fill("{name} is connected.", &[("name", &p.name)]);
                 notify(&page.said);
             }
-            Heard::Ask { id, text, voice, early } => {
+            Heard::Ask { id, text, voice, early, typed } => {
                 if let (Some(p), Some(voice)) = (&self.phones, voice) {
                     p.answer_aloud(id, voice);
                 }
-                self.phone_ask(id, &text, early);
+                self.phone_ask(id, &text, early, typed);
             }
             Heard::Say { id, text, voice } => {
                 if let Some(p) = &self.phones {
@@ -142,6 +152,10 @@ impl Controller {
             }
             Heard::Stands(id) => self.phone_stands(id),
             Heard::Stop(id) => self.phone_stops(id),
+            Heard::New => {
+                eprintln!("fsc: a new conversation, asked for on a phone");
+                self.new_conversation();
+            }
             Heard::Answer { phone, ask, allow } => {
                 // Only what that phone was asked, and never "always".
                 if self.st.asks.iter().any(|a| a.ask.id == ask && a.phone.as_ref().is_some_and(|q| q.id().phone == phone)) {
@@ -155,20 +169,22 @@ impl Controller {
 
     /// For the agent, with a question asked on a phone: the time, and that
     /// its user isn't here.
-    pub(super) fn phone_note(&self, question: &str) -> String {
+    pub(super) fn phone_note(&self, question: &str, typed: bool) -> String {
         if question.starts_with('/') {
             return String::new();
         }
         format!(
-            "(It's {}. The user asks this from their phone and hears the answer there: they may not be at this computer, \
+            "(It's {}. The user {} from their phone and {} the answer there: they may not be at this computer, \
              nor see its screen.)\n\n",
-            (self.now)()
+            (self.now)(),
+            if typed { "types this" } else { "asks this" },
+            if typed { "reads" } else { "hears" },
         )
     }
 
-    fn phone_ask(&mut self, id: Id, text: &str, early: bool) {
+    fn phone_ask(&mut self, id: Id, text: &str, early: bool, typed: bool) {
         let Some(line) = self.line.clone() else { return };
-        let phone = Question::new(id, line);
+        let phone = Question::new(id, line, typed);
         let text = text.trim().to_string();
         if text.is_empty() {
             return phone.done(None);
@@ -206,8 +222,17 @@ impl Controller {
 
     fn show_from_phone(&mut self, w: &mut Waiting) {
         w.group = self.history.new_group();
+        self.came_from(w.group, w.phone.as_ref());
         self.history.push(w.group, Kind::Prompt, &format!("{PHONE_MARK} {}", w.text));
         self.effects.push(Effect::HistoryShown(true));
+    }
+
+    /// The question in `group` is this phone's, which knows it by its number.
+    fn came_from(&mut self, group: u64, q: Option<&Question>) {
+        // (Of what's shown: older ones were trimmed away.)
+        let shown: Vec<u64> = self.history.groups().collect();
+        self.st.from_phones.retain(|g, _| shown.contains(g));
+        self.st.from_phones.extend(q.map(|q| (group, q.id())));
     }
 
     /// Send the next question from a phone that's waiting, if the agent is
@@ -245,6 +270,7 @@ impl Controller {
         self.claude.stands();
         cur.early = false;
         cur.group = self.history.new_group();
+        self.came_from(cur.group, cur.phone.as_ref());
         self.history.push(cur.group, Kind::Prompt, &format!("{PHONE_MARK} {}", cur.question));
         cur.reply = self.new_reply(cur.group);
         cur.stale = true;

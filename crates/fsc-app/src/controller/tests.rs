@@ -1682,7 +1682,7 @@ impl Rig {
     }
 
     fn phone_asks(&mut self, n: u64, text: &str, early: bool) {
-        self.phone(Heard::Ask { id: number(n), text: text.into(), voice: None, early });
+        self.phone(Heard::Ask { id: number(n), text: text.into(), voice: None, early, typed: false });
     }
 }
 
@@ -1707,6 +1707,23 @@ fn a_phones_question_is_part_of_the_conversation() {
     r.with(|c| c.ask("and of Spain?", false));
     r.agent(AgentEvent::TextDelta("The capital of Spain is Madrid, in the middle. ".into()));
     assert!(line.took().is_empty() && r.told().1.contains(&"speak"));
+}
+
+#[test]
+fn a_phone_shows_what_was_asked_where() {
+    let (mut r, _line) = with_phone(|_| {});
+    r.phone(Heard::Ask { id: number(1), text: "And in France?".into(), voice: None, early: false, typed: true });
+    let agent = r.told().0;
+    assert!(agent[0].contains("reads the answer") && !agent[0].contains("hears"), "{agent:?}");
+    r.agent(AgentEvent::TextDelta("Paris.".into()));
+    r.agent(done(false));
+    r.with(|c| c.ask("and in Spain?", false));
+    let said = r.c.said();
+    let what: Vec<_> = said.iter().map(|s| (s.from, s.question.as_str(), s.answer.as_str())).collect();
+    assert_eq!(what, [(Some(number(1)), "And in France?", "Paris."), (None, "and in Spain?", "")]);
+    // It can begin a new one.
+    r.phone(Heard::New);
+    assert!(r.c.said().is_empty());
 }
 
 #[test]

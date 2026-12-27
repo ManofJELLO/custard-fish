@@ -7,7 +7,7 @@
 //! `State::phase()`: voice capture (listening, then transcribing), the agent's
 //! turn (thinking, working, responding), and speech playback (speaking).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
@@ -386,6 +386,10 @@ struct State {
     /// it was all of it, and why it failed, if it did.
     unsure: Option<(Exchange, Option<String>)>,
     phone_page: phones::Page,
+    /// Which questions of the conversation were asked on a phone, by group,
+    /// and what the phones were last told of (`History::changes`).
+    from_phones: HashMap<u64, Id>,
+    told_phones: u64,
     sentences: SentenceBuffer,
     /// A two-way voice conversation is open: the mic stays live (headset in
     /// its two-way profile) and we listen again after each reply, until the
@@ -701,6 +705,8 @@ impl Controller {
                 phone_turn: false,
                 unsure: None,
                 phone_page: phones::Page::default(),
+                from_phones: HashMap::new(),
+                told_phones: 0,
                 sentences,
                 conversation: false,
                 speech_pending: false,
@@ -1961,7 +1967,7 @@ impl Controller {
         }
         let can_wait = self.st.current.as_ref().is_some_and(|c| c.again.is_some());
         self.set_claude(if self.st.asks.is_empty() { Phase::Thinking } else { Phase::Asking });
-        let mut sent = if phone.is_some() { self.phone_note(&text) } else { self.context_note(&text) };
+        let mut sent = if let Some(p) = &phone { self.phone_note(&text, p.typed()) } else { self.context_note(&text) };
         sent.push_str(&self.meanwhile(can_wait));
         if let Some(note) = self.st.language_note.take() {
             sent.push_str(&format!("({note})\n\n"));

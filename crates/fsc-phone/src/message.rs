@@ -31,6 +31,9 @@ pub enum FromPhone {
         heard: usize,
         #[serde(default)]
         early: bool,
+        /// Not spoken: the answer is read, not heard.
+        #[serde(default)]
+        typed: bool,
     },
     /// The early question `id` was all of it.
     Stands { id: u64 },
@@ -38,6 +41,8 @@ pub enum FromPhone {
     Say { id: u64, text: String, voice: String, heard: usize },
     /// Stop answering.
     Stop,
+    /// Begin a new conversation, there and here.
+    New,
     /// To `Permission`. There's no "always": that's for the computer itself.
     Answer { ask: String, allow: bool },
     /// Answered with `Pong`, to time the way there and back.
@@ -72,7 +77,26 @@ pub enum FromComputer {
     PermissionClosed { ask: String },
     /// That was all of it. `error`: why there's no (more) answer.
     Done { id: u64, error: Option<String> },
+    /// One question of the conversation, asked here or there, and its answer
+    /// once that's complete. Told when it's new or has changed, and once per
+    /// connection.
+    Turn(Turn),
+    /// Those are all there are of it now, in this order.
+    Conversation { keys: Vec<u64> },
     Pong { id: u64 },
+}
+
+/// A question and its answer, as the computer shows them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "phone", derive(uniffi::Record))]
+pub struct Turn {
+    /// The computer's number for it.
+    pub key: u64,
+    /// The number it was asked with (`Ask::id`), if this phone asked it.
+    pub mine: Option<u64>,
+    pub question: String,
+    /// Empty while it's awaited.
+    pub answer: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,7 +139,7 @@ mod tests {
 
     #[tokio::test]
     async fn messages_read_back() {
-        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0, voice: None, heard: 0, early: true }];
+        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0, voice: None, heard: 0, early: true, typed: false }];
         let mut wire = Vec::new();
         for m in &said {
             write(&mut wire, m).await.unwrap();

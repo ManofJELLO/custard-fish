@@ -23,7 +23,7 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::time::Instant;
 
 use crate::code::{self, Code};
-use crate::message::{self, FromComputer, FromPhone, Voice};
+use crate::message::{self, FromComputer, FromPhone, Turn, Voice};
 
 /// How long a code can be used.
 pub const CODE_LASTS: Duration = Duration::from_secs(10 * 60);
@@ -38,6 +38,10 @@ const LONGEST_DETAIL: usize = 8_000;
 /// How many finished answers are kept for each phone, should it have missed
 /// the end of one.
 const KEPT_ANSWERS: usize = 8;
+/// Of the conversation, a phone gets the last so many questions, and no more
+/// than this of an answer.
+const TURNS: usize = 20;
+const LONGEST_ANSWER: usize = 30_000;
 /// About a second of sound: no line gets too long.
 const PACKETS: usize = 50;
 
@@ -63,12 +67,23 @@ pub enum Heard {
     /// This phone has just been paired.
     Paired(Phone),
     /// See `FromPhone::Ask`. Each comes once, however often it's sent.
-    Ask { id: Id, text: String, voice: Option<String>, early: bool },
+    Ask { id: Id, text: String, voice: Option<String>, early: bool, typed: bool },
     Stands(Id),
     Stop(Id),
     /// Only say this, with that voice.
     Say { id: Id, text: String, voice: String },
     Answer { phone: EndpointId, ask: String, allow: bool },
+    /// Begin a new conversation.
+    New,
+}
+
+/// A question of the conversation (`message::Turn`), whoever asked it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Said {
+    pub key: u64,
+    pub from: Option<Id>,
+    pub question: String,
+    pub answer: String,
 }
 
 /// fscd, to a phone.
@@ -131,6 +146,7 @@ struct Inner {
     /// Counts the changes to those two.
     changed: watch::Sender<u64>,
     given: watch::Sender<HashMap<Id, Given>>,
+    conversation: watch::Sender<Arc<Vec<Said>>>,
 }
 
 /// The phones' way in. Cheap to clone.
@@ -162,6 +178,7 @@ impl Computer {
             pairing: Mutex::new(None),
             changed: watch::Sender::new(0),
             given: watch::Sender::new(HashMap::new()),
+            conversation: watch::Sender::default(),
         })))
     }
 
@@ -191,6 +208,18 @@ impl Computer {
         self.0.changed();
         self.0.given.send_modify(|g| g.retain(|id, _| id.phone != phone));
         self.0.save()
+    }
+
+    /// The conversation as it is now, for every phone to show.
+    pub fn conversation(&self, mut said: Vec<Said>) {
+        said.drain(..said.len().saturating_sub(TURNS));
+        self.0.conversation.send_if_modified(|had| {
+            let new = **had != said;
+            if new {
+                *had = Arc::new(said);
+            }
+            new
+        });
     }
 
     /// Whether there's still an answer to `id` to give.
@@ -485,8 +514,19 @@ async fn serve<T>(
         }
     }));
     let mut telling: Option<Telling> = None;
+    let mut conversation = inner.conversation.subscribe();
+    let mut told: Arc<Vec<Said>> = Arc::default();
+    let mut tell = true;
     loop {
+        if std::mem::take(&mut tell) {
+            let now = conversation.borrow_and_update().clone();
+            for m in turns(phone, &told, &now) {
+                message::write(to, &m).await?;
+            }
+            told = now;
+        }
         tokio::select! {
+            _ = conversation.changed() => tell = true,
             m = hearing.recv() => {
                 let Some(m) = m else { return Ok(true) };
                 // (Removed meanwhile: not one word more.)
@@ -519,6 +559,20 @@ async fn serve<T>(
             telling = None;
         }
     }
+}
+
+/// What to tell `phone`, which knows of `told`, of the conversation.
+fn turns(phone: EndpointId, told: &[Said], now: &[Said]) -> Vec<FromComputer> {
+    let short = |s: &str, most: usize| s.char_indices().nth(most).map_or_else(|| s.into(), |(end, _)| format!("{}…", &s[..end]));
+    let new = now.iter().filter(|s| !told.contains(s)).map(|s| {
+        FromComputer::Turn(Turn {
+            key: s.key,
+            mine: s.from.filter(|id| id.phone == phone).map(|id| id.number),
+            question: short(&s.question, LONGEST_QUESTION),
+            answer: short(&s.answer, LONGEST_ANSWER),
+        })
+    });
+    new.chain([FromComputer::Conversation { keys: now.iter().map(|s| s.key).collect() }]).collect()
 }
 
 impl Telling {
@@ -559,12 +613,12 @@ impl Telling {
 fn hear(inner: &Inner, phone: EndpointId, m: FromPhone, telling: &mut Option<Telling>) -> Option<FromComputer> {
     let host = &inner.host;
     match m {
-        FromPhone::Ask { id: number, text, have, voice, heard, early } => {
+        FromPhone::Ask { id: number, text, have, voice, heard, early, typed } => {
             let id = Id { phone, number };
             *telling = Some(Telling { id, have, heard, asks: Vec::new() });
             if inner.is_new(id) {
                 let text = text.chars().take(LONGEST_QUESTION).collect();
-                host.heard(Heard::Ask { id, text, voice, early });
+                host.heard(Heard::Ask { id, text, voice, early, typed });
             } else if !early {
                 // It may have been when it was first asked.
                 host.heard(Heard::Stands(id));
@@ -597,6 +651,10 @@ fn hear(inner: &Inner, phone: EndpointId, m: FromPhone, telling: &mut Option<Tel
             if seen || !allow {
                 host.heard(Heard::Answer { phone, ask, allow });
             }
+            None
+        }
+        FromPhone::New => {
+            host.heard(Heard::New);
             None
         }
         FromPhone::Ping { id } => Some(FromComputer::Pong { id }),
@@ -660,6 +718,9 @@ mod tests {
             let mut line = Line { from: BufReader::new(from), to };
             line.say(FromPhone::Hello { secret, name: "Nothing\n Phone".into() }).await;
             let hello = line.hears().await;
+            if matches!(hello, FromComputer::Welcome { .. }) {
+                line.hears_conversation().await;
+            }
             (line, hello)
         }
 
@@ -693,6 +754,18 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(5), m).await.expect("it said nothing").unwrap().expect("it hung up")
         }
 
+        /// The questions told of, and the keys of all there are.
+        async fn hears_conversation(&mut self) -> (Vec<Turn>, Vec<u64>) {
+            let mut turns = Vec::new();
+            loop {
+                match self.hears().await {
+                    FromComputer::Turn(t) => turns.push(t),
+                    FromComputer::Conversation { keys } => return (turns, keys),
+                    m => panic!("{m:?}"),
+                }
+            }
+        }
+
         /// Everything it says by the time this ping is answered.
         async fn all(&mut self) -> Vec<FromComputer> {
             self.say(FromPhone::Ping { id: 99 }).await;
@@ -707,7 +780,7 @@ mod tests {
     }
 
     fn ask(id: u64, early: bool) -> FromPhone {
-        FromPhone::Ask { id, text: "What time is it?".into(), have: 0, voice: None, heard: 0, early }
+        FromPhone::Ask { id, text: "What time is it?".into(), have: 0, voice: None, heard: 0, early, typed: false }
     }
 
     #[tokio::test]
@@ -724,6 +797,36 @@ mod tests {
         let other = SecretKey::generate().public();
         assert_eq!(r.call(other, Some(code.secret_text())).await.1, FromComputer::Refused);
         assert_eq!(r.computer.phones().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_phone_shows_the_conversation() {
+        let r = Rig::new("shown");
+        let (phone, mut line) = r.paired().await;
+        let said = |key, from, answer: &str| Said { key, from, question: format!("q{key}"), answer: answer.into() };
+        let mine = Some(Id { phone, number: 70 });
+        let theirs = Some(Id { phone: SecretKey::generate().public(), number: 70 });
+        r.computer.conversation(vec![said(1, None, "a1"), said(2, mine, ""), said(3, theirs, "")]);
+        let (turns, keys) = line.hears_conversation().await;
+        assert_eq!(keys, [1, 2, 3]);
+        assert_eq!(turns.iter().map(|t| t.mine).collect::<Vec<_>>(), [None, Some(70), None]);
+        // Then only what's new, and nothing if there isn't anything.
+        let now = vec![said(2, mine, "a2"), said(3, theirs, "")];
+        r.computer.conversation(now.clone());
+        let (turns, keys) = line.hears_conversation().await;
+        assert_eq!((turns.len(), turns[0].answer.as_str(), keys), (1, "a2", vec![2, 3]));
+        r.computer.conversation(now);
+        assert_eq!(line.all().await, []);
+        // All of it over the next connection; the last ones of a long one.
+        r.computer.conversation((1..=50).map(|k| said(k, None, &"ä".repeat(LONGEST_ANSWER + 1))).collect());
+        drop(line);
+        let code = r.computer.pair().unwrap();
+        let (mut line, _) = r.call(phone, Some(code.secret_text())).await;
+        r.computer.conversation(Vec::new());
+        assert_eq!(line.hears_conversation().await, (vec![], vec![]));
+        line.say(FromPhone::New).await;
+        line.all().await;
+        assert!(r.fscd.took().contains(&Heard::New));
     }
 
     #[tokio::test(start_paused = true)]
@@ -782,7 +885,7 @@ mod tests {
         let id = Id { phone, number: 7 };
         line.say(ask(7, false)).await;
         assert_eq!(line.all().await, [FromComputer::Got { id: 7 }]);
-        assert_eq!(r.fscd.took(), [Heard::Ask { id, text: "What time is it?".into(), voice: None, early: false }]);
+        assert_eq!(r.fscd.took(), [Heard::Ask { id, text: "What time is it?".into(), voice: None, early: false, typed: false }]);
         r.computer.text(id, "Half past é");
         r.computer.sound(id, &vec![vec![1, 2]; PACKETS + 1]);
         let all = line.all().await;
@@ -793,7 +896,7 @@ mod tests {
         r.computer.done(id, None);
         r.computer.text(id, " And more?");
         let (mut line, _) = r.call(phone, None).await;
-        line.say(FromPhone::Ask { id: 7, text: "What time is it?".into(), have: 11, voice: None, heard: PACKETS, early: false }).await;
+        line.say(FromPhone::Ask { id: 7, text: "What time is it?".into(), have: 11, voice: None, heard: PACKETS, early: false, typed: false }).await;
         let all = line.all().await;
         let rest = [
             FromComputer::Got { id: 7 },
@@ -848,7 +951,7 @@ mod tests {
         line.say(ask(2, true)).await;
         line.say(FromPhone::Stands { id: 2 }).await;
         line.all().await;
-        let early = |n| Heard::Ask { id: id(n), text: "What time is it?".into(), voice: None, early: true };
+        let early = |n| Heard::Ask { id: id(n), text: "What time is it?".into(), voice: None, early: true, typed: false };
         assert_eq!(r.fscd.took(), [early(1), Heard::Stop(id(1)), early(2), Heard::Stands(id(2))]);
     }
 

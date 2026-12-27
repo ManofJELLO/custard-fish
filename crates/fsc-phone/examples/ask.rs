@@ -1,7 +1,8 @@
 //! A pretend phone: `cargo run --example ask -- CODE-FILE QUESTION [VOICE]`.
 //! With one of the computer's voices, the sound goes to `answer.pcm` (48 kHz).
 //! `ALLOW=1` allows what it's asked, else it refuses. `EARLY=500`: asks early,
-//! and says 500 ms later that this was it. `KEY=folder`: stays the same phone.
+//! and says 500 ms later that this was it. `TYPED=1`: not spoken.
+//! `KEY=folder`: stays the same phone.
 
 use fsc_phone::phone::{Event, Listener, Phone};
 use std::sync::{Arc, mpsc};
@@ -24,7 +25,7 @@ fn main() -> anyhow::Result<()> {
     let phone = Phone::new(dir.display().to_string(), "pretend phone".into(), Arc::new(Tell(tx)));
     phone.connect(std::fs::read_to_string(file)?);
     let early = std::env::var("EARLY").ok().and_then(|ms| ms.parse().ok());
-    let id = phone.ask(question.clone(), voice.first().cloned(), early.is_some());
+    let id = phone.ask(question.clone(), voice.first().cloned(), early.is_some(), std::env::var_os("TYPED").is_some());
     if let Some(ms) = early {
         std::thread::sleep(std::time::Duration::from_millis(ms));
         phone.stands(id);

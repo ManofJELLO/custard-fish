@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use fsc_core::permission::{AskKind, PermissionAsk};
-use fsc_phone::computer::{Computer, Heard, Host, Id, Phone};
+use fsc_phone::computer::{Computer, Heard, Host, Id, Phone, Said};
 use fsc_phone::message::Voice;
 use fsc_phone::sound::Packer;
 
@@ -40,6 +40,8 @@ pub struct Question(Arc<Open>);
 struct Open {
     id: Id,
     line: Arc<dyn Line>,
+    /// Not spoken: they read the answer.
+    typed: bool,
     over: AtomicBool,
 }
 
@@ -52,8 +54,12 @@ impl Drop for Open {
 }
 
 impl Question {
-    pub fn new(id: Id, line: Arc<dyn Line>) -> Self {
-        Self(Arc::new(Open { id, line, over: AtomicBool::new(false) }))
+    pub fn new(id: Id, line: Arc<dyn Line>, typed: bool) -> Self {
+        Self(Arc::new(Open { id, line, typed, over: AtomicBool::new(false) }))
+    }
+
+    pub fn typed(&self) -> bool {
+        self.0.typed
     }
 
     pub fn id(&self) -> Id {
@@ -186,6 +192,11 @@ impl Phones {
 
     fn is_aloud(&self, id: Id) -> bool {
         lock(&self.aloud).contains(&id)
+    }
+
+    /// What's been said, for the phones to show.
+    pub fn conversation(&self, said: Vec<Said>) {
+        self.computer.conversation(said);
     }
 
     /// The phone doesn't want `id` any more.
@@ -377,7 +388,7 @@ pub mod tests {
     #[test]
     fn a_question_always_ends_once() {
         let line = Arc::new(Noted::default());
-        let q = |number| Question::new(Id { phone: phone(1), number }, line.clone());
+        let q = |number| Question::new(Id { phone: phone(1), number }, line.clone(), false);
         let answered = q(1);
         answered.clone().done(None);
         drop(answered);

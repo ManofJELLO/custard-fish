@@ -56,6 +56,25 @@ pub struct Block {
     pub card: Card,
 }
 
+impl Block {
+    /// A question without its marks (mic or keyboard, a screenshot), which are
+    /// an icon font's glyphs.
+    fn asked(&self) -> &str {
+        let text = self.text.trim();
+        let q = text.split_once(' ').map_or(text, |(_, q)| q);
+        q.strip_prefix(SHOT_MARK).unwrap_or(q)
+    }
+
+    /// Something `History::exchanges` gives, not a reply still coming.
+    fn told(&self) -> bool {
+        match self.kind {
+            Kind::Prompt | Kind::Note | Kind::Error => true,
+            Kind::Reply => self.finished,
+            Kind::Tool | Kind::Ask => false,
+        }
+    }
+}
+
 /// A change to the list, for the view to make to its copy.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
@@ -77,6 +96,8 @@ pub struct History {
     blocks: Vec<Block>,
     next: u64,
     ops: Vec<Op>,
+    /// Counts the changes to what `exchanges` gives.
+    changes: u64,
 }
 
 impl History {
@@ -119,6 +140,7 @@ impl History {
 
     fn insert_at(&mut self, i: usize, b: Block) -> u64 {
         let id = b.id;
+        self.changes += u64::from(b.told());
         self.blocks.insert(i, b.clone());
         self.ops.push(Op::Insert(i, b));
         self.regap();
@@ -180,6 +202,7 @@ impl History {
         let before = self.blocks[i].clone();
         f(&mut self.blocks[i]);
         if self.blocks[i] != before {
+            self.changes += u64::from(self.blocks[i].told());
             let shown_changed = self.blocks[i].visible != before.visible;
             self.ops.push(Op::Update(i, self.blocks[i].clone()));
             if shown_changed {
@@ -202,7 +225,8 @@ impl History {
 
     pub fn remove(&mut self, id: u64) {
         if let Some(i) = self.index(id) {
-            self.blocks.remove(i);
+            let b = self.blocks.remove(i);
+            self.changes += u64::from(b.told());
             self.ops.push(Op::Remove(i, 1));
             self.regap();
         }
@@ -211,6 +235,7 @@ impl History {
     pub fn clear(&mut self) {
         if !self.blocks.is_empty() {
             self.blocks.clear();
+            self.changes += 1;
             self.ops.push(Op::Clear);
         }
     }
@@ -230,6 +255,7 @@ impl History {
         let n = self.blocks.iter().take_while(|b| drop.contains(&b.group)).count();
         if n > 0 {
             self.blocks.drain(..n);
+            self.changes += 1;
             self.ops.push(Op::Remove(0, n));
             self.regap();
         }
@@ -271,6 +297,34 @@ impl History {
         self.blocks.iter().filter(|b| b.kind == Kind::Note).map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n")
     }
 
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    pub fn groups(&self) -> impl Iterator<Item = u64> + '_ {
+        self.blocks.iter().map(|b| b.group)
+    }
+
+    /// Each question with its group, and its answer once that's complete, or
+    /// what's said of it ("— STOPPED") if there's none.
+    pub fn exchanges(&self) -> Vec<(u64, String, String)> {
+        let mut all: Vec<(u64, String, String)> = Vec::new();
+        for b in self.blocks.iter().filter(|b| b.kind == Kind::Prompt) {
+            let of = |kinds: &[Kind]| {
+                let its = self.blocks.iter().filter(|x| x.group == b.group && x.visible && kinds.contains(&x.kind));
+                its.filter(|x| x.kind != Kind::Reply || x.finished).map(|x| x.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
+            };
+            let answer = of(&[Kind::Reply]);
+            let answer = if answer.is_empty() { of(&[Kind::Note, Kind::Error]) } else { answer };
+            match all.last_mut() {
+                // (A remark added to it.)
+                Some((group, question, _)) if *group == b.group => *question = format!("{question}\n{}", b.asked()),
+                _ => all.push((b.group, b.asked().to_string(), answer)),
+            }
+        }
+        all
+    }
+
     pub fn take_ops(&mut self) -> Vec<Op> {
         std::mem::take(&mut self.ops)
     }
@@ -281,12 +335,7 @@ impl History {
         for b in self.blocks.iter().filter(|b| b.visible) {
             let text = b.text.trim();
             match b.kind {
-                // The marks (mic or keyboard, a screenshot) are an icon
-                // font's glyphs; plain text gets "›".
-                Kind::Prompt => {
-                    let q = text.split_once(' ').map_or(text, |(_, q)| q);
-                    parts.push(format!("› {}", q.strip_prefix(SHOT_MARK).unwrap_or(q)));
-                }
+                Kind::Prompt => parts.push(format!("› {}", b.asked())),
                 Kind::Reply if !text.is_empty() => parts.push(text.to_string()),
                 _ => {}
             }
@@ -391,6 +440,30 @@ mod tests {
         h.set_visible(hidden, false);
         h.push_item(Kind::Note, "— NEW SESSION —");
         assert_eq!(h.text(), "› what time is it\n\nNoon.");
+    }
+
+    #[test]
+    fn a_phone_is_told_of_whats_complete() {
+        let mut h = History::default();
+        let g = h.new_group();
+        h.push(g, Kind::Prompt, &format!("󰍬 {SHOT_MARK}what is this"));
+        h.push(g, Kind::Tool, "SCREEN");
+        let reply = h.push(g, Kind::Reply, "");
+        let had = h.changes();
+        h.set_text(reply, "A c");
+        assert_eq!((h.changes(), h.exchanges()), (had, vec![(g, "what is this".into(), "".into())]));
+        h.set_text(reply, "A cat.");
+        h.update(reply, |b| b.finished = true);
+        h.append_to_group(g, Kind::Note, "— STOPPED");
+        let other = h.new_group();
+        h.push(other, Kind::Prompt, "› and this?");
+        h.append_to_group(other, Kind::Note, "— NO REPLY");
+        h.push_item(Kind::Note, "— NEW SESSION —");
+        assert!(h.changes() > had);
+        assert_eq!(h.exchanges(), [(g, "what is this".into(), "A cat.".into()), (other, "and this?".into(), "— NO REPLY".into())]);
+        let had = h.changes();
+        h.clear();
+        assert!(h.changes() > had && h.exchanges().is_empty());
     }
 
     #[test]

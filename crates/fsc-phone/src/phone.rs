@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 
 use crate::code::Code;
 use crate::link::{self, Do, Question, Wire};
-use crate::message::{self, FromComputer, FromPhone, Voice};
+use crate::message::{self, FromComputer, FromPhone, Turn, Voice};
 
 /// Called from one of `Phone`'s own threads.
 #[uniffi::export(with_foreign)]
@@ -43,10 +43,23 @@ pub enum Event {
     Permission { id: u64, ask: String, action: String, detail: String, whole: bool },
     /// It isn't asked any more.
     PermissionClosed { ask: String },
-    /// `error`: why there's no (more) answer.
-    Done { id: u64, error: Option<String> },
+    /// The conversation as the computer has it now, asked here or there.
+    Conversation { turns: Vec<Turn> },
+    /// `error`: why there's no (more) answer, as the computer says it.
+    /// `lost`: why it couldn't say.
+    Done { id: u64, error: Option<String>, lost: Option<Why> },
     /// It isn't connected, and has stopped trying until it's needed; and why.
-    Lost { why: String },
+    Lost { why: Why },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Why {
+    /// No code has been read.
+    NotPaired,
+    /// The computer is there, and doesn't know this phone (any more).
+    Refused,
+    /// It's asleep, off, or without a network; or this phone is.
+    Unreachable,
 }
 
 /// Whether they say the same, however it's written: Android goes back and
@@ -116,8 +129,9 @@ impl Phone {
     /// of that by `Done`, it couldn't. `early`: they may go on talking;
     /// nothing is done for it until `stands`, and nothing kept of it if it's
     /// stopped.
-    pub fn ask(&self, text: String, voice: Option<String>, early: bool) -> u64 {
-        self.send(text, voice, false, early)
+    /// `typed`: they'll read the answer.
+    pub fn ask(&self, text: String, voice: Option<String>, early: bool, typed: bool) -> u64 {
+        self.send(text, voice, false, early, typed)
     }
 
     /// The early question `id` was all of it.
@@ -133,11 +147,17 @@ impl Phone {
     /// Have the computer say `text`, to hear what `voice` is like. Goes as
     /// `ask` does.
     pub fn say(&self, text: String, voice: String) -> u64 {
-        self.send(text, Some(voice), true, false)
+        self.send(text, Some(voice), true, false, false)
     }
 
     pub fn stop(&self) {
         let _ = self.link.send(Do::Stop);
+    }
+
+    /// Begin a new conversation, there and here: an empty `Conversation` says
+    /// that it has.
+    pub fn begin_new(&self) {
+        let _ = self.link.send(Do::New);
     }
 
     /// The phone is on another network, or has one again.
@@ -151,9 +171,9 @@ impl Phone {
 }
 
 impl Phone {
-    fn send(&self, text: String, voice: Option<String>, only_say: bool, early: bool) -> u64 {
+    fn send(&self, text: String, voice: Option<String>, only_say: bool, early: bool, typed: bool) -> u64 {
         let id = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = self.link.send(Do::Ask(Question { id, text, voice, only_say, early }));
+        let _ = self.link.send(Do::Ask(Question { id, text, voice, only_say, early, typed }));
         id
     }
 }
