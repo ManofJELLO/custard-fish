@@ -7,6 +7,12 @@ android {
     namespace = "io.github.manofjello.custardfish"
     compileSdk { version = release(37) }
     ndkVersion = "30.0.16248370"
+    // `-Pbeside`: another app beside the one on the phone, with pairing and
+    // settings of its own, for tests.
+    buildTypes {
+        debug { if (project.hasProperty("beside")) applicationIdSuffix = ".beside" }
+    }
+
     defaultConfig {
         applicationId = "io.github.manofjello.custardfish"
         // The on-device recognizer came with Android 12.

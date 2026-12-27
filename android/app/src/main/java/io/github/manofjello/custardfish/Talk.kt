@@ -68,6 +68,8 @@ class Talk(private val app: Context) {
     /** The answer is held: nothing is said until they go on. */
     var hushed by mutableStateOf(false)
         private set
+    /** It has said what it's about to do, and is doing it. */
+    private var working by mutableStateOf(false)
     /** What they're asked to allow, one after the other. */
     val asks = mutableStateListOf<Ask>()
     /** In a word (it's drawn in dots). */
@@ -78,15 +80,16 @@ class Talk(private val app: Context) {
         state == State.Opening -> "OPENING"
         state == State.Listening -> "LISTENING"
         state == State.Thinking -> if (line == Line.Connecting) "REACHING" else "THINKING"
+        state == State.Speaking && working -> "THINKING"
         state == State.Speaking -> "SPEAKING"
         else -> "READY"
     }
-    /** Under that: what they can do, or what went wrong. */
+    /** Under that, when there's something to say: what they can do, or what went wrong. */
     val hint get() = when {
         problem.isNotEmpty() -> problem
         state == State.Listening && !sendsItself -> "I'm listening until you tap Send."
         state == State.Held && soFar.isEmpty() -> "The microphone is off."
-        state == State.Held -> "The microphone is off, and nothing is sent yet."
+        state == State.Held -> "The microphone is off. Nothing is sent yet."
         hushed -> "Tap Continue to hear the rest."
         else -> ""
     }
@@ -95,7 +98,7 @@ class Talk(private val app: Context) {
         asks.isNotEmpty() -> Doing.ASKING
         hears -> Doing.LISTENING
         hushed -> Doing.HELD
-        state == State.Thinking -> Doing.THINKING
+        state == State.Thinking || state == State.Speaking && working -> Doing.THINKING
         state == State.Speaking -> Doing.SPEAKING
         else -> Doing.NOTHING
     }
@@ -168,8 +171,8 @@ class Talk(private val app: Context) {
 
     val headset = Headset(app)
     val hearing = Hearing(app, headset, bars, { sendsItself }, { keepsGoing }, ::heard)
-    private val speaking = Speaking(app, bars, began = ::voiceBegan, done = ::answered)
-    private val playing = Playing(app, bars, began = ::voiceBegan, done = ::answered)
+    private val speaking = Speaking(app, bars, began = ::voiceBegan, lull = { working = it }, done = ::answered)
+    private val playing = Playing(app, bars, began = ::voiceBegan, lull = { working = it }, done = ::answered)
     /** What the computer calls itself. */
     var computer by mutableStateOf(settings.getString("computer", null) ?: "Your computer")
         private set
@@ -569,19 +572,19 @@ class Talk(private val app: Context) {
         turns.addAll(all)
     }
 
-    /** The computer never answered. What was asked is still theirs to send. */
     /** `problem` says that the computer couldn't be reached. */
     private var unreached = false
 
+    /** The computer never answered. What was asked is still theirs to send. */
     private fun unanswered(why: Why) {
         val asked = turn
         val again = asked != null && asked.answer.isEmpty()
         failed(
             when {
                 !online -> "This phone has no internet connection."
-                why == Why.REFUSED -> "$computer doesn't know this phone any more. Connect it again in the settings."
+                why == Why.REFUSED -> "$computer doesn't know this phone. Connect it again in the settings."
                 why == Why.NOT_PAIRED -> "No computer is connected yet."
-                else -> "I can't reach $computer. It's probably asleep or off."
+                else -> "I can't reach $computer: it's asleep or off."
             } + if (again) " Tap Send to ask again." else "",
         )
         unreached = true
@@ -594,6 +597,7 @@ class Talk(private val app: Context) {
     }
 
     private fun voiceBegan() {
+        working = false
         if (state != State.Thinking) return
         state = State.Speaking
         mark("spoken")

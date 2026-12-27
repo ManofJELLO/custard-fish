@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.getValue
@@ -13,7 +15,7 @@ import java.util.Locale
 import uniffi.fsc_phone.Bars
 
 /** Text to speech with the phone's own voices, sentence by sentence as the answer arrives. */
-class Speaking(context: Context, private val bars: Bars, private val began: () -> Unit, private val done: () -> Unit) {
+class Speaking(context: Context, private val bars: Bars, private val began: () -> Unit, private val lull: (Boolean) -> Unit, private val done: () -> Unit) {
     private var ready = false
     /** The sentences that aren't said yet, by number. */
     private val waiting = LinkedHashMap<String, String>()
@@ -105,8 +107,11 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
     private fun one(id: String) {
         // (One that was cut short by a pause is said again.)
         if (paused || waiting.remove(id) == null) return
-        if (waiting.isEmpty() && complete) done()
+        if (waiting.isEmpty()) if (complete) done() else later.postDelayed(silence, LULL)
     }
+
+    private val later = Handler(Looper.getMainLooper())
+    private val silence = Runnable { if (waiting.isEmpty() && !complete && !paused) lull(true) }
 
     /** More of the answer: whole sentences are spoken at once. */
     fun add(text: String) {
@@ -127,6 +132,7 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
     }
 
     fun stop() {
+        later.removeCallbacks(silence)
         rest.clear()
         waiting.clear()
         complete = false
@@ -143,6 +149,8 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
 
     private fun say(sentence: String) {
         number += 1
+        later.removeCallbacks(silence)
+        lull(false)
         waiting["$number"] = sentence.trim()
         if (ready && !paused) queue("$number", sentence.trim())
     }
@@ -153,6 +161,8 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
     }
 
     companion object {
+        /** So long without another word (ms), and they're at work rather than between two sentences. */
+        const val LULL = 600L
         const val SAMPLE = "The cause of World War One was complicated. Alliances, rivalry and nationalism had built up for years, and one shot in Sarajevo set it off."
         val SENTENCE = Regex("""[.!?…:][)"'”’]?\s|[。！？]|\n""")
     }

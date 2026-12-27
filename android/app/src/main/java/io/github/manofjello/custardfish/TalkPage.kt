@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -69,22 +71,23 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
         focus.clearFocus()
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        Row(Modifier.fillMaxWidth().height(40.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(40.dp), Arrangement.spacedBy(gap), Alignment.CenterVertically) {
             val live = talk.hears || talk.asks.isNotEmpty()
             Dots(talk.says, if (live) look.accentText else look.text, 9)
             Spacer(Modifier.weight(1f))
-            Push("Settings", Modifier.width(104.dp).height(36.dp), size = 11.sp, on = !locked, act = settings)
-        }
-        Spacer(Modifier.height(gap - 4.dp))
-        Row(Modifier.fillMaxWidth().height(36.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Words(where(talk), Modifier.weight(1f), 12.sp, look.dim, most = 1)
             New(!locked && talk.turns.isNotEmpty(), talk::beginNew)
+            Push("Settings", Modifier.width(48.dp).height(40.dp), on = !locked, icon = Icon.SETTINGS, act = settings)
         }
-        Spacer(Modifier.height(gap))
+        Spacer(Modifier.height(10.dp))
+        // One place for both, two lines high: what's wrong counts for more than which computer it is.
+        val wrong = talk.problem.isNotEmpty()
+        val polite = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
+        Words(talk.hint.ifEmpty { where(talk) }, polite, 12.sp, if (wrong) look.accentText else look.dim, most = 2, least = 2)
+        Spacer(Modifier.height(8.dp))
         if (!talk.paired) return@Column Unpaired(scan)
         if (!typing) {
-            val well = if (look.well.fill == 0u) 0.dp else 10.dp
-            Box(Modifier.fillMaxWidth().height(96.dp).drawn(look.well, look).padding(well)) {
+            val well = if (look.well.fill == 0u) 0.dp else 8.dp
+            Box(Modifier.fillMaxWidth().height(76.dp).drawn(look.well, look).padding(well)) {
                 Visualiser(talk.bars, talk.doing, Modifier.fillMaxSize())
             }
             Spacer(Modifier.height(gap))
@@ -97,36 +100,38 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
             // Over the conversation, where there's nothing to tap: nothing moves for it.
             ask?.let { Permission(it, allow) { talk.answer(it, false) } }
         }
-        Spacer(Modifier.height(12.dp))
-        val wrong = talk.problem.isNotEmpty()
-        val polite = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
-        Words(talk.hint, polite, 13.sp, if (wrong) look.accentText else look.dim, most = 2, least = 2)
-        Spacer(Modifier.height(4.dp))
-        Field(if (talk.hears || talk.state == Talk.State.Held) talk.soFar else null, typed, { typed = it }, send)
-        Spacer(Modifier.height(gap))
-        if (typing) {
-            Push("Send", Modifier.fillMaxWidth().height(52.dp), Kind.Main, typed.isNotBlank(), 15.sp, act = send)
-            return@Column
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(gap), Alignment.CenterVertically) {
+            Field(if (talk.hears || talk.state == Talk.State.Held) talk.soFar else null, typed, Modifier.weight(1f), { typed = it }, send)
+            if (typing) Push("Send", Modifier.size(56.dp), Kind.Main, typed.isNotBlank(), icon = Icon.SEND, act = send)
         }
+        if (typing) return@Column
+        Spacer(Modifier.height(gap))
         // Always the same three in the same places.
         val held = talk.hushed || talk.state == Talk.State.Held
         val sends = talk.hears || talk.state == Talk.State.Held && talk.soFar.isNotEmpty()
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(LocalLook.current.gap.dp)) {
+        Row(Modifier.fillMaxWidth().height(64.dp), Arrangement.spacedBy(gap)) {
             val on = talk.state != Talk.State.Idle
-            val go = Modifier.weight(1f).height(52.dp)
-            Push(if (held) "Continue" else "Pause", go, on = on, touches = touches(talk) { talk.state == Talk.State.Held }, act = talk::pause)
-            Push("Stop", go, on = on, act = talk::stop)
+            val small = Modifier.width(64.dp).fillMaxHeight()
+            Push(
+                if (held) "Continue" else "Pause",
+                small,
+                on = on,
+                touches = touches(talk) { talk.state == Talk.State.Held },
+                icon = if (held) Icon.GO_ON else Icon.PAUSE,
+                act = talk::pause,
+            )
+            Push(
+                if (sends) "Send" else "Tap to talk",
+                Modifier.weight(1f).fillMaxHeight(),
+                if (sends) Kind.Main else Kind.Talk,
+                talk.state != Talk.State.Thinking,
+                16.sp,
+                touches(talk) { talk.state != Talk.State.Held || talk.soFar.isEmpty() },
+                act = press,
+            )
+            Push("Stop", small, on = on, icon = Icon.STOP, act = talk::stop)
         }
-        Spacer(Modifier.height(gap))
-        Push(
-            if (sends) "Send" else "Tap to talk",
-            Modifier.fillMaxWidth().height(84.dp),
-            if (sends) Kind.Main else Kind.Talk,
-            talk.state != Talk.State.Thinking,
-            18.sp,
-            touches(talk) { talk.state != Talk.State.Held || talk.soFar.isEmpty() },
-            act = press,
-        )
         Spacer(Modifier.height(6.dp))
     }
 }
@@ -155,7 +160,7 @@ private fun New(on: Boolean, begin: () -> Unit) {
         sure = false
     }
     val says = if (sure) "Tap again to begin a new conversation" else "New conversation"
-    Push(if (sure) "Sure?" else "New", Modifier.width(104.dp).height(36.dp), size = 11.sp, on = on, says = says) {
+    Push(if (sure) "Sure?" else "New", Modifier.width(72.dp).height(40.dp), size = 11.sp, on = on, says = says) {
         if (sure) begin()
         sure = !sure
     }
@@ -189,7 +194,18 @@ private fun Conversation(turns: List<Turn>, modifier: Modifier) {
     LaunchedEffect(last, last?.answer, last?.over, list.layoutInfo.viewportSize) {
         if (follows && turns.isNotEmpty()) list.scrollToItem(turns.lastIndex, Int.MAX_VALUE)
     }
-    SelectionContainer(modifier) {
+    // How much is out of sight below (only the last one's end is known; before that it's enough to say "more").
+    val below = {
+        val at = list.layoutInfo
+        val end = at.visibleItemsInfo.lastOrNull()
+        when {
+            end == null || !list.canScrollForward -> 0f
+            end.index < at.totalItemsCount - 1 -> Float.MAX_VALUE
+            else -> (end.offset + end.size + at.afterContentPadding - at.viewportEndOffset).toFloat()
+        }
+    }
+    val above = { if (list.firstVisibleItemIndex > 0) Float.MAX_VALUE else list.firstVisibleItemScrollOffset.toFloat() }
+    SelectionContainer(modifier.fading(above, below)) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             items(turns) {
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
@@ -203,7 +219,7 @@ private fun Conversation(turns: List<Turn>, modifier: Modifier) {
 
 /** What's being said shows here, and here they can type instead. It keeps its size: two lines. */
 @Composable
-private fun Field(said: String?, typed: String, change: (String) -> Unit, send: () -> Unit) {
+private fun Field(said: String?, typed: String, modifier: Modifier, change: (String) -> Unit, send: () -> Unit) {
     val look = LocalLook.current
     var focused by remember { mutableStateOf(false) }
     val shape = if (focused) look.fieldTyping else look.field
@@ -213,7 +229,7 @@ private fun Field(said: String?, typed: String, change: (String) -> Unit, send: 
     BasicTextField(
         typed,
         change,
-        Modifier.fillMaxWidth().height(tall).onFocusChanged { focused = it.isFocused }.drawn(shape, look),
+        modifier.height(tall).onFocusChanged { focused = it.isFocused }.drawn(shape, look),
         textStyle = text,
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
         keyboardActions = KeyboardActions(onSend = { send() }),
@@ -239,14 +255,15 @@ private fun Permission(ask: Ask, allow: (Ask) -> Unit, deny: () -> Unit) {
     val look = LocalLook.current
     // Not for a finger that was on its way to something else.
     val meant = { answer: () -> Unit -> if (SystemClock.elapsedRealtime() - ask.since > 700) answer() }
-    Column(Modifier.fillMaxSize().drawn(look.card, look).padding(16.dp), Arrangement.spacedBy(10.dp)) {
+    // (Up from the field, which is nearer to the text than a shadow is long.)
+    Column(Modifier.fillMaxSize().padding(bottom = 10.dp).drawn(look.card, look).padding(16.dp), Arrangement.spacedBy(10.dp)) {
         Words("May I ${ask.action}?", size = 17.sp, bold = true, most = 2)
         // (Another one's text begins at its top.)
         val scroll = remember(ask) { ScrollState(0) }
         // What's below the edge may be the part that matters. (Before it's laid out, its length is unknown.)
         var read by remember(ask) { mutableStateOf(false) }
         if (scroll.maxValue != Int.MAX_VALUE && !scroll.canScrollForward) SideEffect { read = true }
-        Words(ask.detail, Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), 14.sp)
+        Words(ask.detail, Modifier.weight(1f).fillMaxWidth().fading(scroll).verticalScroll(scroll), 14.sp)
         val more = if (!ask.whole) "That isn't all of it. You can allow it on your computer." else if (!read) "There's more: scroll down to allow it." else ""
         Words(more, Modifier.fillMaxWidth(), 12.sp, look.accentText, most = 1)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(LocalLook.current.gap.dp)) {

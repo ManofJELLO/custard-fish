@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.fsc_phone.Style
@@ -52,8 +51,9 @@ fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, back: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         // What a voice did wrong, in a place of its own: nothing moves for it.
         Words(talk.problem, Modifier.fillMaxWidth().padding(horizontal = 20.dp), 12.sp, look.accentText, most = 1)
+        val scroll = rememberScrollState()
         Column(
-            Modifier.weight(1f).fillMaxWidth().clipToBounds().verticalScroll(rememberScrollState()).padding(20.dp),
+            Modifier.weight(1f).fillMaxWidth().fading(scroll).verticalScroll(scroll).padding(20.dp),
             Arrangement.spacedBy(look.gapCards.dp),
         ) {
             Card("Your computer") {

@@ -1103,6 +1103,9 @@ impl Controller {
                     self.set_claude(Phase::Working);
                 }
                 if let Some(cur) = self.st.current.as_mut() {
+                    if let Some(q) = cur.phone.as_ref().filter(|_| !self.st.stopping) {
+                        q.works();
+                    }
                     cur.looks |= asides::names_screen_tool(&name);
                 }
                 if let Some(reply) = self.st.current.as_ref().map(|c| c.reply) {

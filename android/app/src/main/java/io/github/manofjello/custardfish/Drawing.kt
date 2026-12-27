@@ -4,6 +4,7 @@ import android.graphics.Paint
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.clickable
@@ -31,13 +32,18 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -166,6 +172,8 @@ fun Push(
     size: TextUnit = 13.sp,
     touches: MutableInteractionSource? = null,
     says: String = text,
+    /** Drawn in place of the words: one of the font's. */
+    icon: String? = null,
     act: () -> Unit,
 ) {
     val look = LocalLook.current
@@ -179,8 +187,43 @@ fun Push(
     Box(
         modifier.clickable(source, null, on, says, Role.Button, onClick = act).drawn(shape, look),
         Alignment.Center,
-    ) { Label(text, shape.text, size, Modifier.offset(shape.shift.dp, shape.shift.dp).padding(horizontal = 12.dp)) }
+    ) {
+        val at = Modifier.offset(shape.shift.dp, shape.shift.dp)
+        if (icon != null) BasicText(icon, at.clearAndSetSemantics { contentDescription = says }, style(24.sp, shape.text))
+        else Label(text, shape.text, size, at.padding(horizontal = 8.dp))
+    }
 }
+
+/** Icons of the 0xProto Nerd Font, the popup's too. */
+object Icon {
+    const val SETTINGS = "\uDB81\uDC93"
+    const val PAUSE = "\uDB80\uDFE4"
+    const val GO_ON = "\uDB81\uDC0A"
+    const val STOP = "\uDB81\uDCDB"
+    const val SEND = "\uDB81\uDC8A"
+}
+
+/**
+ * What scrolls fades out at the edges it goes on beyond, over `SOFT`: `above`
+ * and `below` say how much of it is out of sight there, in pixels. At its
+ * end nothing fades.
+ */
+fun Modifier.fading(above: () -> Float, below: () -> Float) = graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+    drawContent()
+    val soft = minOf(SOFT.toPx(), size.height / 3)
+    val top = (above() / soft).coerceIn(0f, 1f)
+    val bottom = (below() / soft).coerceIn(0f, 1f)
+    val seen = { hidden: Float -> Color.Black.copy(alpha = 1 - hidden) }
+    if (top > 0) drawRect(Brush.verticalGradient(listOf(seen(top), Color.Black), 0f, soft), size = Size(size.width, soft), blendMode = BlendMode.DstIn)
+    if (bottom > 0) {
+        val at = size.height - soft
+        drawRect(Brush.verticalGradient(listOf(Color.Black, seen(bottom)), at, size.height), Offset(0f, at), Size(size.width, soft), blendMode = BlendMode.DstIn)
+    }
+}
+
+fun Modifier.fading(scroll: ScrollState) = fading({ scroll.value.toFloat() }, { (scroll.maxValue - scroll.value).toFloat() })
+
+private val SOFT = 36.dp
 
 /** The popup's lettering: dots, the unlit ones faint. As wide as `room` letters. */
 @Composable

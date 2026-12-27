@@ -37,8 +37,11 @@ change there reaches the phone with the next build.
 - Between two things that stand out there's `gap` (cards: `gap_cards`), wide enough that no
   shadow gets to its neighbour: a test works that out from the shadows. Buttons in the three
   styles have HyprCustard's corners (8); pills are the original's.
+- What scrolls fades out where it goes on (`fading`), and doesn't at its end.
+- The text has the room: the three controls are one row, and problems and hints show where
+  it otherwise says which computer it is.
 - Nothing moves by itself. The conversation follows new text only while it's at its end; the
-  permission card covers it, and the line for problems has its room at all times.
+  permission card covers it, and what shows and hides has its room at all times.
 
 ## The conversation, and a locked phone
 
@@ -49,6 +52,11 @@ last, and neither the settings nor **New** can be used.
 
 A question that couldn't reach the computer goes back to where it was typed or said, and
 **Send** asks it again.
+
+Before an agent looks something up it says so, and that has to be heard then, not with the
+answer. Voices speak a sentence once something follows it, and nothing does while the agent
+is at work: so fscd sends the break between the two parts as the tool starts
+(`Question::works`). Meanwhile the app says "Thinking" again.
 
 ## Connecting
 
@@ -103,7 +111,9 @@ io.github.manofjello.custardfish/.Trial` (`src/debug/AndroidManifest.xml`), with
 - `--ez quiet true`: everything without a sound. `--ez unlocked true`: shows what an unlocked
   phone does. It can allow nothing more by that.
 
-How long each part took is kept in `files/times.txt`.
+How long each part took is kept in `files/times.txt`. `android/build.sh -Pbeside
+assembleDebug` makes a second app (`….custardfish.beside/io.github.manofjello.custardfish.Trial`)
+with pairing and settings of its own, so that tests leave the one in use alone.
 
 ## When the connection breaks
 

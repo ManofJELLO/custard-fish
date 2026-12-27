@@ -24,6 +24,9 @@ const VOICE_KEPT: Duration = Duration::from_secs(10 * 60);
 /// What an unanswered question ends with, should the phone show it.
 const DROPPED: &str = "it was stopped on your computer.";
 
+/// Between what an agent says before it does something and after.
+const BREAK: &str = "\n\n";
+
 /// The way to the phones.
 pub trait Line: Send + Sync {
     fn text(&self, id: Id, more: &str);
@@ -42,6 +45,9 @@ struct Open {
     line: Arc<dyn Line>,
     /// Not spoken: they read the answer.
     typed: bool,
+    /// There's some of the answer, and a break was put after what there is.
+    begun: AtomicBool,
+    broken: AtomicBool,
     over: AtomicBool,
 }
 
@@ -55,7 +61,7 @@ impl Drop for Open {
 
 impl Question {
     pub fn new(id: Id, line: Arc<dyn Line>, typed: bool) -> Self {
-        Self(Arc::new(Open { id, line, typed, over: AtomicBool::new(false) }))
+        Self(Arc::new(Open { id, line, typed, begun: AtomicBool::default(), broken: AtomicBool::default(), over: AtomicBool::default() }))
     }
 
     pub fn typed(&self) -> bool {
@@ -67,7 +73,20 @@ impl Question {
     }
 
     pub fn text(&self, more: &str) {
+        // (The agent begins its next part with the same break.)
+        if self.0.broken.swap(false, Ordering::Relaxed) && more == BREAK {
+            return;
+        }
+        self.0.begun.store(true, Ordering::Relaxed);
         self.0.line.text(self.0.id, more);
+    }
+
+    /// The agent is off to do something: what it has said so far is to be
+    /// heard now. A sentence is only spoken once something follows it.
+    pub fn works(&self) {
+        if self.0.begun.load(Ordering::Relaxed) && !self.0.broken.swap(true, Ordering::Relaxed) {
+            self.0.line.text(self.0.id, BREAK);
+        }
     }
 
     pub fn permission(&self, ask: &PermissionAsk) {

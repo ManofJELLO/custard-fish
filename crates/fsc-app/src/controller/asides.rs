@@ -23,6 +23,8 @@ pub(super) struct Aside {
     agent: AgentHandle,
     pub(super) w: Waiting,
     text: String,
+    /// How much of `text` the phone it was asked on has already.
+    told: usize,
     /// It was told to stop; what's left is its end.
     stopped: bool,
     /// The conversation it was part of is over, and has what there was of it.
@@ -144,7 +146,7 @@ impl Controller {
             Some(n) => self.history.set_text(n, &note),
             None => w.note = self.history.append_to_group(w.group, Kind::Note, &note),
         }
-        self.st.asides.push(Aside { id, agent, w, text: String::new(), stopped: false, left: false, looks: false, since: Instant::now() });
+        self.st.asides.push(Aside { id, agent, w, text: String::new(), told: 0, stopped: false, left: false, looks: false, since: Instant::now() });
         self.flash_meta(tr("WORKING ON THIS TOO"));
         self.refresh();
     }
@@ -267,6 +269,15 @@ impl Controller {
             AgentEvent::ToolUse { name } => {
                 // (It may call others along with it.)
                 a.looks |= names_screen_tool(&name);
+                // What it's about to do is to be heard now.
+                if let Some(q) = a.w.phone.as_ref().filter(|_| !a.stopped && !waits(&a.text)) {
+                    let more = a.text[a.told..].trim();
+                    if !more.is_empty() {
+                        q.text(more);
+                        q.works();
+                    }
+                    a.told = a.text.len();
+                }
             }
             AgentEvent::Permission(mut ask) => {
                 ask.id = format!("{ASIDE_ASK}{id}:{}", ask.id);
@@ -364,7 +375,7 @@ impl Controller {
     fn aside_done(&mut self, id: u64, ok: bool, interrupted: bool, error: Option<String>) {
         let Some(i) = self.st.asides.iter().position(|a| a.id == id) else { return };
         // (Its session ends here, as `agent` is dropped.)
-        let Aside { mut w, text, stopped, left, since, .. } = self.st.asides.remove(i);
+        let Aside { mut w, text, told, stopped, left, since, .. } = self.st.asides.remove(i);
         let ids = self.st.asks.iter().map(|a| &a.ask.id).chain(self.st.aside_asks.iter().map(|a| &a.id));
         let open: Vec<String> = ids.filter(|a| self.aside_of(a) == Some(id)).cloned().collect();
         self.st.aside_asks.retain(|a| !open.contains(&a.id));
@@ -372,6 +383,7 @@ impl Controller {
         for ask in open {
             next |= self.close_ask(&ask, &format!("— {}", tr("NOT ANSWERED")));
         }
+        let more = text[told..].trim();
         let text = text.trim();
         let stopped = stopped || interrupted;
         if left {
@@ -390,7 +402,9 @@ impl Controller {
             eprintln!("fsc: the question asked meanwhile was {} after {:.1}s", if ok && !stopped { "answered" } else { "ended" }, since.elapsed().as_secs_f32());
             let reply = self.show_aside(&w, text, stopped, &error);
             if let Some(q) = &w.phone {
-                q.text(text);
+                if !more.is_empty() {
+                    q.text(more);
+                }
                 q.done(if stopped { Some("it was stopped.".into()) } else { error });
             }
             // The conversation goes on from here.

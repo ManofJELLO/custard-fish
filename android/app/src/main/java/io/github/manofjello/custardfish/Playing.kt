@@ -5,11 +5,12 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import uniffi.fsc_phone.Bars
 
 /** Plays an answer in the computer's voice as its sound arrives (48 kHz, mono, 16 bits). */
-class Playing(private val context: Context, private val bars: Bars, private val began: () -> Unit, private val done: () -> Unit) {
+class Playing(private val context: Context, private val bars: Bars, private val began: () -> Unit, private val lull: (Boolean) -> Unit, private val done: () -> Unit) {
     // Called on the main thread; the players work on their own.
     private val main = context.mainExecutor
     private var now: Player? = null
@@ -71,7 +72,10 @@ class Playing(private val context: Context, private val bars: Bars, private val 
         private fun play() {
             var frames = 0
             while (!dropped) {
-                val some = sound.take()
+                val some = sound.poll(Speaking.LULL, TimeUnit.MILLISECONDS) ?: run {
+                    main.execute { if (now === this) lull(true) }
+                    sound.take().also { main.execute { if (now === this) lull(false) } }
+                }
                 if (dropped) return
                 if (some.isEmpty()) break
                 wait { paused }

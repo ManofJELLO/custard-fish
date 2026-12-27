@@ -1845,6 +1845,36 @@ fn a_phone_answers_its_own_permission_questions() {
 }
 
 #[test]
+fn a_phone_hears_what_is_about_to_be_done_before_it_is() {
+    let tool = || AgentEvent::ToolUse { name: "WebSearch".into() };
+    let (mut r, line) = with_phone(|_| {});
+    r.phone_asks(1, "Will it rain?", false);
+    r.agent(tool());
+    assert!(line.took().is_empty(), "nothing's been said yet");
+    r.agent(AgentEvent::TextDelta("Let me check the forecast.".into()));
+    r.agent(tool());
+    r.agent(tool());
+    assert_eq!(line.took(), ["1 text Let me check the forecast.", "1 text \n\n"]);
+    // (The agent's own break isn't another.)
+    r.agent(AgentEvent::TextDelta("\n\n".into()));
+    r.agent(AgentEvent::TextDelta("No.".into()));
+    r.agent(AgentEvent::TextDelta("\n\n".into()));
+    r.agent(done(false));
+    assert_eq!(line.took(), ["1 text No.", "1 text \n\n", "1 done"]);
+    // The same beside longer work.
+    let (mut r, mut beside) = at_work_beside(1);
+    let line = std::sync::Arc::new(Noted::default());
+    r.c.line = Some(line.clone());
+    r.phone_asks(2, "Will it rain?", false);
+    beside();
+    r.with(|c| c.aside_event(1, AgentEvent::TextDelta("Let me check.".into())));
+    r.with(|c| c.aside_event(1, tool()));
+    assert_eq!(line.took(), ["2 text Let me check.", "2 text \n\n"]);
+    aside(&mut r, 1, "\n\nNo.");
+    assert_eq!(line.took(), ["2 text No.", "2 done"]);
+}
+
+#[test]
 fn a_phone_is_answered_beside_longer_work() {
     let (mut r, mut beside) = at_work_beside(2);
     let line = std::sync::Arc::new(Noted::default());
