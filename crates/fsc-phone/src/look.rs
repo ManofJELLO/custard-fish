@@ -56,8 +56,11 @@ pub struct Look {
     pub accent_text: u32,
     /// Labels on buttons.
     pub bold: bool,
-    /// How far a shadow reaches past the shape that casts it.
-    pub reach: f32,
+    /// Between two things that stand out: neither's shadow gets to the other.
+    /// The same in every style, so that a change of style moves nothing.
+    pub gap: f32,
+    /// The same between cards, whose shadows are longer.
+    pub gap_cards: f32,
     pub card: Shape,
     /// What the visualiser sits in.
     pub well: Shape,
@@ -99,7 +102,11 @@ const WHITE: Rgb = Rgb(1.0, 1.0, 1.0);
 const TINT: f64 = 0.72;
 const PILL: f32 = 99.0;
 const RADIUS: f32 = 12.0;
+/// HyprCustard's buttons and fields. (Only its smallest buttons, in a line
+/// of text, are pills.)
 const RADIUS_SMALL: f32 = 8.0;
+const GAP: f32 = 22.0;
+const GAP_CARDS: f32 = 26.0;
 
 /// The look in `style`. `accent`: another than the app's own red. (Its
 /// highest eight bits don't count.)
@@ -198,7 +205,8 @@ fn original(p: &Paints) -> Look {
         accent: red,
         accent_text: argb(p.readable(p.bg), 1.0),
         bold: false,
-        reach: 0.0,
+        gap: GAP,
+        gap_cards: GAP_CARDS,
         card: line(p.fg(0.03), p.fg(0.14), text, 20.0),
         well: plain(0, text, 0.0),
         field: line(p.fg(0.04), p.fg(0.22), text, 24.0),
@@ -252,7 +260,8 @@ fn brutal(p: &Paints) -> Look {
         accent: argb(p.accent.pop(p.of(spec::BRUTAL_POP_TEXT_LUMINANCE)), 1.0),
         accent_text: argb(p.readable(ground), 1.0),
         bold: true,
-        reach: spec::BRUTAL_SHADOW as f32,
+        gap: GAP,
+        gap_cards: GAP_CARDS,
         card: shape(face, text, spec::BRUTAL_INK_WIDTH, spec::BRUTAL_SHADOW),
         well: shape(well, text, spec::BRUTAL_INK_WIDTH, spec::BRUTAL_SHADOW),
         field_typing: Shape { edge: argb(p.accent.pop(spec::BRUTAL_POP_FILL_LUMINANCE), 1.0), ..field.clone() },
@@ -315,8 +324,8 @@ fn soft(p: &Paints, glass: bool) -> Look {
     let ring = |s: Shape| Shape { edge: argb(p.accent, 0.7), edge_width: 1.5, ..s };
     let (small, large) = (RADIUS_SMALL, RADIUS);
     let off = |s: Shape| Shape { text: p.fg(0.3), dark: s.dark & 0xff_ffff | s.dark >> 26 << 24, light: s.light & 0xff_ffff | s.light >> 26 << 24, ..s };
-    let button = raised(spec::DEPTH_SMALL, PILL, p.fg(0.85));
-    let talk = raised(spec::DEPTH_NORMAL, 24.0, text);
+    let button = raised(spec::DEPTH_SMALL, small, p.fg(0.85));
+    let talk = raised(spec::DEPTH_NORMAL, large, text);
     let track = |on: bool| {
         let s = sunk(if on { argb(p.accent, 0.45) } else { well }, PILL, 0);
         Shape { offset: s.offset * 0.6, blur: s.blur * 0.6, ..s }
@@ -330,22 +339,23 @@ fn soft(p: &Paints, glass: bool) -> Look {
         accent: argb(p.accent, 1.0),
         accent_text: accent,
         bold: false,
-        reach: (spec::DEPTH_NORMAL * (1.0 + 2.0 * if glass { spec::ACRYLIC_DROP_BLUR } else { spec::NEU_RAISED_BLUR })) as f32,
+        gap: GAP,
+        gap_cards: GAP_CARDS,
         card: raised(spec::DEPTH_NORMAL, large, text),
         well: hollow(large),
         field: hollow(small),
         field_typing: ring(hollow(small)),
-        button_down: sunk(well, PILL, text),
+        button_down: sunk(well, small, text),
         button_off: off(button.clone()),
         button,
-        talk_down: sunk(well, 24.0, text),
+        talk_down: sunk(well, large, text),
         talk_off: off(talk.clone()),
         main: Shape { text: accent, ..talk.clone() },
-        main_down: sunk(well, 24.0, accent),
+        main_down: sunk(well, large, accent),
         main_off: off(talk.clone()),
         talk,
         // A sheet lifted above the others in acrylic; pressed in otherwise.
-        chosen: Shape { text: accent, ..if glass { raised(spec::DEPTH_NORMAL, PILL, 0) } else { sunk(well, PILL, 0) } },
+        chosen: Shape { text: accent, ..if glass { raised(spec::DEPTH_NORMAL, small, 0) } else { sunk(well, small, 0) } },
         track_on: track(true),
         track_off: track(false),
         knob_on: Shape { fill: argb(p.accent, 1.0), ..raised(2.0, PILL, 0) },
@@ -384,6 +394,32 @@ mod tests {
     use super::*;
 
     const STYLES: [Style; 4] = [Style::Original, Style::Neumorphic, Style::Neubrutalism, Style::Acrylic];
+
+    /// How far a shape's shadows can be seen, above it and below it.
+    fn reach(s: &Shape) -> (f32, f32) {
+        // (Where a blurred edge has faded to a twentieth.)
+        let faded = 1.65 * s.blur;
+        let up = if !s.soft || s.sunk { 0.0 } else if s.glass { faded - s.offset } else { faded + s.offset };
+        (up, if !s.soft { s.drop } else if s.sunk { 0.0 } else { faded + s.offset })
+    }
+
+    #[test]
+    fn shadows_dont_run_into_each_other() {
+        for style in STYLES {
+            for dark in [true, false] {
+                let l = look(style, dark, None);
+                let smaller = [&l.button, &l.chosen, &l.field];
+                let all = smaller.iter().copied().chain([&l.talk, &l.main, &l.card, &l.well]);
+                for a in all {
+                    for b in smaller {
+                        let between = (reach(a).1 + reach(b).0).min(reach(b).1 + reach(a).0);
+                        assert!(between <= l.gap, "{style:?}: {between}");
+                    }
+                }
+                assert!(reach(&l.card).0 + reach(&l.card).1 <= l.gap_cards, "{style:?}");
+            }
+        }
+    }
 
     #[test]
     fn everything_can_be_read() {

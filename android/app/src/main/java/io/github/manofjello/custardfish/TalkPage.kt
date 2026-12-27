@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Unit, scan: () -> Unit, settings: () -> Unit) {
     val look = LocalLook.current
+    val gap = look.gap.dp
     var typed by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     // The keyboard needs the room; it's there because they tapped the field.
@@ -74,19 +75,19 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
             Spacer(Modifier.weight(1f))
             Push("Settings", Modifier.width(104.dp).height(36.dp), size = 11.sp, on = !locked, act = settings)
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(gap - 4.dp))
         Row(Modifier.fillMaxWidth().height(36.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Words(where(talk), Modifier.weight(1f), 12.sp, look.dim, most = 1)
             New(!locked && talk.turns.isNotEmpty(), talk::beginNew)
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(gap))
         if (!talk.paired) return@Column Unpaired(scan)
         if (!typing) {
             val well = if (look.well.fill == 0u) 0.dp else 10.dp
             Box(Modifier.fillMaxWidth().height(96.dp).drawn(look.well, look).padding(well)) {
                 Visualiser(talk.bars, talk.doing, Modifier.fillMaxSize())
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(gap))
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // Whoever holds a locked phone sees only what was asked on it last.
@@ -96,13 +97,13 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
             // Over the conversation, where there's nothing to tap: nothing moves for it.
             ask?.let { Permission(it, allow) { talk.answer(it, false) } }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
         val wrong = talk.problem.isNotEmpty()
         val polite = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
         Words(talk.hint, polite, 13.sp, if (wrong) look.accentText else look.dim, most = 2, least = 2)
         Spacer(Modifier.height(4.dp))
         Field(if (talk.hears || talk.state == Talk.State.Held) talk.soFar else null, typed, { typed = it }, send)
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(gap))
         if (typing) {
             Push("Send", Modifier.fillMaxWidth().height(52.dp), Kind.Main, typed.isNotBlank(), 15.sp, act = send)
             return@Column
@@ -110,13 +111,13 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
         // Always the same three in the same places.
         val held = talk.hushed || talk.state == Talk.State.Held
         val sends = talk.hears || talk.state == Talk.State.Held && talk.soFar.isNotEmpty()
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(LocalLook.current.gap.dp)) {
             val on = talk.state != Talk.State.Idle
             val go = Modifier.weight(1f).height(52.dp)
             Push(if (held) "Continue" else "Pause", go, on = on, touches = touches(talk) { talk.state == Talk.State.Held }, act = talk::pause)
             Push("Stop", go, on = on, act = talk::stop)
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(gap))
         Push(
             if (sends) "Send" else "Tap to talk",
             Modifier.fillMaxWidth().height(84.dp),
@@ -248,7 +249,7 @@ private fun Permission(ask: Ask, allow: (Ask) -> Unit, deny: () -> Unit) {
         Words(ask.detail, Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), 14.sp)
         val more = if (!ask.whole) "That isn't all of it. You can allow it on your computer." else if (!read) "There's more: scroll down to allow it." else ""
         Words(more, Modifier.fillMaxWidth(), 12.sp, look.accentText, most = 1)
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(LocalLook.current.gap.dp)) {
             Push("Deny", Modifier.weight(1f).height(52.dp)) { meant(deny) }
             Push("Allow once", Modifier.weight(1f).height(52.dp), Kind.Main, ask.whole && read) { meant { allow(ask) } }
         }

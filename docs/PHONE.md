@@ -34,6 +34,9 @@ change there reaches the phone with the next build.
   frames through itself: it's translucent from `onCreate` on. While the phone can't blur
   (it's saving its battery) the ground is nearly opaque.
 - The bars are the popup's (`viz.rs`), of the real sound, at both ends.
+- Between two things that stand out there's `gap` (cards: `gap_cards`), wide enough that no
+  shadow gets to its neighbour: a test works that out from the shadows. Buttons in the three
+  styles have HyprCustard's corners (8); pills are the original's.
 - Nothing moves by itself. The conversation follows new text only while it's at its end; the
   permission card covers it, and the line for problems has its room at all times.
 

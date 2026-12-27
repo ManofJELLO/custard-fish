@@ -59,7 +59,7 @@ fun ScanPage(back: () -> Unit, found: (String) -> Unit) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { may = it }
     LaunchedEffect(Unit) { if (!may) ask.launch(Manifest.permission.CAMERA) }
     var wrong by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(20.dp)) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(look.gap.dp)) {
         Header("SCAN", back)
         Words("On the computer, right-click Custard Fish's icon and choose “Connect a phone…”. Then point this phone at the code.", size = 14.sp, color = look.dim)
         Box(Modifier.fillMaxWidth().aspectRatio(1f).drawn(look.card, look).padding(12.dp), Alignment.Center) {
