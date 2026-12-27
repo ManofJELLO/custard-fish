@@ -352,8 +352,10 @@ impl ByWord {
         }
         for (n, (said, _)) in words.iter().enumerate().take(self.words + 2) {
             let w = heard(said, &self.first);
-            // "PC" is Korean's "피시".
-            let w = if said == "pc" && !words[0].0.is_ascii() { self.last.clone() } else { w };
+            // "PC" is Korean's "피시", after more like "커스터드" than "커스텀"
+            // (custom).
+            let pc = said == "pc" && !words[0].0.is_ascii() && levenshtein(&joined, &self.first) <= self.first.len() * 2 / 7;
+            let w = if pc { self.last.clone() } else { w };
             if let Some(start) = w.strip_suffix(&self.last).filter(|start| n > 0 || !start.is_empty()) {
                 joined.push_str(start);
                 // Run together ("Costerfish", "Кастер Тфиш") it must start as
