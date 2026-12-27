@@ -85,7 +85,8 @@ impl Backend for ClaudeCli {
         let mut conn = start(&self.cfg, self.screen.as_ref(), home, prompt)?;
         // Ask for the models this account can use; until the answer comes
         // the menu shows the usual three.
-        if let Err(e) = conn.control_as(INIT_ID, json!({ "subtype": "initialize" })).await {
+        conn.holds = super::EARLY.load(std::sync::atomic::Ordering::Relaxed);
+        if let Err(e) = conn.control_as(INIT_ID, initialize(conn.holds)).await {
             eprintln!("fsc: could not ask claude for its models: {e}");
         }
         let fallback = choices(&conn.model, &conn.mode, None);
@@ -98,6 +99,31 @@ impl Backend for ClaudeCli {
             Setting::Mode => self.cfg.permission_mode = value.into(),
         }
     }
+}
+
+/// `holds`: have it ask us before every tool, even an allowed one, whether it
+/// may go ahead now (see `Conn::hold`). When we say it may, the usual rules
+/// apply. (Should no answer come in time, it goes ahead: an early question
+/// is long over by then.)
+fn initialize(holds: bool) -> Value {
+    let mut request = json!({ "subtype": "initialize" });
+    if holds {
+        request["hooks"] = json!({ "PreToolUse": [{ "matcher": null, "hookCallbackIds": ["fsc_hold"], "timeout": 3600 }] });
+    }
+    request
+}
+
+/// The hook's question in `line`, if it is one: its request id.
+fn hook_request(line: &str) -> Option<String> {
+    if !line.contains("hook_callback") {
+        return None;
+    }
+    let v: Value = serde_json::from_str(line).ok()?;
+    (v["type"] == "control_request" && v["request"]["subtype"] == "hook_callback").then(|| v["request_id"].as_str().map(str::to_string))?
+}
+
+fn go_ahead(id: &str) -> Value {
+    json!({ "type": "control_response", "response": { "subtype": "success", "request_id": id, "response": {} } })
 }
 
 /// Request id of our `initialize`, whose answer lists the models.
@@ -247,6 +273,11 @@ pub(crate) struct ClaudeConn {
     setting_requests: Vec<SettingRequest>,
     /// The ids of what was sent with `add` that the CLI hasn't read.
     added: Vec<String>,
+    /// It asks us before every tool (`initialize`); they're to wait; and
+    /// those that do.
+    holds: bool,
+    held: bool,
+    waiting: Vec<String>,
 }
 
 struct SettingRequest {
@@ -323,7 +354,16 @@ impl Conn for ClaudeConn {
         if read_added(&mut self.added, line) {
             return vec![Event::Added];
         }
+        if let Some(id) = hook_request(line) {
+            if self.held { self.waiting.push(id) } else { self.outbox.push(go_ahead(&id)) }
+            return Vec::new();
+        }
         let (event, reply) = parse_line(line, &mut self.pending);
+        if matches!(event, Some(Event::TurnEnd { .. })) {
+            // Whatever waited was given up with the turn.
+            self.held = false;
+            self.waiting.clear();
+        }
         self.outbox.extend(reply);
         event.into_iter().collect()
     }
@@ -361,6 +401,17 @@ impl Conn for ClaudeConn {
             self.control(json!({ "subtype": "cancel_async_message", "message_uuid": id })).await?;
         }
         self.control(json!({ "subtype": "interrupt" })).await.map(drop)
+    }
+
+    fn can_hold(&self) -> bool {
+        self.holds
+    }
+
+    fn hold(&mut self, on: bool) {
+        self.held = on;
+        if !on {
+            self.outbox.extend(self.waiting.drain(..).map(|id| go_ahead(&id)));
+        }
     }
 
     async fn set(&mut self, which: Setting, value: &str) -> Result<Applied, String> {
@@ -509,6 +560,9 @@ fn start(cfg: &ClaudeConfig, screen: Option<&super::ScreenServer>, home: &Path, 
         models: None,
         setting_requests: Vec::new(),
         added: Vec::new(),
+        holds: false,
+        held: false,
+        waiting: Vec::new(),
     })
 }
 
@@ -821,6 +875,17 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_asks_before_it_runs() {
+        assert!(initialize(false).get("hooks").is_none());
+        assert_eq!(initialize(true)["hooks"]["PreToolUse"][0]["hookCallbackIds"][0], "fsc_hold");
+        let line = json!({ "type": "control_request", "request_id": "h1", "request": { "subtype": "hook_callback", "callback_id": "fsc_hold", "input": {} } });
+        assert_eq!(hook_request(&line.to_string()).as_deref(), Some("h1"));
+        // Only talked about.
+        let said = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "hook_callback" }] } });
+        assert_eq!(hook_request(&said.to_string()), None);
+    }
+
+    #[test]
     fn stream_lines_become_events() {
         let mut pending = Vec::new();
         let mut parse = |v: Value| parse_line(&v.to_string(), &mut pending);
@@ -1053,6 +1118,46 @@ mod real {
         agent.end(false);
         let _ = std::fs::remove_dir_all(&home);
         assert_eq!(seen, ["done true false true", "done true true false"]);
+    }
+
+    /// An early question: its command, though allowed, waits until the
+    /// question stands, and never runs if it doesn't.
+    #[tokio::test]
+    #[ignore]
+    async fn real_claude_only_thinks_at_first() {
+        let home = std::env::temp_dir().join(format!("fsc-real-claude-early-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cfg = crate::config::Config {
+            claude: ClaudeConfig { model: "haiku".into(), extra_args: vec!["--allowedTools=Bash".into()], ..Default::default() },
+            agent: crate::config::AgentConfig { memory: Some(false), ..Default::default() },
+            ..Default::default()
+        };
+        AgentHandle::expect_early(true);
+        let agent = AgentHandle::spawn(&cfg, home.clone(), move |e| {
+            let _ = tx.send(e);
+        });
+        let ran = home.join("ran.txt");
+        for stands in [false, true] {
+            agent.ask(super::super::Prompt { text: "Run `date > ran.txt` with the Bash tool, then say just: done.".into(), early: true, ..Default::default() });
+            let wait = std::time::Duration::from_secs(60);
+            let how = loop {
+                match tokio::time::timeout(wait, rx.recv()).await.expect("nothing came").unwrap() {
+                    AgentEvent::ToolRuns { .. } => {
+                        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                        assert!(!ran.exists(), "it ran early");
+                        if stands { agent.stands() } else { agent.interrupt() }
+                    }
+                    AgentEvent::TurnDone { ok, interrupted, .. } => break (ok, interrupted),
+                    AgentEvent::Exited { reason } => panic!("{reason}"),
+                    _ => {}
+                }
+            };
+            assert_eq!(how, (true, !stands));
+            assert_eq!(ran.exists(), stands);
+        }
+        agent.end(false);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// What is said around the tools, and when, for a look at how well the

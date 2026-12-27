@@ -100,7 +100,7 @@ impl Asked {
         let (id, text, voice, heard) = (*id, text.clone(), voice.clone(), self.heard);
         match voice {
             Some(voice) if *only_say => FromPhone::Say { id, text, voice, heard },
-            voice => FromPhone::Ask { id, text, have: self.have, voice, heard },
+            voice => FromPhone::Ask { id, text, have: self.have, voice, heard, early: false },
         }
     }
 

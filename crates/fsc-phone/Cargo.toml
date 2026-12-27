@@ -16,20 +16,25 @@ path = "src/bindgen.rs"
 required-features = ["bindgen"]
 
 [features]
+default = ["phone", "computer"]
+# The phone's end, for the app.
+phone = ["dep:uniffi", "dep:fsc-core"]
+# The computer's end, for fscd.
+computer = []
 # The tool that writes the app's Kotlin (later Swift) side of `phone.rs`.
-bindgen = ["uniffi/cli"]
+bindgen = ["phone", "uniffi/cli"]
 
 [dependencies]
 anyhow.workspace = true
 base64 = "0.23"
-fsc-core.workspace = true
+fsc-core = { workspace = true, optional = true }
 getrandom = "0.4"
 iroh = "1.7"
 opusic-c = "1.6"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-uniffi = "0.33"
+uniffi = { version = "0.33", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"

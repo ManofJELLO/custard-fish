@@ -17,7 +17,9 @@ pub enum FromPhone {
     /// `id`: its own among all this phone ever asked. Asked again after the
     /// connection broke, it goes on where it was: `have` letters (`char`s) of
     /// the answer had come. `voice`: one of the computer's, to say it with;
-    /// `heard` packets of that had come.
+    /// `heard` packets of that had come. `early`: they may not be done
+    /// speaking, so nothing is to come of it but an answer, until `Stands`
+    /// says that this was it. If it wasn't, `Stop` follows, or another `Ask`.
     Ask {
         id: u64,
         text: String,
@@ -27,11 +29,17 @@ pub enum FromPhone {
         voice: Option<String>,
         #[serde(default)]
         heard: usize,
+        #[serde(default)]
+        early: bool,
     },
+    /// The early question `id` was all of it.
+    Stands { id: u64 },
     /// Only say this, to hear what the voice is like. Answered as `Ask` is.
     Say { id: u64, text: String, voice: String, heard: usize },
     /// Stop answering.
     Stop,
+    /// To `Permission`. There's no "always": that's for the computer itself.
+    Answer { ask: String, allow: bool },
     /// Answered with `Pong`, to time the way there and back.
     Ping { id: u64 },
 }
@@ -55,12 +63,20 @@ pub enum FromComputer {
     /// More of the answer as sound, if it was asked for with a voice: Opus
     /// packets (`sound`), in base64. None at all if the voice can't be had.
     Sound { id: u64, packets: Vec<String> },
+    /// The agent may only go on with `id` if the user allows this. `action`:
+    /// what it wants to do ("run a command"); `detail`: exactly what (the
+    /// command). `whole`: that's all of it; if not, it's too long to be shown
+    /// here, and can only be allowed on the computer.
+    Permission { id: u64, ask: String, action: String, detail: String, whole: bool },
+    /// It isn't asked any more: answered, here or there, or given up on.
+    PermissionClosed { ask: String },
     /// That was all of it. `error`: why there's no (more) answer.
     Done { id: u64, error: Option<String> },
     Pong { id: u64 },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "phone", derive(uniffi::Record))]
 pub struct Voice {
     pub id: String,
     pub name: String,
@@ -99,7 +115,7 @@ mod tests {
 
     #[tokio::test]
     async fn messages_read_back() {
-        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0, voice: None, heard: 0 }];
+        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0, voice: None, heard: 0, early: true }];
         let mut wire = Vec::new();
         for m in &said {
             write(&mut wire, m).await.unwrap();
@@ -109,6 +125,13 @@ mod tests {
             assert_eq!(read::<FromPhone>(&mut from).await.unwrap().as_ref(), Some(m));
         }
         assert_eq!(read::<FromPhone>(&mut from).await.unwrap(), None);
+    }
+
+    /// The first app didn't say `early`: what it asks stands.
+    #[tokio::test]
+    async fn an_older_app_is_understood() {
+        let mut from = &b"{\"say\":\"ask\",\"id\":3,\"text\":\"hi\"}\n"[..];
+        assert!(matches!(read::<FromPhone>(&mut from).await.unwrap(), Some(FromPhone::Ask { id: 3, early: false, .. })));
     }
 
     #[tokio::test]

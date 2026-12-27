@@ -1,15 +1,21 @@
 //! The link between the phone app and the computer: what they say to each
-//! other (`message`), the code that pairs them (`code`), and the phone's end
-//! of the connection (`phone`), which the app calls from Kotlin.
+//! other (`message`), the code that pairs them (`code`), the computer's end of
+//! the connection (`computer`), which fscd runs, and the phone's (`phone`),
+//! which the app calls from Kotlin.
 //!
 //! The connection is iroh's: QUIC, encrypted, and dialled by the computer's
 //! public key, so it needs no address, open port or VPN. It goes directly
 //! where it can, otherwise through a relay, which can't read it.
 
 pub mod code;
+#[cfg(feature = "computer")]
+pub mod computer;
+#[cfg(feature = "phone")]
 mod link;
 pub mod message;
+#[cfg(feature = "phone")]
 pub mod phone;
+#[cfg(feature = "phone")]
 pub mod quiet;
 pub mod sound;
 
@@ -17,6 +23,7 @@ pub mod sound;
 /// one can't connect.
 pub const ALPN: &[u8] = b"custard-fish/phone/0";
 
+#[cfg(feature = "phone")]
 uniffi::setup_scaffolding!();
 
 /// Hands iroh the app's context, for the phone's DNS servers. Called once,

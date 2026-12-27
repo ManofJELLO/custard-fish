@@ -168,11 +168,15 @@ pub struct Image {
 pub struct Prompt {
     pub text: String,
     pub images: Vec<Image>,
+    /// They may not be done asking (a phone sends a question early): the
+    /// agent may only think about it until `AgentHandle::stands`. One that
+    /// can't be kept from using its tools isn't asked before that.
+    pub early: bool,
 }
 
 impl From<String> for Prompt {
     fn from(text: String) -> Self {
-        Self { text, images: Vec::new() }
+        Self { text, ..Default::default() }
     }
 }
 
@@ -245,6 +249,8 @@ enum Req {
     /// Add to what the agent is doing (`AgentKind::takes_more`).
     Add(Prompt),
     Interrupt,
+    /// The early prompt was all of it.
+    Stands,
     Answer { id: String, answer: Answer },
     /// End this session and start a fresh one. `save`: update long-term
     /// memory from it first. `last`: the app is quitting, so don't start one.
@@ -282,9 +288,10 @@ impl AgentHandle {
     pub fn stand_in() -> (Self, impl FnMut() -> Vec<String>) {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let name = |r| match r {
-            Req::Ask(p) => format!("ask {}", p.text),
+            Req::Ask(p) => format!("ask {}{}", if p.early { "early " } else { "" }, p.text),
             Req::Add(p) => format!("add {}", p.text),
             Req::Interrupt => "interrupt".into(),
+            Req::Stands => "stands".into(),
             Req::Answer { id, answer } => format!("{id} {answer:?}"),
             Req::Rotate { .. } => "rotate".into(),
             Req::AlsoSaid(text) => format!("also said {text}"),
@@ -315,6 +322,17 @@ impl AgentHandle {
 
     pub fn interrupt(&self) {
         let _ = self.tx.send(Req::Interrupt);
+    }
+
+    /// The `early` prompt asked last was all of it: the agent may act on it.
+    pub fn stands(&self) {
+        let _ = self.tx.send(Req::Stands);
+    }
+
+    /// Whether sessions from now on are to be ready for `early` prompts.
+    /// Where they aren't, those wait for `stands` as a whole.
+    pub fn expect_early(on: bool) {
+        EARLY.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Answer an `AgentEvent::Permission` question.
@@ -360,6 +378,9 @@ impl AgentHandle {
 /// See `AgentHandle::set_language`. Kept here, not per session, so it
 /// carries over agent switches.
 static LANGUAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// See `AgentHandle::expect_early`.
+static EARLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What a backend makes of the agent's output.
 #[derive(Debug)]
@@ -434,6 +455,13 @@ pub(crate) trait Conn: Send {
     fn add(&mut self, _text: &str, _images: &[Image]) -> impl Future<Output = std::io::Result<bool>> + Send {
         async { Ok(false) }
     }
+    /// Whether this session's tools can be made to wait (`hold`).
+    fn can_hold(&self) -> bool {
+        false
+    }
+    /// From now on no tool runs, not even an allowed one, until this is
+    /// turned off (queued, like an answer) or the turn ends.
+    fn hold(&mut self, _on: bool) {}
     /// Ask the agent to stop the current turn, and to forget what was added
     /// that it hasn't read. It still ends with `TurnEnd`.
     fn interrupt(&mut self) -> impl Future<Output = std::io::Result<()>> + Send;
@@ -614,6 +642,8 @@ struct Session<B: Backend, F> {
     also_said: String,
     /// Prompts that arrived while the memory update was running.
     queued: VecDeque<Prompt>,
+    /// An early prompt that isn't asked until it stands.
+    kept: Option<Prompt>,
     /// The app is quitting: sessions that end aren't replaced.
     closing: bool,
     /// Why the agent last failed to start, and when.
@@ -704,6 +734,11 @@ impl<B: Backend, F: Fn(AgentEvent)> Session<B, F> {
             (self.emit)(AgentEvent::TurnDone { ok: false, interrupted: false, error: Some(error) });
             return;
         };
+        if prompt.early && !c.can_hold() {
+            self.kept = Some(prompt.clone());
+            return;
+        }
+        c.hold(prompt.early);
         if let Err(e) = c.prompt(&prompt.text, &prompt.images).await {
             (self.emit)(AgentEvent::TurnDone { ok: false, interrupted: false, error: Some(e.to_string()) });
             self.conn = None;
@@ -711,6 +746,26 @@ impl<B: Backend, F: Fn(AgentEvent)> Session<B, F> {
         }
         self.dirty = true;
         self.turn = Turn { active: true, ..Default::default() };
+    }
+
+    /// The early prompt stands: ask it, or let its tools run.
+    async fn stands(&mut self) {
+        self.queued.iter_mut().for_each(|p| p.early = false);
+        if let Some(prompt) = self.kept.take() {
+            return self.ask(&Prompt { early: false, ..prompt }).await;
+        }
+        if let Some(c) = self.conn.as_mut() {
+            c.hold(false);
+            c.flush().await;
+        }
+    }
+
+    /// An early prompt that was never asked is dropped, as if it had been
+    /// stopped.
+    fn drop_kept(&mut self) {
+        if self.kept.take().is_some() {
+            (self.emit)(AgentEvent::TurnDone { ok: true, interrupted: true, error: None });
+        }
     }
 
     /// Send something more for the turn under way. If that has just ended
@@ -780,7 +835,10 @@ impl<B: Backend, F: Fn(AgentEvent)> Session<B, F> {
     async fn begin_save(&mut self) -> bool {
         let prompt = memory::update_prompt(&memory::load(&self.files), &self.also_said);
         let sent = match self.conn.as_mut() {
-            Some(c) => c.prompt(&prompt, &[]).await,
+            Some(c) => {
+                c.hold(false);
+                c.prompt(&prompt, &[]).await
+            }
             None => Err(std::io::Error::other("the agent is not running")),
         };
         match sent {
@@ -883,6 +941,8 @@ impl<B: Backend, F: Fn(AgentEvent)> Session<B, F> {
                     c.flush().await;
                 }
             }
+            Req::Stands => self.stands().await,
+            Req::Interrupt if self.kept.is_some() => self.drop_kept(),
             Req::Interrupt => {
                 if self.turn.active && self.turn.internal {
                     // The save carries on; the prompts waiting behind it don't.
@@ -906,6 +966,7 @@ impl<B: Backend, F: Fn(AgentEvent)> Session<B, F> {
             }
             Req::Rotate { save, last } => {
                 self.closing |= last;
+                self.drop_kept();
                 if self.turn.active && self.turn.internal {
                     // Already rotating: the new session follows the save.
                     // Prompts queued for it belonged to the conversation
@@ -945,6 +1006,7 @@ impl<B: Backend, F: Fn(AgentEvent)> Session<B, F> {
                 eprintln!("fsc: new agent session");
             }
             Req::Forget => {
+                self.drop_kept();
                 if let Err(e) = memory::forget(&self.files) {
                     eprintln!("fsc: could not delete memory: {e}");
                 }
@@ -1089,6 +1151,7 @@ where
         dirty: false,
         also_said: String::new(),
         queued,
+        kept: None,
         closing: false,
         start_error: None,
         start_failed: None,

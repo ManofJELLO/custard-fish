@@ -259,7 +259,7 @@ async fn serve(incoming: Incoming, secret: String, answers: &Answers) -> Result<
         tokio::select! {
             m = hearing.recv() => match m {
                 None => break,
-                Some(FromPhone::Ask { id, text, have, voice, heard }) => {
+                Some(FromPhone::Ask { id, text, have, voice, heard, .. }) => {
                     message::write(&mut to, &FromComputer::Got { id }).await?;
                     telling = Some((id, have, heard));
                     if answers.new_one(id, voice) {
@@ -280,7 +280,7 @@ async fn serve(incoming: Incoming, secret: String, answers: &Answers) -> Result<
                 Some(FromPhone::Stop) => if let Some((id, ..)) = telling.take() {
                     answers.given.send_modify(|g| g.entry(id).or_default().stopped = true);
                 },
-                Some(FromPhone::Hello { .. }) => {}
+                Some(_) => {}
             },
             _ = given.changed() => {}
         }
