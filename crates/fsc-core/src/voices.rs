@@ -6,6 +6,8 @@
 //! After them, Supertonic 3's ten voices, which each speak 21 languages
 //! (`SUPERTONIC`). They're named the same way, "en-F1-supertonic", so a
 //! voice's name always starts with its language.
+//!
+//! And FSC's own (`OWN`): more voices for Supertonic, built into FSC.
 
 pub struct VoiceInfo {
     /// Language code, as in `lang::Language::code`.
@@ -24,15 +26,19 @@ pub struct VoiceInfo {
 }
 
 pub fn for_language(code: &str) -> impl Iterator<Item = &'static VoiceInfo> + '_ {
-    VOICES.iter().chain(SUPERTONIC).filter(move |v| v.lang == code)
+    VOICES.iter().chain(OWN).chain(SUPERTONIC).filter(move |v| v.lang == code)
 }
 
 pub fn find(key: &str) -> Option<&'static VoiceInfo> {
-    VOICES.iter().chain(SUPERTONIC).find(|v| v.key == key)
+    VOICES.iter().chain(OWN).chain(SUPERTONIC).find(|v| v.key == key)
 }
 
-/// "en-F1-supertonic" -> ("en", "F1"). `None` for any other voice.
+/// "en-F1-supertonic" -> ("en", "F1"), and the same for FSC's own. `None`
+/// for any other voice.
 pub fn supertonic(key: &str) -> Option<(&'static str, &str)> {
+    if let Some(own) = OWN.iter().find(|v| v.key == key) {
+        return Some((own.lang, own.key.split('-').nth(1)?));
+    }
     let (lang, style) = key.strip_suffix("-supertonic")?.split_once('-')?;
     let lang = SUPERTONIC.iter().find(|v| v.lang == lang)?.lang;
     SUPERTONIC_STYLES.contains(&style).then_some((lang, style))
@@ -62,6 +68,15 @@ macro_rules! supertonic {
 /// Of the languages FSC speaks, all but Norwegian and Chinese.
 pub static SUPERTONIC: &[VoiceInfo] =
     supertonic!("cs" "da" "de" "en" "es" "fi" "fr" "hi" "hu" "id" "it" "ko" "nl" "pl" "pt" "ro" "ru" "sv" "tr" "uk" "vi");
+
+/// FSC's own voices, each made from the averages of many people's (see
+/// docs/DEVELOPING.md). English only: that's where their accents were tried.
+pub static OWN: &[VoiceInfo] = &[
+    VoiceInfo { lang: "en", key: "en-BritishWoman-supertonic", label: "British woman", mb: 401, terms: "" },
+    VoiceInfo { lang: "en", key: "en-BritishMan-supertonic", label: "British man", mb: 401, terms: "" },
+    VoiceInfo { lang: "en", key: "en-NewYorkWoman-supertonic", label: "New York/New Jersey woman", mb: 401, terms: "" },
+    VoiceInfo { lang: "en", key: "en-NewYorkMan-supertonic", label: "New York/New Jersey man", mb: 401, terms: "" },
+];
 
 pub static VOICES: &[VoiceInfo] = &[
     VoiceInfo { lang: "cs", key: "cs_CZ-jirka-medium", label: "Jirka", mb: 63, terms: "" },
@@ -159,5 +174,14 @@ mod tests {
         assert_eq!(in_language("en-F2-supertonic", "fr"), Some("fr-F2-supertonic"));
         assert_eq!(in_language("en-F2-supertonic", "no"), None);
         assert_eq!(in_language("en_GB-alan-medium", "fr"), None);
+    }
+
+    #[test]
+    fn own_voices() {
+        assert_eq!(supertonic("en-NewYorkMan-supertonic"), Some(("en", "NewYorkMan")));
+        assert_eq!(supertonic("fr-NewYorkMan-supertonic"), None);
+        assert!(OWN.iter().all(|v| supertonic(v.key).is_some() && find(v.key).is_some()));
+        assert_eq!(in_language("en-BritishWoman-supertonic", "fr"), None);
+        assert_eq!(in_language("en-BritishWoman-supertonic", "en"), Some("en-BritishWoman-supertonic"));
     }
 }

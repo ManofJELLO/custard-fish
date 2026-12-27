@@ -34,6 +34,7 @@ from their makers' pages.
 | CAM++ ([3D-Speaker](https://github.com/modelscope/3D-Speaker), as packaged by [sherpa-onnx](https://huggingface.co/csukuangfj/speaker-embedding-models)) | Recognises your voice | Apache-2.0 |
 | [Piper voices](https://huggingface.co/rhasspy/piper-voices) | Speech | Per voice, below |
 | [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3), if you pick one of its voices | Speech | [OpenRAIL-M](https://huggingface.co/supertone-oss-archive/supertonic-3/blob/main/LICENSE): any use, business included, except those its Attachment A lists (such as impersonating someone without their consent, or giving medical advice) |
+| FSC's own voices for Supertonic 3 (British, New York/New Jersey), made from averages of the [CSTR VCTK Corpus](https://doi.org/10.7488/ds/2645) (Junichi Yamagishi, Christophe Veaux, Kirsten MacDonald; University of Edinburgh) | Speech | Supertonic 3's OpenRAIL-M, as above, and [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) for the corpus; changed as docs/DEVELOPING.md says |
 | [Moonshine](https://github.com/moonshine-ai/moonshine) streaming models (tiny, from Moonshine AI's download site), if you turn on live text | Live text | MIT |
 
 ### The voices

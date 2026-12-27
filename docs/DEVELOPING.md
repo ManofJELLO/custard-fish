@@ -297,6 +297,26 @@ Alan (Piper) makes it 39 times as fast in 130 MB of memory; Supertonic takes 400
 FSC's own phrases in all 21 languages and has whisper hear them back. The settings above it
 in `tests.rs` pick languages and voices, take your own lines, and keep the sound.
 
+**FSC's own voices** (`voices::OWN`: a British and a New York/New Jersey woman and man, in
+`fsc-audio/voices`, English only) run on the same download. A voice is 50 rows of 256
+numbers for its sound and 8 of 16 for its timing. They were made on 2026-12-27 from VCTK's
+recordings, with scripts that aren't in this repository:
+
+1. For each of 44 people, the numbers with which Supertonic best explains their recordings.
+   Done to Supertonic's own F3 and M2 from their sound alone, it gave them back (0.92 and
+   0.93 alike to CAM++, where two clips of one person are 0.85).
+2. The average of a group: 14 women and 10 men for the British ones; for New York and New
+   Jersey the only four there are, the women's numbers moved by the average difference
+   between women and men for the man, and the other way round.
+3. Changes that take it away from every person recorded, leaving the accent. The most alike
+   is now 0.50 to 0.55; people's most alike stranger among them is 0.53 on average, 0.66 at
+   most. The plain averages were 0.60 to 0.65. Moved too far, a voice stutters on short
+   phrases ("Sorry, sorry"), which only a literal listener shows: whisper small tidies it.
+
+The British ones say "grass" and "path" as F5 and M5 do, the only British ones of
+Supertonic's ten. Nothing measured tells New York from other American accents in these
+recordings, so that rests on listening. Northern England's vowels ("bus") didn't carry over.
+
 ## Recognising the user's voice
 
 `crates/fsc-audio/src/speaker.rs`: 3D-Speaker's CAM++ (zh-en "advanced", 192 numbers,

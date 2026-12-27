@@ -60,6 +60,28 @@ impl Numbers {
     }
 }
 
+/// FSC's own voices (`fsc_core::voices::OWN`), as in a voice's file but
+/// packed: its sound's numbers, then its timing's, each a little-endian f32.
+fn own(style: &str) -> Option<&'static [u8]> {
+    Some(match style {
+        "BritishWoman" => include_bytes!("../voices/BritishWoman.f32"),
+        "BritishMan" => include_bytes!("../voices/BritishMan.f32"),
+        "NewYorkWoman" => include_bytes!("../voices/NewYorkWoman.f32"),
+        "NewYorkMan" => include_bytes!("../voices/NewYorkMan.f32"),
+        _ => return None,
+    })
+}
+
+const SOUND_DIMS: [usize; 3] = [1, 50, 256];
+const TIMING_DIMS: [usize; 3] = [1, 8, 16];
+
+/// A packed voice's sound and timing.
+fn unpacked(voice: &[u8]) -> (Vec<f32>, Vec<f32>) {
+    let mut sound: Vec<f32> = voice.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let timing = sound.split_off(SOUND_DIMS.iter().product());
+    (sound, timing)
+}
+
 /// What does the two big models' work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum On {
@@ -102,7 +124,16 @@ impl Supertonic {
             let path = models::supertonic_path(f);
             std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
         };
-        let style: Style = serde_json::from_str(&read(&format!("{style}.json"))?)?;
+        let (manner, timing) = match own(style) {
+            Some(voice) => {
+                let (sound, timing) = unpacked(voice);
+                (Tensor::from_array((SOUND_DIMS, sound))?, Tensor::from_array((TIMING_DIMS, timing))?)
+            }
+            None => {
+                let style: Style = serde_json::from_str(&read(&format!("{style}.json"))?)?;
+                (style.style_ttl.tensor()?, style.style_dp.tensor()?)
+            }
+        };
         Ok(Self {
             // Next to no work: quickest where the text is.
             duration: session(&models::supertonic_path("duration_predictor.onnx"), On::Cpu)?,
@@ -112,8 +143,8 @@ impl Supertonic {
             session,
             options,
             letters: serde_json::from_str(&read("unicode_indexer.json")?)?,
-            manner: style.style_ttl.tensor()?,
-            timing: style.style_dp.tensor()?,
+            manner,
+            timing,
             lang,
         })
     }
@@ -397,6 +428,21 @@ fn split_long(mut text: &str, longest: usize, out: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_voices_are_whole() {
+        for v in fsc_core::voices::OWN {
+            let (_, style) = fsc_core::voices::supertonic(v.key).unwrap();
+            let (sound, timing) = unpacked(own(style).unwrap_or_else(|| panic!("{style} isn't built in")));
+            assert_eq!((sound.len(), timing.len()), (50 * 256, 8 * 16), "{style}");
+            // As in Supertonic's own voices, every row's length is 1.
+            for row in sound.chunks(256).chain(timing.chunks(16)) {
+                let length = row.iter().map(|x| x * x).sum::<f32>().sqrt();
+                assert!((length - 1.0).abs() < 1e-3, "{style}: {length}");
+            }
+        }
+        assert!(own("F1").is_none());
+    }
 
     #[test]
     fn text_is_made_readable() {
