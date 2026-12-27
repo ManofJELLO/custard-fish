@@ -9,6 +9,7 @@ import android.os.Process
 import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
+import uniffi.fsc_phone.Bars
 import uniffi.fsc_phone.Quiet
 
 /**
@@ -20,7 +21,7 @@ import uniffi.fsc_phone.Quiet
  * trying things out. `quiet` hears it all, too. `opened`: sound is coming in; called on a thread of its own.
  */
 @SuppressLint("MissingPermission") // The app asks before it opens one.
-class Microphone(private val file: File?, private val quiet: Quiet, private val opened: () -> Unit) {
+class Microphone(private val file: File?, private val headset: Headset?, private val quiet: Quiet, private val bars: Bars?, private val opened: () -> Unit) {
     // An empty one: that's all.
     private val sound = LinkedBlockingQueue<ByteArray>()
     @Volatile private var open = true
@@ -37,6 +38,8 @@ class Microphone(private val file: File?, private val quiet: Quiet, private val 
     private fun record() {
         val least = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val from = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(least, RATE))
+        // (Until the headset's is ready, which takes a second, the phone's own hears.)
+        val theirs = headset?.take() == true
         try {
             from.startRecording()
             var first = true
@@ -49,9 +52,11 @@ class Microphone(private val file: File?, private val quiet: Quiet, private val 
                 val new = some.copyOf(n)
                 sound.add(new)
                 quiet.hear(new)
+                bars?.hear(new, RATE.toUInt())
             }
         } finally {
             from.release()
+            if (theirs) headset?.leave()
         }
     }
 
@@ -62,6 +67,7 @@ class Microphone(private val file: File?, private val quiet: Quiet, private val 
             val new = some.toByteArray()
             sound.add(new)
             quiet.hear(new)
+            bars?.hear(new, RATE.toUInt())
             if (i > 4) Thread.sleep(100)
         }
     }

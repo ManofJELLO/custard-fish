@@ -2,6 +2,7 @@ package io.github.manofjello.custardfish
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFormat
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -9,9 +10,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.Locale
+import uniffi.fsc_phone.Bars
 
 /** Text to speech with the phone's own voices, sentence by sentence as the answer arrives. */
-class Speaking(context: Context, private val began: () -> Unit, private val done: () -> Unit) {
+class Speaking(context: Context, private val bars: Bars, private val began: () -> Unit, private val done: () -> Unit) {
     private var ready = false
     /** The sentences that aren't said yet, by number. */
     private val waiting = LinkedHashMap<String, String>()
@@ -41,7 +43,22 @@ class Speaking(context: Context, private val began: () -> Unit, private val done
         else if (tts.voice == null || tts.voice !in here) here.maxByOrNull { it.quality }?.let { tts.voice = it }
         voice = tts.voice?.name.orEmpty()
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String) = main.execute(began)
+            override fun onStart(id: String) {
+                bars.begins(id)
+                main.execute(began)
+            }
+
+            // It's made well before it's heard.
+            override fun onBeginSynthesis(id: String, rate: Int, format: Int, channels: Int) {
+                this.rate = if (format == AudioFormat.ENCODING_PCM_16BIT && channels == 1) rate else 0
+            }
+
+            override fun onAudioAvailable(id: String, audio: ByteArray) {
+                if (rate > 0) bars.say(id, audio, rate.toUInt())
+            }
+
+            @Volatile private var rate = 0
+
             override fun onDone(id: String) = main.execute { one(id) }
 
             @Deprecated("", ReplaceWith(""))
@@ -74,6 +91,12 @@ class Speaking(context: Context, private val began: () -> Unit, private val done
         stop()
         computers = id
         kept.edit().putString("computer voice", id).apply()
+    }
+
+    /** Back to the phone's own voice. */
+    fun phones() {
+        computers = null
+        kept.edit().remove("computer voice").apply()
     }
 
     private fun one(id: String) {

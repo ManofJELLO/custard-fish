@@ -1,7 +1,7 @@
 # The phone app
 
 Your phone as a remote for Custard Fish on your computer. Being built on the `android-app`
-branch: the computer's end is in fscd; the app is still the trial one.
+branch: the computer's end is in fscd, the app's in `android/`. English only so far.
 
 - `crates/fsc-phone`: the link. `message.rs` is what the two say to each other, `code.rs`
   the pairing code, `computer.rs` the computer's end (feature `computer`), `phone.rs` the
@@ -18,6 +18,46 @@ branch: the computer's end is in fscd; the app is still the trial one.
   it hears for the recognizer. Left to open it by itself, that missed the first second.
 - `crates/fsc-app`: `phones.rs` is fscd's side of the link (which phones there are, answers
   said aloud), `controller/phones.rs` what a phone's questions do there.
+
+## What it looks like
+
+As the computer's: HyprCustard's three styles and the original, light or dark as the phone
+is. The app has no colours or shapes of its own. `crates/fsc-look` works them out for both,
+from the numbers HyprCustard writes (`fsc-app/src/draw/spec.rs`), and `look.rs` hands the app
+one `Shape` for each thing it draws; `Drawing.kt` draws them, and nothing else does. So a
+change there reaches the phone with the next build.
+
+- Soft shadows are drawn by HyprCustard's own shader, turned into Android's AGSL at run time
+  (`shader()`). Before Android 13 there's none, and shapes are flat.
+- Acrylic is the phone's wallpaper, blurred by `FLAG_BLUR_BEHIND`; the window's background
+  blur did nothing on the Nothing Phone. A window that's opaque at first stays so, and shows old
+  frames through itself: it's translucent from `onCreate` on. While the phone can't blur
+  (it's saving its battery) the ground is nearly opaque.
+- The bars are the popup's (`viz.rs`), of the real sound, at both ends.
+- Nothing moves by itself. The conversation follows new text only while it's at its end; the
+  permission card covers it, and the line for problems has its room at all times.
+
+## The conversation, and a locked phone
+
+The phone shows the computer's conversation, whoever asked: `FromComputer::Conversation` says
+which turns there are, `Turn` what each says, and only what changed is sent. **New** (two
+taps) begins another, on both. While the phone is locked it shows only what was asked on it
+last, and neither the settings nor **New** can be used.
+
+A question that couldn't reach the computer goes back to where it was typed or said, and
+**Send** asks it again.
+
+## Connecting
+
+The app reads the code with the camera (`ScanPage.kt`: CameraX and ZXing, on the phone). It
+deliberately doesn't open `custardfish:` links: any web page or app could send one, and
+connect the phone to somebody else's computer.
+
+## A headset
+
+Answers go to a Bluetooth headset by themselves. Its microphone is used when the conversation
+was begun with its button, or always with the setting (`Headset.kt`). Until it's ready the
+phone's own hears, so no word is lost.
 
 ## Which phones, and what they may do
 
@@ -48,11 +88,19 @@ which Arch's `rust` package doesn't have (rustup does).
     fsc connect-phone > code
     cargo run -p fsc-phone --example ask -- code "a question"   # a pretend phone
 
-The trial app reads the code from `files/code` in its own folder (`adb shell run-as`).
-From `adb`, `am start ... --es clip NAME.pcm` has it hear a recording from `files/clips`
-at the next question (`A.pcm,B.pcm`: at the next ones), `--ez compare true` hears them all into `files/clips.txt`, and
-`--ez voices true` opens the list of voices, `--es pick ID` picks one, and `--ez quiet true`
-makes it do everything without a sound. How long each part took is kept in `files/times.txt`.
+    android/build.sh testDebugUnitTest                          # reading the code in a picture
+
+The debug build has an entrance that only `adb` may use, `am start -n
+io.github.manofjello.custardfish/.Trial` (`src/debug/AndroidManifest.xml`), with:
+
+- `--es clip NAME.pcm`: hears a recording from `files/clips` at the next question
+  (`A.pcm,B.pcm`: at the next ones); `--ez compare true` hears them all into `files/clips.txt`.
+- `--es type "a question"`, `--es pair CODE`, `--es pick VOICE`.
+- `--es page Talk|Settings|Scan` and `--es style ORIGINAL|NEUMORPHIC|NEUBRUTALISM|ACRYLIC`.
+- `--ez quiet true`: everything without a sound. `--ez unlocked true`: shows what an unlocked
+  phone does. It can allow nothing more by that.
+
+How long each part took is kept in `files/times.txt`.
 
 ## When the connection breaks
 
@@ -101,7 +149,7 @@ when it's asked to, by itself after an answer only if they chose that, and anyth
   nothing leaves the phone before that, no early question either. After a minute's silence
   it's paused, not sent. (Android's recognizer gives up after some 10 s; it's started again
   on the same microphone.)
-- The switch "Listen again after each answer" (off at first) keeps a conversation going.
+- The switch "Keep listening" (off at first) keeps a conversation going.
   Pause holds it, whether it's speaking or listening, and Continue goes on with the same.
   After 30 s in which nobody says anything it pauses itself, and it does so in place of
   listening when it's out of sight.

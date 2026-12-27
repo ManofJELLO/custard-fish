@@ -70,6 +70,12 @@ pub fn same_words(a: &str, b: &str) -> bool {
     letters(a) == letters(b)
 }
 
+/// Whether `text`, read from a picture, is a computer's code.
+#[uniffi::export]
+pub fn is_code(text: &str) -> bool {
+    text.parse::<Code>().is_ok()
+}
+
 /// How long to wait for more once a piece of speech has ended, in
 /// milliseconds, going by its words. `language`: a tag ("en-US").
 #[uniffi::export]

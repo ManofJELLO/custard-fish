@@ -13,6 +13,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.io.File
 import java.util.Locale
+import uniffi.fsc_phone.Bars
 import uniffi.fsc_phone.Quiet
 import uniffi.fsc_phone.waitForMore
 
@@ -23,6 +24,8 @@ import uniffi.fsc_phone.waitForMore
  */
 class Hearing(
     private val context: Context,
+    private val headset: Headset?,
+    private val bars: Bars?,
     private val ends: () -> Boolean,
     private val patient: () -> Boolean = { false },
     private val heard: (Heard) -> Unit,
@@ -206,7 +209,7 @@ class Hearing(
         if (file != null) close() else if (microphone != null) return
         var it: Microphone? = null
         quiet = Quiet()
-        it = Microphone(file, quiet, { context.mainExecutor.execute { if (microphone === it && listening) heard(Heard.Ready) else ready = true } })
+        it = Microphone(file, headset, quiet, bars, { context.mainExecutor.execute { if (microphone === it && listening) heard(Heard.Ready) else ready = true } })
         ready = false
         microphone = it
     }

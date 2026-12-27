@@ -6,15 +6,18 @@ Notes for working on the code. Using the assistant is covered in the [README](..
 
 ```
 crates/fsc-core   IPC protocol and transport, config, paths, model registry, agent sessions: Claude stream-json, ACP
-crates/fsc-audio  mic/speaker (cpal), Silero VAD + Piper or Supertonic (ONNX Runtime), whisper.cpp STT, spectrum.
+crates/fsc-audio  mic/speaker (cpal), Silero VAD + Piper or Supertonic (ONNX Runtime), whisper.cpp STT.
                   The engine (lib.rs) runs on its own thread; detector.rs hears the wake phrase,
                   listening.rs an utterance, barge.rs talking over a reply, speaking.rs replies,
                   learning.rs the user's voice, live_text.rs live text; later.rs carries every
                   answer from a background thread (see "Slow PCs in tests" below)
+crates/fsc-look   colours, shapes, dot letters and the visualiser, for the computer and the phone
+crates/fsc-phone  the link to the phone app (docs/PHONE.md)
 crates/fsc-app    `fscd`: controller (the popup's logic, no toolkit), Qt Quick popup via cxx-qt
                   (window or layer-shell), tiny-skia drawing, ksni tray, portal theme/accent watcher,
                   socket server
 crates/fsc-cli    `fsc`: control CLI for desktop shortcuts and scripts; `fsc setup-keys` and `fsc autostart` (setup_keys.rs) write desktop configs
+android/          the phone app
 voice-home/       defaults seeded into ~/.local/share/fsc/home (persona + tool allow-list)
 packaging/        Hyprland snippet, example config, Arch PKGBUILD + signing key, release check
 .github/workflows CI: build, sign and publish the pacman repository

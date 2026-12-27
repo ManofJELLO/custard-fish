@@ -5,12 +5,14 @@ import android.content.Context
 
 class App : Application() {
     lateinit var talk: Talk
+    lateinit var looks: Looks
 
     override fun onCreate() {
         super.onCreate()
         System.loadLibrary("fsc_phone")
         Native.init(this)
         talk = Talk(this)
+        looks = Looks(this)
     }
 }
 

@@ -12,6 +12,9 @@ object Trial {
     /** Goes through it all, and makes no sound. */
     @Volatile var quiet = false
 
+    /** Shows what an unlocked phone does. (It still allows nothing.) */
+    @Volatile var unlocked = false
+
     /** Times only, never what was said. */
     fun note(app: Context, what: String) {
         Log.i(Talk.TAG, what)

@@ -13,7 +13,7 @@ class Compare(private val app: App) {
     private val out = File(app.filesDir, "clips.txt")
     private var at = 0
     private var began = 0L
-    private val hearing = Hearing(app, { true }, heard = ::heard)
+    private val hearing = Hearing(app, null, null, { true }, heard = ::heard)
 
     fun start() {
         out.writeText("")

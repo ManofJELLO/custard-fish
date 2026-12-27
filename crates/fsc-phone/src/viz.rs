@@ -19,6 +19,8 @@ pub enum Doing {
     /// Waiting for them to allow something.
     Asking,
     Speaking,
+    /// What was going on is held, and may go on.
+    Held,
 }
 
 /// So much of a sound is looked at at a time.
@@ -87,39 +89,31 @@ impl Bars {
         i.playing = Some((Instant::now(), 0.0));
     }
 
-    /// It's held where it is, or goes on from there.
-    pub fn hold(&self, held: bool) {
-        let mut i = self.lock();
-        i.playing = i.playing.map(|(since, from)| {
-            // (Held: `from` is in the past by nothing.)
-            let at = from + if i.viz.phase == Phase::Speaking { since.elapsed().as_secs_f64() } else { 0.0 };
-            (Instant::now(), at)
-        });
-        i.viz.phase = if held { Phase::Idle } else { Phase::Speaking };
-    }
-
     pub fn doing(&self, what: Doing) {
         let mut i = self.lock();
         let phase = match what {
-            Doing::Nothing => Phase::Idle,
+            Doing::Nothing | Doing::Held => Phase::Idle,
             Doing::Listening => Phase::Listening,
             Doing::Thinking => Phase::Thinking,
             Doing::Asking => Phase::Asking,
             Doing::Speaking => Phase::Speaking,
         };
+        if matches!(what, Doing::Nothing | Doing::Listening) {
+            i.pieces.clear();
+            i.playing = None;
+        }
         if i.viz.phase == phase {
             return;
         }
+        // Held, a piece stands still; then it goes on from there.
+        let spoke = i.viz.phase == Phase::Speaking;
+        i.playing = i.playing.map(|(since, from)| (Instant::now(), from + if spoke { since.elapsed().as_secs_f64() } else { 0.0 }));
         // The two differ in loudness by far.
         i.analyzer.reset();
         i.mic.clear();
         i.viz.phase = phase;
         // (With nothing heard yet it makes a motion up.)
         i.viz.set_spectrum(matches!(what, Doing::Listening | Doing::Speaking).then(Vec::new));
-        if matches!(what, Doing::Nothing | Doing::Listening) {
-            i.pieces.clear();
-            i.playing = None;
-        }
     }
 
     /// `seconds` later: how high each bar is (0 to 1), or none at all when
@@ -192,6 +186,12 @@ mod tests {
         assert!(highest(&b) < 0.05);
         b.begins("2".into());
         std::thread::sleep(std::time::Duration::from_millis(60));
+        assert!(highest(&b) > 0.5);
+        // Held, and going on.
+        b.doing(Doing::Held);
+        (0..200).for_each(|_| drop(b.frame(0.016)));
+        assert!(b.frame(0.016).is_empty());
+        b.doing(Doing::Speaking);
         assert!(highest(&b) > 0.5);
     }
 }

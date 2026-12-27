@@ -13,16 +13,25 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.File
+import uniffi.fsc_phone.Bars
+import uniffi.fsc_phone.Doing
 import uniffi.fsc_phone.Event
 import uniffi.fsc_phone.Listener
 import uniffi.fsc_phone.Phone
 import uniffi.fsc_phone.Voice
+import uniffi.fsc_phone.Why
 import uniffi.fsc_phone.sameWords
 
-/** A question, its answer so far, and how long each part took. */
-class Turn(val question: String) {
+/**
+ * A question and its answer so far. `id`: the number it was asked with, if it
+ * was asked here. `key`: the computer's, once it has told of it.
+ */
+class Turn(question: String, val id: ULong?, var key: ULong? = null) {
+    /** (A remark made at the computer can add to it.) */
+    var question by mutableStateOf(question)
     var answer by mutableStateOf("")
-    var times by mutableStateOf("")
+    /** It's done, and there was no answer. */
+    var over by mutableStateOf(false)
 }
 
 /** The computer's agent may only go on if they allow this. */
@@ -32,54 +41,85 @@ class Ask(val ask: String, val action: String, val detail: String, val whole: Bo
 
 /** The conversation: hears, asks the computer, and speaks the answer. */
 class Talk(private val app: Context) {
-    enum class State(val says: String) {
-        Idle("The microphone is off"),
-        Opening("Opening the microphone…"),
-        Listening("Listening…"),
+    enum class State {
+        Idle,
+        Opening,
+        Listening,
         /** Halfway through a question: the microphone is off, and nothing is sent. */
-        Held("Paused. The microphone is off"),
-        Thinking("Thinking…"),
-        Speaking("Speaking…"),
+        Held,
+        Thinking,
+        Speaking,
     }
+
+    /** The line to the computer. */
+    enum class Line { NotPaired, Refused, Unreachable, Off, Connecting, Directly, Relayed }
 
     var state by mutableStateOf(State.Idle)
         private set
     var soFar by mutableStateOf("")
         private set
-    var link by mutableStateOf("Not connected")
+    var line by mutableStateOf(Line.Off)
         private set
     var problem by mutableStateOf("")
         private set
-    /** Trying to connect. */
-    var reaching by mutableStateOf(false)
+    /** The phone has a network. */
+    var online by mutableStateOf(true)
         private set
-    private var online = true
     /** The answer is held: nothing is said until they go on. */
     var hushed by mutableStateOf(false)
         private set
     /** What they're asked to allow, one after the other. */
     val asks = mutableStateListOf<Ask>()
+    /** In a word (it's drawn in dots). */
     val says get() = when {
-        asks.isNotEmpty() -> "Waiting for your OK…"
-        state == State.Thinking && reaching -> "Reaching your computer…"
-        hushed -> State.Held.says
-        state == State.Listening && !sendsItself -> "Listening until you tap Send…"
-        else -> state.says
+        asks.isNotEmpty() -> "ALLOW?"
+        hushed || state == State.Held -> "PAUSED"
+        state == State.Opening -> "OPENING"
+        state == State.Listening -> "LISTENING"
+        state == State.Thinking -> if (line == Line.Connecting) "REACHING" else "THINKING"
+        state == State.Speaking -> "SPEAKING"
+        else -> "READY"
     }
+    /** Under that: what they can do, or what went wrong. */
+    val hint get() = when {
+        problem.isNotEmpty() -> problem
+        state == State.Listening && !sendsItself -> "I'm listening until you tap Send."
+        state == State.Held && soFar.isEmpty() -> "The microphone is off."
+        state == State.Held -> "The microphone is off, and nothing is sent yet."
+        hushed -> "Tap Continue to hear the rest."
+        else -> ""
+    }
+    /** For the visualiser. */
+    val doing get() = when {
+        asks.isNotEmpty() -> Doing.ASKING
+        hears -> Doing.LISTENING
+        hushed -> Doing.HELD
+        state == State.Thinking -> Doing.THINKING
+        state == State.Speaking -> Doing.SPEAKING
+        else -> Doing.NOTHING
+    }
+    val bars = Bars()
     val hears get() = state == State.Opening || state == State.Listening
     /** Of a question that's paused: what was said so far. */
     private var kept = ""
     /** They want it sent as it is. */
     private var sending = false
     private var askedAt = 0L
+    /** The conversation, whoever asked what where. */
     val turns = mutableStateListOf<Turn>()
+    /** The one being answered. */
+    private var turn: Turn? = null
+    /** What was asked here last: all that a locked phone shows. */
+    var latest by mutableStateOf<Turn?>(null)
+        private set
+    /** It was typed: the answer is to be read. */
+    private var silent = false
 
     /** When the assistant button was held, until that's been acted on. */
     @Volatile var called: Long? = null
 
     /** Trial only: recordings to hear next, in place of the microphone. */
     var clips = emptyList<File>()
-    var showVoices by mutableStateOf(false)
     /** The app's windows in sight. */
     var windows = 0
 
@@ -116,9 +156,22 @@ class Talk(private val app: Context) {
         settings.edit().putBoolean("keeps going", on).apply()
     }
 
-    val hearing = Hearing(app, { sendsItself }, { keepsGoing }, ::heard)
-    private val speaking = Speaking(app, began = ::voiceBegan, done = ::answered)
-    private val playing = Playing(app, began = ::voiceBegan, done = ::answered)
+    /** The answer to a typed question is spoken, too. */
+    var saysTyped by mutableStateOf(settings.getBoolean("says typed", false))
+        private set
+
+    fun sayTyped(on: Boolean) {
+        saysTyped = on
+        settings.edit().putBoolean("says typed", on).apply()
+    }
+
+    val headset = Headset(app)
+    val hearing = Hearing(app, headset, bars, { sendsItself }, { keepsGoing }, ::heard)
+    private val speaking = Speaking(app, bars, began = ::voiceBegan, done = ::answered)
+    private val playing = Playing(app, bars, began = ::voiceBegan, done = ::answered)
+    /** What the computer calls itself. */
+    var computer by mutableStateOf(settings.getString("computer", null) ?: "Your computer")
+        private set
     /** The computer's, once it's been connected. */
     var computerVoices by mutableStateOf(emptyList<Voice>())
         private set
@@ -131,6 +184,37 @@ class Talk(private val app: Context) {
     })
 
     private val codeFile = File(app.filesDir, "code")
+    var paired by mutableStateOf(codeFile.exists())
+        private set
+
+    /** Use the computer whose code this is from now on. */
+    fun pair(code: String) {
+        stop()
+        codeFile.writeText(code)
+        paired = true
+        forgetComputer()
+        connect()
+    }
+
+    /** Forget it. (It knows this phone until it's removed there.) */
+    fun unpair() {
+        stop()
+        codeFile.delete()
+        phone.disconnect()
+        paired = false
+        forgetComputer()
+        line = Line.NotPaired
+    }
+
+    private fun forgetComputer() {
+        turns.clear()
+        latest = null
+        problem = ""
+        computer = "Your computer"
+        computerVoices = emptyList()
+        settings.edit().remove("computer").apply()
+        speaking.phones()
+    }
 
     init {
         // Nobody else tells the connection.
@@ -150,14 +234,15 @@ class Talk(private val app: Context) {
         main.postDelayed({
             if (state == State.Idle || state == State.Held || hushed && state == State.Speaking) {
                 phone.disconnect()
-                link = "Not connected"
+                line = Line.Off
             } else hidden()
         }, IDLE_TOKEN, IDLE)
     }
 
     fun connect() {
         main.removeCallbacksAndMessages(IDLE_TOKEN)
-        if (codeFile.exists()) phone.connect(codeFile.readText()) else link = "Not paired"
+        paired = codeFile.exists()
+        if (paired) phone.connect(codeFile.readText()) else line = Line.NotPaired
     }
 
     /** A finger is on a button that listens: hear from now, not from when it's lifted. */
@@ -188,7 +273,7 @@ class Talk(private val app: Context) {
                 sending = true
                 hearing.finish()
             }
-            State.Held -> if (hearing.finishing) sending = true else if (kept.isEmpty()) listen() else ask(kept)
+            State.Held -> if (hearing.finishing) sending = true else if (kept.isEmpty()) listen() else { began = now; times.clear(); ask(kept) }
             State.Thinking -> {}
             // Meant for "Send", which it was a moment ago.
             else -> if (now - askedAt < LATE) unpress() else listen()
@@ -278,9 +363,32 @@ class Talk(private val app: Context) {
         phone.stop()
         early = null
         asking = 0UL
+        turn?.let { if (it.answer.isEmpty()) it.over = true }
+        turn = null
+        silent = false
         asks.clear()
         sampling = false
+        bars.doing(Doing.NOTHING)
         state = State.Idle
+    }
+
+    /** They typed it: the answer is to be read. */
+    fun type(text: String) {
+        if (text.isBlank()) return
+        stop()
+        problem = ""
+        began = SystemClock.elapsedRealtime()
+        times.clear()
+        ask(text.trim(), typed = true)
+    }
+
+    /** Begin a new conversation, there and here. */
+    fun beginNew() {
+        stop()
+        problem = ""
+        latest = null
+        connect()
+        phone.beginNew()
     }
 
     /** Only this once: "always" is for the computer. */
@@ -289,11 +397,15 @@ class Talk(private val app: Context) {
         phone.answer(ask.ask, allow)
     }
 
-    fun ask(text: String) {
+    fun ask(text: String, typed: Boolean = false) {
         val already = early?.takeIf { sameWords(it.text, text) }
         if (already == null) forget()
         early = null
-        turns.add(Turn(text))
+        problem = ""
+        silent = typed && !saysTyped
+        val id = already?.id ?: phone.ask(text, if (silent) null else speaking.computers, false, silent)
+        turn = Turn(text, id).also(turns::add)
+        latest = turn
         soFar = ""
         kept = ""
         sending = false
@@ -301,7 +413,7 @@ class Talk(private val app: Context) {
         state = State.Thinking
         connect()
         asks.clear()
-        asking = already?.id ?: phone.ask(text, speaking.computers, false)
+        asking = id
         // From here on the computer may act on it, too.
         if (already != null) phone.stands(already.id)
         mark("asked")
@@ -312,7 +424,7 @@ class Talk(private val app: Context) {
     private fun askEarly(text: String) {
         if (early?.let { sameWords(it.text, text) } == true) return
         forget()
-        early = Early(text, phone.ask(text, speaking.computers, true))
+        early = Early(text, phone.ask(text, speaking.computers, true, false))
         times.remove("early")
         mark("early")
     }
@@ -376,13 +488,24 @@ class Talk(private val app: Context) {
         early?.let { if (it.id == about) return it.came.add(e).let {} }
         if (e !is Event.Text && e !is Event.Sound && e !is Event.Permission) Log.i(TAG, "link: $e")
         when (e) {
-            Event.Connecting -> { link = "Connecting…"; reaching = true }
-            is Event.Connected -> { reaching = false; link = "Connected to ${e.computer}"; computerVoices = e.voices; mark("connected") }
-            is Event.Way -> link = link.substringBefore(" ·") + if (e.directly) " · directly" else " · through a relay"
+            Event.Connecting -> line = Line.Connecting
+            is Event.Connected -> {
+                // (Which way is known in a moment.)
+                line = Line.Relayed
+                computer = e.computer
+                computerVoices = e.voices
+                settings.edit().putString("computer", e.computer).apply()
+                mark("connected")
+                // It's back: what couldn't be sent can be now.
+                if (unreached) problem = ""
+                unreached = false
+            }
+            is Event.Way -> line = if (e.directly) Line.Directly else Line.Relayed
+            is Event.Conversation -> show(e.turns)
             is Event.Text -> if (e.id == asking) {
                 mark("answer")
-                turns.last().answer += e.text
-                if (speaking.computers == null) speaking.add(e.text)
+                turn?.let { it.answer += e.text }
+                if (speaking.computers == null && !silent) speaking.add(e.text)
             }
             is Event.Sound -> if (e.id == asking) {
                 sampling = false
@@ -392,7 +515,7 @@ class Talk(private val app: Context) {
                 mark("permission")
                 asks.add(Ask(e.ask, e.action, e.detail, e.whole))
                 // They may not be looking.
-                if (!hushed) speaking.add("I need your OK to ${e.action}. ")
+                if (!hushed && !silent) speaking.add("I need your OK to ${e.action}. ")
             }
             is Event.PermissionClosed -> asks.removeAll { it.ask == e.ask }
             is Event.Done -> if (e.id == asking) {
@@ -402,19 +525,71 @@ class Talk(private val app: Context) {
                 if (hushed && state == State.Thinking) state = State.Speaking
                 val sample = sampling
                 sampling = false
-                val wrong = e.error?.let { if (online) it.replaceFirstChar(Char::uppercase) else "This phone has no internet connection." }
+                val lost = e.lost
+                val error = e.error
                 when {
-                    wrong != null -> failed(wrong)
+                    lost != null -> unanswered(lost)
+                    error != null -> failed(error.replaceFirstChar(Char::uppercase))
+                    // It's there to be read.
+                    silent -> { turn?.over = true; hushed = false; state = State.Idle }
                     playing.any -> playing.finish()
                     sample -> problem = "Your computer couldn't use this voice."
                     // Better in the phone's voice than not at all.
-                    speaking.computers != null -> { speaking.add(turns.last().answer); speaking.finish() }
+                    speaking.computers != null -> { speaking.add(turn?.answer.orEmpty()); speaking.finish() }
                     else -> speaking.finish()
                 }
             }
             // (A question that was waiting gets its own `Done`.)
-            is Event.Lost -> { reaching = false; link = "Not connected" }
+            is Event.Lost -> line = when (e.why) {
+                Why.NOT_PAIRED -> Line.NotPaired
+                Why.REFUSED -> Line.Refused
+                Why.UNREACHABLE -> Line.Unreachable
+            }
         }
+    }
+
+    /** The conversation as the computer has it, and what it hasn't heard of yet. */
+    private fun show(now: List<uniffi.fsc_phone.Turn>) {
+        val had = turns.toList()
+        val told = now.map { t ->
+            val here = had.find { it.key == t.key } ?: t.mine?.let { mine -> had.find { it.id == mine } } ?: Turn(t.question, t.mine)
+            here.key = t.key
+            // (As it's asked here, it's written better: with what was heard last.)
+            if (here.id == null) here.question = t.question
+            // (Being answered here, it's ahead of what's told.)
+            if (here !== turn && t.answer.isNotEmpty()) { here.answer = t.answer; here.over = true }
+            here
+        }
+        // (With a new conversation the old one's go, asked here or there.)
+        val ours = had.filter { it.key == null && (it === turn || told.isNotEmpty()) }
+        val all = told + ours
+        if (all == had) return
+        turns.clear()
+        turns.addAll(all)
+    }
+
+    /** The computer never answered. What was asked is still theirs to send. */
+    /** `problem` says that the computer couldn't be reached. */
+    private var unreached = false
+
+    private fun unanswered(why: Why) {
+        val asked = turn
+        val again = asked != null && asked.answer.isEmpty()
+        failed(
+            when {
+                !online -> "This phone has no internet connection."
+                why == Why.REFUSED -> "$computer doesn't know this phone any more. Connect it again in the settings."
+                why == Why.NOT_PAIRED -> "No computer is connected yet."
+                else -> "I can't reach $computer. It's probably asleep or off."
+            } + if (again) " Tap Send to ask again." else "",
+        )
+        unreached = true
+        if (!again) return
+        turns.remove(asked)
+        latest = null
+        kept = asked.question
+        soFar = kept
+        state = State.Held
     }
 
     private fun voiceBegan() {
@@ -424,6 +599,7 @@ class Talk(private val app: Context) {
     }
 
     private fun failed(why: String) {
+        turn?.over = true
         state = State.Idle
         hushed = false
         problem = why
@@ -435,7 +611,6 @@ class Talk(private val app: Context) {
         if (what in times) return
         times[what] = SystemClock.elapsedRealtime() - began
         val line = times.entries.joinToString("  ") { "${it.key} ${it.value}" }
-        turns.lastOrNull()?.takeIf { "asked" in times }?.times = line
         if (what == "spoken" || what == "all of it") Trial.note(app, "times (ms): $line; voice $voice; locked ${locked()}")
     }
 
