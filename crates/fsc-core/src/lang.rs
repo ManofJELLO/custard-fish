@@ -113,10 +113,39 @@ pub fn is_hangul(c: char) -> bool {
     matches!(c as u32, 0xAC00..=0xD7A3)
 }
 
-/// How much text this is, in letters: a Chinese character or Korean
-/// syllable counts as two.
+/// Japanese's own letters, a syllable each.
+pub fn is_kana(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x30FF)
+}
+
+/// Written without spaces, so counted and matched a character at a time:
+/// Chinese characters and hiragana. Not katakana: a run of it is a word
+/// ("キャンセル").
+pub fn is_unspaced(c: char) -> bool {
+    is_han(c) || matches!(c as u32, 0x3040..=0x309F)
+}
+
+/// A letter that says a syllable or more: a Chinese character, a Korean
+/// syllable, a Japanese one.
+pub fn is_dense(c: char) -> bool {
+    is_han(c) || is_hangul(c) || is_kana(c)
+}
+
+/// How much text this is, in letters: a Chinese character, or a Korean or
+/// Japanese syllable, counts as two.
 pub fn weight(s: &str) -> usize {
-    s.chars().filter(|c| is_word_char(*c)).map(|c| if is_han(c) || is_hangul(c) { 2 } else { 1 }).sum()
+    s.chars().filter(|c| is_word_char(*c)).map(|c| if is_dense(c) { 2 } else { 1 }).sum()
+}
+
+/// A language written without spaces between words.
+pub fn spaceless(language: &str) -> bool {
+    matches!(language, "zh" | "ja" | "th")
+}
+
+/// Marks that end a question: "?", as Chinese and Japanese write it, and
+/// Arabic's; in Greek, ";".
+pub fn asks(mark: char, language: &str) -> bool {
+    matches!(mark, '?' | '？' | '؟') || language == "el" && matches!(mark, ';' | '\u{37E}')
 }
 
 /// Part of a word: a letter or digit, or a Devanagari mark. Unicode doesn't
@@ -138,10 +167,23 @@ const TRADITIONAL: &[(char, char)] = &[
     ('應', '应'), ('該', '该'), ('與', '与'), ('還', '还'), ('裏', '里'), ('邊', '边'), ('並', '并'),
 ];
 
-/// `s` with the traditional characters in `TRADITIONAL` made simplified,
-/// for comparing words. Not for text that's passed on.
+/// `s` with the traditional characters in `TRADITIONAL` made simplified, and
+/// Arabic without what's often left out, for comparing words. Not for text
+/// that's passed on.
 pub fn simplified(s: &str) -> String {
-    s.chars().map(|c| TRADITIONAL.iter().find(|(t, _)| *t == c).map_or(c, |(_, simple)| *simple)).collect()
+    s.chars().filter_map(plain_arabic).map(|c| TRADITIONAL.iter().find(|(t, _)| *t == c).map_or(c, |(_, simple)| *simple)).collect()
+}
+
+/// Arabic letters that are written with or without their hamza or dots, as
+/// one; none for vowel marks and the line that only stretches a word.
+pub fn plain_arabic(c: char) -> Option<char> {
+    match c {
+        'أ' | 'إ' | 'آ' | 'ٱ' => Some('ا'),
+        'ة' => Some('ه'),
+        'ى' => Some('ي'),
+        '\u{064B}'..='\u{0652}' | '\u{0670}' | 'ـ' => None,
+        c => Some(c),
+    }
 }
 
 /// `s` in lower case, for comparing words. Turkish writes a capital "i" as
@@ -151,12 +193,13 @@ pub fn lower(s: &str) -> String {
     s.replace('İ', "i").to_lowercase()
 }
 
-/// `s` with a space either side of each Chinese character, so Chinese
-/// splits into words as spaced languages do. Other text is unchanged.
+/// `s` with a space either side of each Chinese character and hiragana, so
+/// Chinese and Japanese split into words as spaced languages do. Other text
+/// is unchanged.
 pub fn spaced(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for c in s.chars() {
-        if is_han(c) {
+        if is_unspaced(c) {
             out.push(' ');
             out.push(c);
             out.push(' ');
@@ -167,17 +210,17 @@ pub fn spaced(s: &str) -> String {
     out
 }
 
-/// Undo `spaced` for text passed on: no space between two Chinese
-/// characters or Chinese punctuation.
+/// Undo `spaced` for text passed on: no space between two Chinese or
+/// Japanese characters, or before punctuation.
 pub fn unspaced(s: &str) -> String {
-    let cjk = |c: char| is_han(c) || matches!(c as u32, 0x3000..=0x303F | 0xFF00..=0xFFEF);
+    let cjk = |c: char| is_han(c) || is_kana(c) || matches!(c as u32, 0x3000..=0x303F | 0xFF00..=0xFFEF);
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
     for (i, &c) in chars.iter().enumerate() {
         if c == ' ' {
             let before = out.chars().last();
             let after = chars[i + 1..].iter().find(|c| **c != ' ');
-            if before.is_some_and(cjk) && after.is_some_and(|c| cjk(*c)) {
+            if before.is_some_and(cjk) && after.is_some_and(|c| cjk(*c) || matches!(c, '?' | '!' | '.' | ',')) {
                 continue;
             }
             if before == Some(' ') {
@@ -225,7 +268,7 @@ impl Spoken {
 }
 
 /// `voice.language`: empty follows the desktop's locale; a code from the
-/// list uses that; anything else ("ja", "auto") goes to whisper as it is,
+/// list uses that; anything else ("th", "auto") goes to whisper as it is,
 /// with English for the rest.
 pub fn resolve(setting: &str) -> Spoken {
     resolve_with(setting, &locale())
@@ -261,7 +304,7 @@ fn locale_language(locale: &str) -> String {
     if matches!(base, "C" | "POSIX") { String::new() } else { base.split(['_', '-']).next().unwrap_or("").to_lowercase() }
 }
 
-pub static LANGUAGES: [Language; 30] = [
+pub static LANGUAGES: [Language; 32] = [
     Language {
         code: "en",
         name: "English",
@@ -1552,6 +1595,64 @@ pub static LANGUAGES: [Language; 30] = [
         },
     },
     Language {
+        code: "ja",
+        name: "Japanese",
+        native: "日本語",
+        // Hiragana and kanji are matched a character at a time, as Chinese is.
+        answers: AnswerWords {
+            always: &[
+                "もう聞かないで", "もう聞かなくていい", "聞かなくていい", "聞かないで", "毎回", "いつも", "常に", "これからは", "これからも",
+                "今後は", "今後も", "ずっと",
+            ],
+            deny: &[
+                "いいえ", "いえ", "いや", "いやだ", "だめ", "駄目", "ダメ", "やめて", "やめろ", "やめとく", "やめて", "しないで", "拒否", "却下",
+                "キャンセル", "中止", "ストップ", "ノー", "許可しない", "許可しません", "なし", "ううん", "無理",
+            ],
+            hedges: &[
+                "わからない", "分からない", "わかりません", "分かりません", "たぶん", "多分", "かもしれない", "かも", "ちょっと待って", "待って",
+                "考えさせて", "どうしよう", "どうかな", "もういい", "結構です",
+                // "Fine" or "no thanks, I'm fine": ask again.
+                "大丈夫",
+            ],
+            question_starts: &["何", "なに", "なん", "なぜ", "どうして", "どう", "どこ", "誰", "だれ", "いつ", "どの", "どれ"],
+            consent: &[
+                "うん", "ええ", "いい", "いいよ", "いいですよ", "いいね", "オーケー", "オッケー", "オーケーです", "了解", "了解です", "許可", "許可する",
+                "許可します", "お願い", "お願いします", "どうぞ", "もちろん", "もちろんです", "やって", "やってください", "実行", "実行して", "続けて",
+                "進めて", "構いません", "かまいません", "そうして", "そうです", "そう", "イエス", "承認", "ok",
+            ],
+            filler: &[
+                "じゃあ", "では", "それで", "それ", "今回は", "今回だけ", "今回", "一度だけ", "一回だけ", "ください", "ありがとう", "ありがとうございます",
+                "えっと", "あの", "まあ", "今", "すぐ", "ね", "よ", "です", "ぜひ",
+            ],
+            // Said first so that "はい、やって" has no "いや" in it.
+            agree: &["はい", "いい、やって", "問題ない", "問題ないです", "問題ありません", "問題なし"],
+        },
+        // A letter at a time, as they're matched: "ねえ", "あの", "えっと".
+        wake_fillers: &["ね", "え", "ぇ", "あ", "の", "っ", "と", "う", "ん", "は", "い", "お", "さ", "じ", "ゃ", "ー", "ヘイ", "ヘーイ", "オーケー", "オッケー", "ハイ", "ok"],
+        phrases: Phrases {
+            questions: [
+                "コマンドを実行してもいいですか？",
+                "ファイルを変更してもいいですか？",
+                "ファイルに書き込んでもいいですか？",
+                "ファイルを削除してもいいですか？",
+                "ファイルを移動してもいいですか？",
+                "ファイルを読んでもいいですか？",
+                "ウェブを検索してもいいですか？",
+                "ウェブページを開いてもいいですか？",
+                "ファイルを検索してもいいですか？",
+                "少し考えてもいいですか？",
+                "{}を使ってもいいですか？",
+            ],
+            yes_no: "はい、いいえ、でお答えください。",
+            use_a_tool: "ツールを使ってもいいですか？",
+            sorry: "すみません。",
+            checking: "確認しますね。",
+            sample: "こんにちは。これが私の声です。",
+            code_on_screen: "コードは画面にあります。",
+            command_on_screen: "画面にあるコマンド",
+        },
+    },
+    Language {
         code: "ko",
         name: "Korean",
         native: "한국어",
@@ -1605,6 +1706,56 @@ pub static LANGUAGES: [Language; 30] = [
             sample: "안녕하세요. 제 목소리는 이렇습니다.",
             code_on_screen: "코드는 화면에 있어요.",
             command_on_screen: "화면의 명령어",
+        },
+    },
+    Language {
+        code: "ar",
+        name: "Arabic",
+        native: "العربية",
+        answers: AnswerWords {
+            always: &[
+                "لا تسأل مرة أخرى", "لا تسألني مرة أخرى", "لا تسأل بعد الآن", "لا تسألني بعد الآن", "بدون سؤال", "دائما", "في كل مرة",
+                "كل مرة", "من الآن فصاعدا", "من الآن",
+            ],
+            deny: &["لا", "كلا", "لأ", "أبدا", "ممنوع", "توقف", "قف", "إلغاء", "ألغ", "الغي", "ارفض", "أرفض", "مرفوض", "لن", "ليس", "مش", "بلاش"],
+            hedges: &[
+                "لا أعرف", "لا أدري", "لست متأكدا", "لست متأكدة", "غير متأكد", "ربما", "يمكن", "قد", "انتظر", "لحظة", "دقيقة", "دعني أفكر",
+                "مش عارف", "لا أعتقد",
+            ],
+            question_starts: &["ما", "ماذا", "لماذا", "كيف", "أين", "متى", "هل", "أي", "كم", "ليش", "ليه", "شو", "إيش"],
+            consent: &[
+                "نعم", "أجل", "ايوه", "أيوا", "أيوة", "بلى", "اه", "موافق", "موافقة", "حسنا", "طيب", "تمام", "ماشي", "أوكي", "اوكيه", "ok", "طبعا",
+                "بالتأكيد", "أكيد", "بالطبع", "تفضل", "تفضلي", "اسمح", "أسمح", "مسموح", "افعل", "افعلها", "افعل ذلك", "نفذ", "نفذه", "استمر", "تابع",
+                "واصل", "جيد", "ممتاز", "صحيح",
+            ],
+            filler: &[
+                "هذه", "هذا", "المرة", "الآن", "فقط", "مرة", "واحدة", "من", "فضلك", "لو", "سمحت", "رجاء", "شكرا", "إذن", "يا", "لك", "بذلك", "ذلك",
+                "على", "كل", "حال", "يلا", "هيا", "إم", "آه",
+            ],
+            agree: &["لا مشكلة", "لا بأس", "لا مانع", "لا مانع لدي", "ما في مشكلة", "مفيش مشكلة", "بدون مشكلة", "لم لا", "ليس لدي مانع"],
+        },
+        wake_fillers: &["يا", "هاي", "مرحبا", "اه", "آه", "إم", "امم", "طيب", "حسنا", "نعم", "أوكي", "إذن", "هيا", "أهلا", "ok"],
+        phrases: Phrases {
+            questions: [
+                "هل يمكنني تنفيذ أمر؟",
+                "هل يمكنني تعديل ملف؟",
+                "هل يمكنني كتابة ملف؟",
+                "هل يمكنني حذف ملف؟",
+                "هل يمكنني نقل ملف؟",
+                "هل يمكنني قراءة ملف؟",
+                "هل يمكنني البحث في الويب؟",
+                "هل يمكنني فتح صفحة ويب؟",
+                "هل يمكنني البحث في الملفات؟",
+                "هل يمكنني التفكير قليلا؟",
+                "هل يمكنني استخدام {}؟",
+            ],
+            yes_no: "نعم أم لا، من فضلك.",
+            use_a_tool: "هل يمكنني استخدام أداة؟",
+            sorry: "عذرا.",
+            checking: "سأتحقق من ذلك.",
+            sample: "مرحبا. هكذا يبدو صوتي.",
+            code_on_screen: "الشفرة على الشاشة.",
+            command_on_screen: "الأمر على الشاشة",
         },
     },
     Language {
@@ -1779,11 +1930,11 @@ mod tests {
         assert_eq!((r.whisper.as_str(), r.code), ("de", "de"));
         // No locale, or one not in the list: English.
         assert_eq!(resolve_with("", "").code, "en");
-        assert_eq!(resolve_with("", "ja_JP.UTF-8").code, "en");
+        assert_eq!(resolve_with("", "th_TH.UTF-8").code, "en");
         assert_eq!(resolve_with("pt", "en_GB.UTF-8").code, "pt");
         // Something whisper knows but we don't: whisper gets it, the rest is English.
-        let r = resolve_with("ja", "de_DE.UTF-8");
-        assert_eq!((r.whisper.as_str(), r.code), ("ja", "en"));
+        let r = resolve_with("th", "de_DE.UTF-8");
+        assert_eq!((r.whisper.as_str(), r.code), ("th", "en"));
         assert_eq!(resolve_with("auto", "").whisper, "auto");
         assert_eq!(resolve_with(" DE ", "").code, "de");
     }

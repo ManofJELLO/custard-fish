@@ -86,8 +86,8 @@ pub(crate) fn after_phrase(text: &str, phrase: &str, language: &str) -> String {
     let phrase = listed(phrase);
     let words: Vec<&str> = text.split_whitespace().collect();
     let Some(last) = phrase.last() else { return text.to_string() };
-    // Chinese has no spaces to count words by: all of it, rather than none.
-    if language == "zh" {
+    // No spaces to count words by: all of it, rather than none.
+    if fsc_core::lang::spaceless(language) {
         return text.to_string();
     }
     let ends = |p: &[String], last: &String| words.iter().take(p.len() + 2).rposition(|w| plain(w) == *last);

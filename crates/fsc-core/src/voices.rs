@@ -75,7 +75,7 @@ macro_rules! supertonic {
 /// Of the languages FSC speaks, all but Chinese.
 pub static SUPERTONIC: &[VoiceInfo] =
     supertonic!(
-    "bg" "cs" "da" "de" "el" "en" "es" "et" "fi" "fr" "hi" "hr" "hu" "id" "it" "ko" "lt" "lv" "nl" "pl" "pt" "ro" "ru" "sk" "sl" "sv" "tr" "uk" "vi"
+    "ar" "bg" "cs" "da" "de" "el" "en" "es" "et" "fi" "fr" "hi" "hr" "hu" "id" "it" "ja" "ko" "lt" "lv" "nl" "pl" "pt" "ro" "ru" "sk" "sl" "sv" "tr" "uk" "vi"
 );
 
 /// FSC's own voices, each made from the averages of many people's (see
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!(SUPERTONIC.len(), 290);
+        assert_eq!(SUPERTONIC.len(), 310);
         assert!(OWN.iter().chain(SUPERTONIC).all(|v| crate::lang::find(v.lang).is_some() && parts(v.key).is_some_and(|(l, _)| l == v.lang)));
         assert_eq!(parts("de-M3-supertonic"), Some(("de", "M3")));
         assert_eq!(parts("en-NewYorkMan-supertonic"), Some(("en", "NewYorkMan")));

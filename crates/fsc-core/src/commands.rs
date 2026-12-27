@@ -4,7 +4,7 @@
 //! agent), with fillers and "please" either side left out. English's work
 //! in every language, as many people say "stop" whatever they speak.
 
-use crate::lang;
+use crate::lang::{self, spaceless};
 
 /// A spoken command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -390,6 +390,19 @@ const TABLE: &[Phrases] = &[
         &["挂断", "挂了", "再见", "拜拜", "就这样", "结束对话"],
         &["静音", "关掉声音", "去睡觉"],
     ]},
+    Phrases { code: "ja", polite: &["お願いします", "お願い", "ください", "はい", "じゃあ", "ねえ", "えっと", "もう", "ありがとう"], commands: [
+        &["止まって", "止めて", "ストップ", "やめて", "停止", "静かに", "静かにして", "黙って", "キャンセル", "もういい", "もういいよ", "十分"],
+        &["待って", "ちょっと待って", "一時停止", "ポーズ", "少し待って"],
+        &["続けて", "続き", "続きを話して", "再開", "再開して"],
+        &["もう一度", "もう一回", "もう一度言って", "もう一回言って", "繰り返して", "何て言った", "なんて言った", "何て言ったの"],
+        &["もっと大きく", "大きくして", "音量を上げて", "大きい声で", "もっと大きな声で"],
+        &["もっと小さく", "小さくして", "音量を下げて", "小さい声で", "もっと小さな声で"],
+        &["もっと速く", "もっと早く", "速く話して", "早く話して"],
+        &["もっとゆっくり", "ゆっくり", "ゆっくり話して"],
+        &["新しい会話", "新しい話題", "話題を変えよう", "新しい会話を始めて"],
+        &["さようなら", "バイバイ", "じゃあね", "またね", "以上", "以上です", "会話を終了", "会話を終わる", "切って"],
+        &["ミュート", "ミュートして", "おやすみ", "マイクを切って"],
+    ]},
     Phrases { code: "ko", polite: &["제발", "좀", "지금"], commands: [
         &["멈춰", "그만", "그만해", "정지", "조용히 해", "조용히", "닥쳐", "취소", "됐어", "이제 그만"],
         &["잠깐", "잠깐만", "잠시만", "잠시만요", "일시정지", "일시 정지", "기다려"],
@@ -402,6 +415,19 @@ const TABLE: &[Phrases] = &[
         &["새 대화", "새로운 대화", "새 주제"],
         &["끊어", "전화 끊어", "안녕히 계세요", "잘 있어", "끝", "그게 다야", "대화 종료", "대화 끝"],
         &["음소거", "소리 꺼"],
+    ]},
+    Phrases { code: "ar", polite: &["من فضلك", "لو سمحت", "رجاء", "شكرا", "الآن"], commands: [
+        &["توقف", "قف", "كفى", "يكفي", "اسكت", "اصمت", "هدوء", "إلغاء", "ألغ ذلك", "انس الأمر", "خلاص", "ستوب"],
+        &["انتظر", "لحظة", "دقيقة", "لحظة واحدة", "إيقاف مؤقت", "انتظر لحظة"],
+        &["استمر", "تابع", "أكمل", "واصل", "كمل"],
+        &["كرر", "أعد", "مرة أخرى", "مرة ثانية", "أعد ما قلت", "ماذا قلت", "كرر ذلك"],
+        &["أعلى", "بصوت أعلى", "ارفع الصوت", "ارفع صوتك", "تكلم بصوت أعلى"],
+        &["أخفض", "بصوت أخفض", "اخفض الصوت", "اخفض صوتك", "أهدأ", "وطي الصوت"],
+        &["أسرع", "تكلم أسرع", "بسرعة أكبر"],
+        &["أبطأ", "تكلم أبطأ", "ببطء", "على مهلك"],
+        &["محادثة جديدة", "موضوع جديد", "ابدأ محادثة جديدة"],
+        &["مع السلامة", "وداعا", "إلى اللقاء", "هذا كل شيء", "أنه المحادثة", "إنهاء المحادثة", "باي"],
+        &["كتم الصوت", "اكتم الصوت", "كتم", "اذهب إلى النوم"],
     ]},
     Phrases { code: "hi", polite: &["कृपया", "प्लीज़", "धन्यवाद", "अब"], commands: [
         &["बंद करो", "बस", "बस करो", "चुप", "चुप रहो", "रद्द करो", "जाने दो", "स्टॉप", "रुक जाओ"],
@@ -444,11 +470,6 @@ const TABLE: &[Phrases] = &[
     ]},
 ];
 
-/// A language written without spaces between words.
-pub(crate) fn spaceless(language: &str) -> bool {
-    matches!(language, "zh" | "ja" | "th")
-}
-
 /// Lower case, punctuation out, one space between words (none without
 /// spaces), and the spellings whisper varies on made one.
 pub(crate) fn normalise(text: &str, spaceless: bool) -> String {
@@ -460,8 +481,9 @@ pub(crate) fn normalise(text: &str, spaceless: bool) -> String {
             'ş' => Some('ș'),
             'ţ' => Some('ț'),
             '\u{093C}' => None, // Hindi's nukta, there or not
-            c if c.is_whitespace() || c.is_ascii_punctuation() || "¿¡«»„“”…–—।॥，。！？、：；·".contains(c) => Some(' '),
-            c => Some(c),
+            '،' | '؛' | '؟' => Some(' '),
+            c if c.is_whitespace() || c.is_ascii_punctuation() || "¿¡«»„“”…–—।॥，。！？、：；·「」・".contains(c) => Some(' '),
+            c => lang::plain_arabic(c),
         })
         .collect();
     let words: Vec<&str> = t.split_whitespace().map(|w| w.trim_matches('\'')).filter(|w| !w.is_empty()).collect();
@@ -540,6 +562,12 @@ mod tests {
         assert_eq!(heard("Stop. Stop!", "en"), Some(SpokenCommand::Stop));
         assert_eq!(heard("Okay, never mind, never mind.", "en"), Some(SpokenCommand::Stop));
         assert_eq!(heard("停停停", "zh"), Some(SpokenCommand::Stop));
+        assert_eq!(heard("ちょっと待って。", "ja"), Some(SpokenCommand::Pause));
+        assert_eq!(heard("もっとゆっくりお願いします。", "ja"), Some(SpokenCommand::Slower));
+        assert_eq!(heard("音楽を止めて", "ja"), None);
+        assert_eq!(heard("توقّف، من فضلك.", "ar"), Some(SpokenCommand::Stop));
+        assert_eq!(heard("مرّة أخرى؟", "ar"), Some(SpokenCommand::Repeat));
+        assert_eq!(heard("أوقف الموسيقى", "ar"), None);
         assert_eq!(heard("Stop the stop.", "en"), None);
         assert_eq!(heard("Say that again?", "en"), Some(SpokenCommand::Repeat));
         assert_eq!(heard("Louder, please!", "en"), Some(SpokenCommand::Louder));

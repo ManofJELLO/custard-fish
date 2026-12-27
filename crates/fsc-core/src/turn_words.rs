@@ -64,7 +64,7 @@ pub fn is_thinking(word: &str, language: &str) -> bool {
 /// isn't finished (`ending`), but nobody wants them typed or sent. Nothing
 /// is left of a transcript that's only "Um."
 pub fn without_thinking(text: &str, language: &str) -> String {
-    if language == "zh" {
+    if lang::spaceless(language) {
         return text.to_string();
     }
     let mut out: Vec<String> = Vec::new();
@@ -72,6 +72,7 @@ pub fn without_thinking(text: &str, language: &str) -> String {
     let mut capital = false;
     // The last one was a thinking sound: the comma before it ends nothing.
     let mut ended_thinking = false;
+    let ends = |c: char| matches!(c, '.' | '!') || lang::asks(c, language);
     for token in text.split_whitespace() {
         let word = token.trim_matches(|c: char| !lang::is_word_char(c));
         // "Hum a tune": the sound has a mark after it.
@@ -87,13 +88,13 @@ pub fn without_thinking(text: &str, language: &str) -> String {
             out.push(token);
             continue;
         }
-        let starts = out.last().is_none_or(|w| w.ends_with(['.', '?', '!']));
+        let starts = out.last().is_none_or(|w| w.ends_with(ends));
         capital |= starts && word.chars().next().is_some_and(char::is_uppercase);
         // The mark that ended it ends the word before: "like, um?" is
         // "like?". Not a trailing-off "um..." in the middle.
-        let mark = token.chars().last().filter(|c| matches!(c, '.' | '?' | '!')).filter(|_| !token.ends_with(".."));
+        let mark = token.chars().last().filter(|c| ends(*c)).filter(|_| !token.ends_with(".."));
         if let (Some(mark), Some(prev)) = (mark, out.last_mut())
-            && !prev.ends_with(['.', '?', '!'])
+            && !prev.ends_with(ends)
         {
             *prev = format!("{}{mark}", prev.trim_end_matches([',', ';', ':', '…']));
         }
@@ -150,33 +151,41 @@ const DANGLING: &[(&str, &[&str])] = &[
     ("id", &["dan", "atau", "tapi", "karena", "bahwa", "kalau", "jika", "dengan", "untuk", "dari", "yang", "anu"]),
     ("vi", &["và", "hoặc", "nhưng", "vì", "nếu", "với", "của"]),
     ("hi", &["और", "या", "लेकिन", "क्योंकि", "कि", "अगर", "के", "की", "का", "मेरा", "मेरी"]),
+    ("ar", &["و", "أو", "لكن", "ولكن", "لأن", "أن", "إن", "إذا", "في", "من", "إلى", "على", "عن", "مع", "الذي", "التي", "يعني"]),
     ("ko", &["그리고", "그런데", "근데", "그래서", "하지만", "왜냐하면", "어", "저"]),
 ];
 
-/// Chinese has no spaces: what a sentence doesn't end with.
-const ZH_DANGLING: &[&str] =
-    &["和", "跟", "但是", "可是", "因为", "所以", "然后", "还有", "而且", "或者", "如果", "那个", "就是", "嗯", "呃"];
+/// Languages without spaces: what a sentence doesn't end with. Not Japanese
+/// "は" ("明日の天気は" is a question, and "こんにちは" ends so) or "と" ("もっと").
+const DANGLING_LETTERS: &[(&str, &[&str])] = &[
+    ("zh", &["和", "跟", "但是", "可是", "因为", "所以", "然后", "还有", "而且", "或者", "如果", "那个", "就是", "嗯", "呃"]),
+    ("ja", &["を", "が", "けど", "けれど", "ので", "そして", "それから", "それで", "でも", "だから", "または", "とか", "あの", "あのー", "えっと", "えーと", "ええと", "うーん", "んー"]),
+];
 
 /// How `text` (a transcript, in `language`, whisper's code) ends.
 pub fn ending(text: &str, language: &str) -> Ending {
     let t = text.trim();
     let last = t.rsplit(|c: char| !lang::is_word_char(c)).find(|w| !w.is_empty()).unwrap_or("");
-    if is_thinking(last, language) || (language == "zh" && t.trim_end_matches(|c: char| !lang::is_word_char(c)).ends_with(['嗯', '呃'])) {
+    let letters = DANGLING_LETTERS.iter().find(|(code, _)| *code == language).map(|(_, w)| *w);
+    let unmarked = t.trim_end_matches(|c: char| !lang::is_word_char(c));
+    // Whatever mark whisper put after it.
+    let trailing = ["嗯", "呃", "えっと", "えーと", "ええと", "うーん", "んー"];
+    if is_thinking(last, language) || letters.is_some() && trailing.iter().any(|w| unmarked.ends_with(w)) {
         return Ending::Unfinished;
     }
-    if t.ends_with(['?', '!', '？', '！']) {
+    if t.ends_with(|c| matches!(c, '!' | '！') || lang::asks(c, language)) {
         return Ending::Finished;
     }
-    if t.ends_with(['…', ',', '，', '、', '-', '–', '—', ';', ':']) || t.ends_with("..") {
+    if t.ends_with(['…', ',', '，', '、', '،', '؛', '-', '–', '—', ';', ':']) || t.ends_with("..") {
         return Ending::Unfinished;
     }
-    let t = lang::lower(t.trim_end_matches(|c: char| !lang::is_word_char(c)));
+    let t = lang::lower(unmarked);
     if t.is_empty() {
         return Ending::Unknown;
     }
-    if language == "zh" {
+    if let Some(letters) = letters {
         let t = lang::simplified(&t);
-        return if ZH_DANGLING.iter().any(|w| t.ends_with(w)) { Ending::Unfinished } else { Ending::Unknown };
+        return if letters.iter().any(|w| t.ends_with(w)) { Ending::Unfinished } else { Ending::Unknown };
     }
     let words = DANGLING.iter().find(|(code, _)| *code == language).map_or(&[][..], |(_, w)| *w);
     // The words at the end, one or two ("för att").
@@ -251,6 +260,16 @@ mod tests {
         assert_eq!(ending("Jag vill, för att", "sv"), Ending::Unfinished);
         assert_eq!(ending("Я хочу узнать, ну", "ru"), Ending::Unfinished);
         assert_eq!(ending("今天天气怎么样，还有", "zh"), Ending::Unfinished);
+        assert_eq!(ending("明日の天気を", "ja"), Ending::Unfinished);
+        assert_eq!(ending("明日の天気は", "ja"), Ending::Unknown);
+        assert_eq!(ending("明日の天気は、えっと。", "ja"), Ending::Unfinished);
+        assert_eq!(ending("明日は雨？", "ja"), Ending::Finished);
+        assert_eq!(ending("ما هو الطقس في", "ar"), Ending::Unfinished);
+        assert_eq!(ending("ما هو الطقس غدا،", "ar"), Ending::Unfinished);
+        assert_eq!(ending("كيف الطقس غدا؟", "ar"), Ending::Finished);
+        // Greek asks with ";", which elsewhere means there's more.
+        assert_eq!(ending("Τι καιρό θα κάνει αύριο;", "el"), Ending::Finished);
+        assert_eq!(ending("What's the weather;", "en"), Ending::Unfinished);
         assert_eq!(ending("今天天气怎么样。", "zh"), Ending::Unknown);
         // Words that end a sentence elsewhere aren't thinking or dangling there.
         assert_eq!(ending("Wo wohnt er?", "de"), Ending::Finished);

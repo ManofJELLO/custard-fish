@@ -88,7 +88,7 @@ fn supertonic_round_trip() {
         row[b.len()]
     };
     let own = set("FSC_TEST_SAY").map(|f| std::fs::read_to_string(f).unwrap());
-    let langs = list("FSC_TEST_LANGS", "bg,cs,da,de,el,en,es,et,fi,fr,hi,hr,hu,id,it,ko,lt,lv,nl,pl,pt,ro,ru,sk,sl,sv,tr,uk,vi");
+    let langs = list("FSC_TEST_LANGS", "ar,bg,cs,da,de,el,en,es,et,fi,fr,hi,hr,hu,id,it,ja,ko,lt,lv,nl,pl,pt,ro,ru,sk,sl,sv,tr,uk,vi");
     let (mut wrong, mut all) = (0, 0);
     for l in lang::LANGUAGES.iter().filter(|l| langs.iter().any(|c| c == l.code)) {
         stt.set_language(l.code);
@@ -113,7 +113,7 @@ fn supertonic_round_trip() {
                 let heard = stt.transcribe(&audio).unwrap();
                 let (said, got) = (letters(line), letters(&heard));
                 let n = apart(&said, &got);
-                if n * 10 > said.len() {
+                if own.is_some() || n * 10 > said.len() {
                     eprintln!("  {} {style} {line:?} was heard as {heard:?}", l.code);
                 }
                 bad += n;
@@ -127,6 +127,53 @@ fn supertonic_round_trip() {
     let share = 100.0 * wrong as f32 / all.max(1) as f32;
     eprintln!("all: {share:.1}% of {all} letters wrong");
     assert!(own.is_some() || share < 5.0);
+}
+
+/// "Custard fish" as a speaker of each language says it, and whether that
+/// wakes it. `FSC_TEST_LANGS`, `FSC_TEST_STYLES` and `FSC_TEST_MODEL` as above.
+/// `cargo test -p fsc-audio --release -- --ignored --nocapture phrase_in_other_languages`
+#[test]
+#[ignore]
+fn phrase_in_other_languages() {
+    let list = |name: &str, usual: &str| std::env::var(name).unwrap_or(usual.into()).split(',').map(str::to_string).collect::<Vec<_>>();
+    let cfg = test_cfg();
+    let only = models::SpeechModels { main: models::whisper_path(&cfg), wake: None, cpu: None, slow: None };
+    let stt = Stt::load(&only, "en", cfg.gpu, &cfg.wake_phrase).unwrap();
+    let said = [
+        ("ru", "Кастард фиш", "какая завтра погода в Москве?"),
+        ("uk", "Кастард фіш", "яка завтра погода у Києві?"),
+        ("bg", "Къстърд фиш", "какво ще е времето утре в София?"),
+        ("el", "Custard fish", "τι καιρό θα κάνει αύριο στην Αθήνα;"),
+        ("hi", "कस्टर्ड फिश", "कल दिल्ली में मौसम कैसा रहेगा?"),
+        ("ko", "커스터드 피시", "내일 서울 날씨 어때?"),
+        ("ja", "カスタードフィッシュ", "明日の東京の天気は？"),
+        ("ar", "كاسترد فيش", "كيف الطقس غدا في القاهرة؟"),
+        ("tr", "Custard fish", "yarın hava nasıl olacak?"),
+        ("vi", "Custard fish", "ngày mai thời tiết thế nào?"),
+        ("de", "Custard fish", "wie wird das Wetter morgen?"),
+        ("fr", "Custard fish", "quel temps fera-t-il demain ?"),
+        ("es", "Custard fish", "¿qué tiempo hará mañana?"),
+        ("pl", "Custard fish", "jaka będzie jutro pogoda?"),
+    ];
+    let codes = said.map(|(l, ..)| l).join(",");
+    for (l, phrase, then) in said.iter().filter(|(l, ..)| list("FSC_TEST_LANGS", &codes).iter().any(|c| c == l)) {
+        stt.set_language(l);
+        let (mut woke, mut all) = (0, 0);
+        for style in list("FSC_TEST_STYLES", "F1,F3,F5,M1,M3,M5") {
+            let mut tts = Tts::load(test_env(), &format!("{l}-{style}-supertonic"), 1.0, true).unwrap();
+            let mut audio = vec![0.0; PREROLL];
+            io::Resampler::new(supertonic::SAMPLE_RATE, MIC_RATE).push(&tts.synth(&format!("{phrase}, {then}")).unwrap(), &mut audio);
+            audio.extend(vec![0.0; MIC_RATE as usize / 2]);
+            let heard = stt.transcribe(&audio).unwrap();
+            let hit = wake::match_wake_after(&heard, &cfg.wake_phrase, wake::Lead::Fillers, l).is_some();
+            if !hit {
+                eprintln!("  {l} {style}: {heard:?}");
+            }
+            woke += usize::from(hit);
+            all += 1;
+        }
+        eprintln!("{l}: woke {woke} of {all}");
+    }
 }
 
 /// 16-bit mono.

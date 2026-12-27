@@ -38,7 +38,7 @@ const USUAL_SPEED: f32 = 1.05;
 const GAIN: f32 = 2.2;
 /// It was taught on no more than this at once. Korean says more with each.
 const LONGEST: usize = 300;
-const LONGEST_KOREAN: usize = 120;
+const LONGEST_DENSE: usize = 120;
 
 /// How a voice sounds, and how it takes its time.
 #[derive(Deserialize)]
@@ -315,6 +315,7 @@ fn readable(text: &str, lang: &str) -> String {
             '–' | '—' | '‑' | '−' => out.push('-'),
             '“' | '”' | '„' => out.push('"'),
             '‘' | '’' | '´' | '`' => out.push('\''),
+            '؛' => out.push(';'),
             '_' | '[' | ']' | '|' | '/' | '⁄' | '#' | '→' | '←' | '\\' => out.push(' '),
             '@' if lang == "en" => out.push_str(" at "),
             c if c.is_whitespace() => out.push(' '),
@@ -325,7 +326,7 @@ fn readable(text: &str, lang: &str) -> String {
     for mark in [",", ".", "!", "?", ";", ":"] {
         out = out.replace(&format!(" {mark}"), mark);
     }
-    if !out.ends_with(|c: char| ".!?;:,'\")}»。」』".contains(c)) {
+    if !out.ends_with(|c: char| ".!?;:,'\")}»。」』؟،".contains(c)) {
         out.push('.');
     }
     out
@@ -387,14 +388,17 @@ fn decimals(fraction: char) -> Option<&'static str> {
 
 /// `text` a sentence at a time, none longer than it can say at once.
 pub fn sentences(text: &str, lang: &str) -> Vec<String> {
-    let longest = if lang == "ko" { LONGEST_KOREAN } else { LONGEST };
+    let longest = if matches!(lang, "ko" | "ja") { LONGEST_DENSE } else { LONGEST };
     let mut out = Vec::new();
     for line in text.lines() {
         let line = if lang == "en" { &crate::numbers::in_words(line) } else { line };
         let mut start = 0;
         for (i, c) in line.char_indices() {
             let end = i + c.len_utf8();
-            if !matches!(c, '.' | '?' | '!' | '…' | '।') || !line[end..].starts_with(char::is_whitespace) {
+            let spaced = matches!(c, '.' | '!' | '…' | '।') || fsc_core::lang::asks(c, lang);
+            // Chinese and Japanese leave no space after a sentence.
+            let close = matches!(c, '。' | '！' | '？') && !line[end..].starts_with(['。', '！', '？', '」', '』', '）']);
+            if !(close || spaced && line[end..].starts_with(char::is_whitespace)) {
                 continue;
             }
             let (so_far, before) = (line[start..end].trim(), &line[start..i]);
@@ -415,7 +419,9 @@ pub fn sentences(text: &str, lang: &str) -> Vec<String> {
 fn split_long(mut text: &str, longest: usize, out: &mut Vec<String>) {
     while let Some((most, _)) = text.char_indices().nth(longest) {
         let head = &text[..most];
-        let at = head.rfind([',', ';', ':']).map(|i| i + 1).filter(|i| *i >= most / 3 && text[*i..].starts_with(' '));
+        let at = head.rfind([',', ';', ':', '،']).map(|i| i + 1).filter(|i| *i >= most / 3);
+        let at = at.map(|i| text.ceil_char_boundary(i)).filter(|i| text[*i..].starts_with(' '));
+        let at = at.or_else(|| head.rfind('、').map(|i| i + '、'.len_utf8()).filter(|i| *i >= most / 3));
         let at = at.or_else(|| head.rfind(' ')).filter(|i| *i > 0).unwrap_or(most);
         out.push(text[..at].trim().to_string());
         text = text[at..].trim();
@@ -469,6 +475,11 @@ mod tests {
         assert_eq!(all("Yesterday I asked Dr. Smith about it."), ["Yesterday I asked Dr. Smith about it."]);
         assert_eq!(all("Does the U.S. ever start one? It meets at 9 a.m. on Friday.").len(), 2);
         assert_eq!(sentences("Das Treffen ist am 14. März um 15:30 Uhr.", "de").len(), 1);
+        // No space after a sentence, nor any before its quote ends.
+        let ja = sentences("明日の東京は朝から晴れるでしょう。彼は「ありがとうございました。」と言って帰りました。", "ja");
+        assert_eq!(ja, ["明日の東京は朝から晴れるでしょう。", "彼は「ありがとうございました。」と言って帰りました。"]);
+        assert_eq!(sentences("كيف سيكون الطقس غدا؟ سيكون مشمسا.", "ar").len(), 2);
+        assert_eq!(sentences("Τι καιρό θα κάνει αύριο; Θα έχει ήλιο.", "el").len(), 2);
         assert_eq!(all("Version 3.5 is out now"), ["Version three point five is out now"]);
         assert_eq!(all("one line\nand another\n\n"), ["one line", "and another"]);
         assert!(all(" ").is_empty());
@@ -481,6 +492,8 @@ mod tests {
         assert!(parts.iter().all(|p| p.chars().count() <= LONGEST), "{parts:?}");
         assert!(parts[0].ends_with(','));
         assert_eq!(parts.join(" "), text);
+        let parts = sentences(&format!("{}、{}", "あ".repeat(80), "い".repeat(90)), "ja");
+        assert_eq!(parts.iter().map(|p| p.chars().count()).collect::<Vec<_>>(), [81, 90]);
         // Nowhere to cut, and letters longer than a byte.
         let parts = sentences(&"é".repeat(700), "en");
         assert_eq!(parts.iter().map(|p| p.chars().count()).collect::<Vec<_>>(), [300, 300, 100]);

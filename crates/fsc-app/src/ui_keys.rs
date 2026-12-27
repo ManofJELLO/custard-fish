@@ -120,9 +120,10 @@ fn the_status_word_fits_the_dot_font_or_stays_english() {
     use crate::draw::dotfont;
     let wide = 12; // letters the status line has room for beside the record dot
     for (code, _) in ui_text::FILES {
-        // Chinese, Korean and Hindi have no 5x7 letters, and Vietnamese
-        // stacks two marks on one: these show the English word, by design.
-        let english = matches!(*code, "zh" | "ko" | "hi" | "vi");
+        // Chinese, Japanese, Korean, Hindi and Arabic have no 5x7 letters, and
+        // Vietnamese stacks two marks on one: these show the English word, by
+        // design.
+        let english = matches!(*code, "zh" | "ja" | "ko" | "hi" | "ar" | "vi");
         let words = fsc_core::Phase::ALL.map(|p| ui_text::tr_in(code, p.label()));
         assert_eq!(words.iter().all(|w| dotfont::draws(w)), !english, "{code}: {words:?}");
         if !english {
