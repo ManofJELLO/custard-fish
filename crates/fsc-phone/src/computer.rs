@@ -67,7 +67,7 @@ pub enum Heard {
     /// This phone has just been paired.
     Paired(Phone),
     /// See `FromPhone::Ask`. Each comes once, however often it's sent.
-    Ask { id: Id, text: String, voice: Option<String>, early: bool, typed: bool },
+    Ask { id: Id, text: String, voice: Option<String>, early: bool, typed: bool, unlocked: bool },
     Stands(Id),
     Stop(Id),
     /// Only say this, with that voice.
@@ -613,12 +613,12 @@ impl Telling {
 fn hear(inner: &Inner, phone: EndpointId, m: FromPhone, telling: &mut Option<Telling>) -> Option<FromComputer> {
     let host = &inner.host;
     match m {
-        FromPhone::Ask { id: number, text, have, voice, heard, early, typed } => {
+        FromPhone::Ask { id: number, text, have, voice, heard, early, typed, unlocked } => {
             let id = Id { phone, number };
             *telling = Some(Telling { id, have, heard, asks: Vec::new() });
             if inner.is_new(id) {
                 let text = text.chars().take(LONGEST_QUESTION).collect();
-                host.heard(Heard::Ask { id, text, voice, early, typed });
+                host.heard(Heard::Ask { id, text, voice, early, typed, unlocked });
             } else if !early {
                 // It may have been when it was first asked.
                 host.heard(Heard::Stands(id));
@@ -780,7 +780,7 @@ mod tests {
     }
 
     fn ask(id: u64, early: bool) -> FromPhone {
-        FromPhone::Ask { id, text: "What time is it?".into(), have: 0, voice: None, heard: 0, early, typed: false }
+        FromPhone::Ask { id, text: "What time is it?".into(), have: 0, voice: None, heard: 0, early, typed: false, unlocked: true }
     }
 
     #[tokio::test]
@@ -885,7 +885,7 @@ mod tests {
         let id = Id { phone, number: 7 };
         line.say(ask(7, false)).await;
         assert_eq!(line.all().await, [FromComputer::Got { id: 7 }]);
-        assert_eq!(r.fscd.took(), [Heard::Ask { id, text: "What time is it?".into(), voice: None, early: false, typed: false }]);
+        assert_eq!(r.fscd.took(), [Heard::Ask { id, text: "What time is it?".into(), voice: None, early: false, typed: false, unlocked: true }]);
         r.computer.text(id, "Half past é");
         r.computer.sound(id, &vec![vec![1, 2]; PACKETS + 1]);
         let all = line.all().await;
@@ -896,7 +896,7 @@ mod tests {
         r.computer.done(id, None);
         r.computer.text(id, " And more?");
         let (mut line, _) = r.call(phone, None).await;
-        line.say(FromPhone::Ask { id: 7, text: "What time is it?".into(), have: 11, voice: None, heard: PACKETS, early: false, typed: false }).await;
+        line.say(FromPhone::Ask { id: 7, text: "What time is it?".into(), have: 11, voice: None, heard: PACKETS, early: false, typed: false, unlocked: true }).await;
         let all = line.all().await;
         let rest = [
             FromComputer::Got { id: 7 },
@@ -951,7 +951,7 @@ mod tests {
         line.say(ask(2, true)).await;
         line.say(FromPhone::Stands { id: 2 }).await;
         line.all().await;
-        let early = |n| Heard::Ask { id: id(n), text: "What time is it?".into(), voice: None, early: true, typed: false };
+        let early = |n| Heard::Ask { id: id(n), text: "What time is it?".into(), voice: None, early: true, typed: false, unlocked: true };
         assert_eq!(r.fscd.took(), [early(1), Heard::Stop(id(1)), early(2), Heard::Stands(id(2))]);
     }
 

@@ -407,7 +407,7 @@ class Talk(private val app: Context) {
         early = null
         problem = ""
         silent = typed && !saysTyped
-        val id = already?.id ?: phone.ask(text, if (silent) null else speaking.computers, false, silent)
+        val id = already?.id ?: phone.ask(text, if (silent) null else speaking.computers, false, silent, !locked())
         turn = Turn(text, id).also(turns::add)
         latest = turn
         soFar = ""
@@ -428,7 +428,7 @@ class Talk(private val app: Context) {
     private fun askEarly(text: String) {
         if (early?.let { sameWords(it.text, text) } == true) return
         forget()
-        early = Early(text, phone.ask(text, speaking.computers, true, false))
+        early = Early(text, phone.ask(text, speaking.computers, true, false, !locked()))
         times.remove("early")
         mark("early")
     }

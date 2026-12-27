@@ -5,6 +5,10 @@
 //! A phone asks early, before it's certain that its user has finished. Until
 //! it says so (`Stands`) the agent may only think, and nothing shows here;
 //! dropped, it leaves no trace but in the agent's own memory of the session.
+//!
+//! Asked while the phone is locked, it may be anybody's: the agent then asks
+//! before it changes anything, whatever its mode, and to say yes the phone
+//! has to be unlocked.
 
 use super::*;
 use crate::phones::Speech;
@@ -139,11 +143,11 @@ impl Controller {
                 page.said = fill("{name} is connected.", &[("name", &p.name)]);
                 notify(&page.said);
             }
-            Heard::Ask { id, text, voice, early, typed } => {
+            Heard::Ask { id, text, voice, early, typed, unlocked } => {
                 if let (Some(p), Some(voice)) = (&self.phones, voice) {
                     p.answer_aloud(id, voice);
                 }
-                self.phone_ask(id, &text, early, typed);
+                self.phone_ask(id, &text, early, typed, !unlocked);
             }
             Heard::Say { id, text, voice } => {
                 if let Some(p) = &self.phones {
@@ -182,9 +186,9 @@ impl Controller {
         )
     }
 
-    fn phone_ask(&mut self, id: Id, text: &str, early: bool, typed: bool) {
+    fn phone_ask(&mut self, id: Id, text: &str, early: bool, typed: bool, locked: bool) {
         let Some(line) = self.line.clone() else { return };
-        let phone = Question::new(id, line, typed);
+        let phone = Question::new(id, line, typed, locked);
         let text = text.trim().to_string();
         if text.is_empty() {
             return phone.done(None);

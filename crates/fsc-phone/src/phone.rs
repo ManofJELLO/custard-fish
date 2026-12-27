@@ -135,9 +135,10 @@ impl Phone {
     /// of that by `Done`, it couldn't. `early`: they may go on talking;
     /// nothing is done for it until `stands`, and nothing kept of it if it's
     /// stopped.
-    /// `typed`: they'll read the answer.
-    pub fn ask(&self, text: String, voice: Option<String>, early: bool, typed: bool) -> u64 {
-        self.send(text, voice, false, early, typed)
+    /// `typed`: they'll read the answer. `unlocked`: the phone is. If not,
+    /// the computer changes nothing without a `Permission`.
+    pub fn ask(&self, text: String, voice: Option<String>, early: bool, typed: bool, unlocked: bool) -> u64 {
+        self.send(Question { id: 0, text, voice, only_say: false, early, typed, unlocked })
     }
 
     /// The early question `id` was all of it.
@@ -153,7 +154,7 @@ impl Phone {
     /// Have the computer say `text`, to hear what `voice` is like. Goes as
     /// `ask` does.
     pub fn say(&self, text: String, voice: String) -> u64 {
-        self.send(text, Some(voice), true, false, false)
+        self.send(Question { id: 0, text, voice: Some(voice), only_say: true, early: false, typed: false, unlocked: false })
     }
 
     pub fn stop(&self) {
@@ -177,9 +178,10 @@ impl Phone {
 }
 
 impl Phone {
-    fn send(&self, text: String, voice: Option<String>, only_say: bool, early: bool, typed: bool) -> u64 {
+    /// Gives it its number.
+    fn send(&self, q: Question) -> u64 {
         let id = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = self.link.send(Do::Ask(Question { id, text, voice, only_say, early, typed }));
+        let _ = self.link.send(Do::Ask(Question { id, ..q }));
         id
     }
 }

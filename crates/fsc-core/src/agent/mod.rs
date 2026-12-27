@@ -172,6 +172,9 @@ pub struct Prompt {
     /// agent may only think about it until `AgentHandle::stands`. One that
     /// can't be kept from using its tools isn't asked before that.
     pub early: bool,
+    /// Whoever asks may not be the user (their phone is locked): whatever
+    /// the mode, the agent asks before it changes anything.
+    pub careful: bool,
 }
 
 impl From<String> for Prompt {
@@ -288,7 +291,7 @@ impl AgentHandle {
     pub fn stand_in() -> (Self, impl FnMut() -> Vec<String>) {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let name = |r| match r {
-            Req::Ask(p) => format!("ask {}{}", if p.early { "early " } else { "" }, p.text),
+            Req::Ask(p) => format!("ask {}{}{}", if p.early { "early " } else { "" }, if p.careful { "carefully " } else { "" }, p.text),
             Req::Add(p) => format!("add {}", p.text),
             Req::Interrupt => "interrupt".into(),
             Req::Stands => "stands".into(),
@@ -462,6 +465,10 @@ pub(crate) trait Conn: Send {
     /// From now on no tool runs, not even an allowed one, until this is
     /// turned off (queued, like an answer) or the turn ends.
     fn hold(&mut self, _on: bool) {}
+    /// Between turns: from now on ask before changing anything, whatever
+    /// mode the user has chosen, or go back to that. The menu goes on showing
+    /// theirs. An error: it can't be made to ask.
+    fn careful(&mut self, on: bool) -> impl Future<Output = Result<Vec<Event>, String>> + Send;
     /// Ask the agent to stop the current turn, and to forget what was added
     /// that it hasn't read. It still ends with `TurnEnd`.
     fn interrupt(&mut self) -> impl Future<Output = std::io::Result<()>> + Send;
@@ -738,12 +745,21 @@ impl<B: Backend, F: Fn(AgentEvent)> Session<B, F> {
             self.kept = Some(prompt.clone());
             return;
         }
+        let events = match c.careful(prompt.careful).await {
+            Ok(events) => events,
+            Err(e) => {
+                let error = format!("the phone is locked, and the agent can't be made to ask first ({e}): unlock it and ask again");
+                (self.emit)(AgentEvent::TurnDone { ok: false, interrupted: false, error: Some(error) });
+                return;
+            }
+        };
         c.hold(prompt.early);
         if let Err(e) = c.prompt(&prompt.text, &prompt.images).await {
             (self.emit)(AgentEvent::TurnDone { ok: false, interrupted: false, error: Some(e.to_string()) });
             self.conn = None;
             return;
         }
+        self.apply(events);
         self.dirty = true;
         self.turn = Turn { active: true, ..Default::default() };
     }
@@ -1519,6 +1535,8 @@ mod tests {
             pub log: Arc<Mutex<Vec<String>>>,
             /// The running session's output.
             out: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
+            /// It has no mode in which it asks first.
+            pub wont_ask: Arc<std::sync::atomic::AtomicBool>,
         }
 
         impl Fake {
@@ -1539,6 +1557,7 @@ mod tests {
             rx: mpsc::UnboundedReceiver<String>,
             pending: Vec<String>,
             outbox: Vec<String>,
+            careful: bool,
         }
 
         impl Backend for Fake {
@@ -1556,7 +1575,7 @@ mod tests {
                 let (tx, rx) = mpsc::unbounded_channel();
                 *self.out.lock().unwrap() = Some(tx);
                 self.note(format!("start {}", prompt.contains("- likes tea")));
-                Ok((FakeConn { fake: self.clone(), rx, pending: Vec::new(), outbox: Vec::new() }, Vec::new()))
+                Ok((FakeConn { fake: self.clone(), rx, pending: Vec::new(), outbox: Vec::new(), careful: false }, Vec::new()))
             }
         }
 
@@ -1605,6 +1624,12 @@ mod tests {
             async fn add(&mut self, text: &str, _: &[Image]) -> std::io::Result<bool> {
                 self.fake.note(format!("add {text}"));
                 Ok(true)
+            }
+            async fn careful(&mut self, on: bool) -> Result<Vec<Event>, String> {
+                if std::mem::replace(&mut self.careful, on) != on {
+                    self.fake.note(format!("careful {on}"));
+                }
+                if on && self.fake.wont_ask.load(std::sync::atomic::Ordering::Relaxed) { Err("no such mode".into()) } else { Ok(Vec::new()) }
             }
             async fn interrupt(&mut self) -> std::io::Result<()> {
                 self.fake.note("interrupt".into());
@@ -1746,6 +1771,36 @@ mod tests {
         h.send(Req::Stands);
         h.settle().await;
         assert_eq!(h.fake.log()[1..], ["prompt delete the old logs"]);
+    }
+
+    /// Asked on a locked phone. An agent that can't be made to ask first
+    /// never hears of it.
+    #[tokio::test]
+    async fn a_careful_question_is_only_for_an_agent_that_asks_first() {
+        let mut h = Harness::new("careful");
+        let careful = |t: &str| Req::Ask(Prompt { careful: true, ..t.into() });
+        for q in [careful("one"), careful("two"), Req::Ask("three".into())] {
+            h.send(q);
+            h.settle().await;
+            h.fake.say("end");
+            assert!(matches!(h.next().await, AgentEvent::TurnDone { ok: true, .. }));
+        }
+        assert_eq!(h.fake.log()[1..], ["careful true", "prompt one", "prompt two", "careful false", "prompt three"]);
+        h.fake.wont_ask.store(true, std::sync::atomic::Ordering::Relaxed);
+        h.send(careful("four"));
+        assert!(matches!(h.next().await, AgentEvent::TurnDone { ok: false, error: Some(e), .. } if e.contains("no such mode")));
+        assert!(!h.fake.log().contains(&"prompt four".into()));
+        // Nor is one that waits to stand any less careful.
+        h.fake.wont_ask.store(false, std::sync::atomic::Ordering::Relaxed);
+        h.send(Req::Ask("five".into()));
+        h.settle().await;
+        h.fake.say("end");
+        h.next().await;
+        h.send(Req::Ask(Prompt { early: true, careful: true, ..Prompt::from("six") }));
+        h.send(Req::Stands);
+        h.settle().await;
+        let log = h.fake.log();
+        assert_eq!(log[log.len() - 2..], ["careful true", "prompt six"]);
     }
 
     #[tokio::test]

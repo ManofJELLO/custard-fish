@@ -83,6 +83,13 @@ phone's own hears, so no word is lost.
   only on the computer. Nothing can be allowed there unless all of it was shown: fscd checks
   the length (8000 letters), the app that they scrolled to the end. Letters that don't show
   are written out. As on the computer, writing a file shows its name, not what goes in it.
+- Anybody can ask a locked phone something, and an agent in a mode such as **Auto** acts
+  without a question. So `Ask` says whether the phone was `unlocked`. If it wasn't, or an older
+  app doesn't say, the agent is put in its mode that asks first until the next question that
+  needn't be (`Conn::careful`); the **Mode** menu goes on showing the user's. If it can't be,
+  the question isn't asked. What is always allowed still is, such as reading and web searches,
+  and the agents' own folder can be written to. An agent of one's own (`[acp]`) is put in the
+  mode it starts in, which may not ask: its owner has to know.
 
 ## In the conversation
 

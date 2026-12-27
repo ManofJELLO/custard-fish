@@ -64,6 +64,8 @@ pub(crate) struct Acp {
 struct Settings {
     model: String,
     mode: String,
+    /// Its mode that asks first (`Preset::asks`).
+    asks: &'static str,
     auto_allow: Vec<String>,
     /// The screen tool, offered to every session.
     screen: Option<super::ScreenServer>,
@@ -96,6 +98,7 @@ impl Acp {
             settings: Settings {
                 model: cfg.model.clone(),
                 mode: if cfg.mode.is_empty() { mode.into() } else { cfg.mode.clone() },
+                asks: preset.asks,
                 auto_allow: auto_allow.to_vec(),
                 screen: None,
             },
@@ -227,6 +230,10 @@ pub(crate) struct AcpConn {
     via: [Option<String>; 2],
     /// Setting requests in flight: what to go back to if refused.
     setting_requests: Vec<(u64, Setting, String)>,
+    /// The mode a session starts in; and the user's, while the agent is in
+    /// `asking` instead (`Conn::careful`).
+    first_mode: String,
+    theirs: Option<String>,
 }
 
 impl AcpConn {
@@ -252,6 +259,8 @@ impl AcpConn {
             choices: Choices::default(),
             via: [None, None],
             setting_requests: Vec::new(),
+            first_mode: String::new(),
+            theirs: None,
         }
     }
 
@@ -293,6 +302,8 @@ impl AcpConn {
         self.citing = false;
 
         (self.choices, self.via) = session_choices(&r);
+        self.first_mode = self.choices.mode.as_ref().map(|m| m.current.clone()).unwrap_or_default();
+        self.theirs = None;
         let s = self.settings.clone();
         let mut notices = Vec::new();
         for (which, value) in [(Setting::Mode, &s.mode), (Setting::Model, &s.model)] {
@@ -333,6 +344,27 @@ impl AcpConn {
         let mut events = vec![Event::Ready { session_id: self.session.clone(), model }, Event::Choices(self.choices.clone())];
         events.extend(notices);
         Ok(events)
+    }
+
+    /// The mode in which it asks before it changes anything. Of an agent we
+    /// don't know, the one it starts in is the best guess.
+    fn asking(&self) -> &str {
+        if self.settings.asks.is_empty() { &self.first_mode } else { self.settings.asks }
+    }
+
+    /// The agent says what mode it's in. While that's `asking` because we
+    /// had it so, the user's is the one that shows.
+    fn mode_told(&mut self) {
+        let asks = self.asking().to_string();
+        let Some(mode) = self.choices.mode.as_mut() else { return };
+        match self.theirs.take() {
+            Some(theirs) if mode.current == asks => {
+                mode.current = theirs.clone();
+                self.theirs = Some(theirs);
+            }
+            // It left that by itself: it has to be told again.
+            _ => {}
+        }
     }
 
     /// The request that sets a session setting: its config option where
@@ -385,6 +417,8 @@ impl AcpConn {
                         None => Ok(v["result"].clone()),
                     };
                 }
+                // (A setting of before, refused.)
+                self.on_response(&v);
             }
         };
         tokio::time::timeout(HANDSHAKE_TIMEOUT, wait)
@@ -484,6 +518,7 @@ impl AcpConn {
                     return Vec::new();
                 };
                 mode.current = id.to_string();
+                self.mode_told();
                 vec![Event::Choices(self.choices.clone())]
             }
             // Its options changed: new models, or a value it changed itself.
@@ -496,6 +531,9 @@ impl AcpConn {
                             Setting::Mode => self.choices.mode = Some(sel),
                         }
                         self.via[i] = via[i].clone();
+                        if which == Setting::Mode {
+                            self.mode_told();
+                        }
                     }
                 }
                 vec![Event::Choices(self.choices.clone())]
@@ -647,8 +685,39 @@ impl Conn for AcpConn {
         }
     }
 
+    async fn careful(&mut self, on: bool) -> Result<Vec<Event>, String> {
+        let Some(now) = self.choices.mode.as_ref().map(|m| m.current.clone()) else { return Ok(Vec::new()) };
+        let asks = self.asking().to_string();
+        if !on {
+            let Some(theirs) = self.theirs.take().filter(|t| *t != asks) else { return Ok(Vec::new()) };
+            let (method, params) = self.setting_request(Setting::Mode, &theirs);
+            let Err(e) = self.call(method, params).await else { return Ok(Vec::new()) };
+            eprintln!("fsc: the agent wouldn't go back to its mode {theirs:?}: {e}");
+            if let Some(m) = self.choices.mode.as_mut() {
+                m.current = asks;
+            }
+            return Ok(vec![Event::Choices(self.choices.clone()), Event::Notice(format!("mode not changed: {e}"))]);
+        }
+        // (Planning, it changes nothing.)
+        if self.theirs.is_some() || now == asks || now == "plan" {
+            return Ok(Vec::new());
+        }
+        let (method, params) = self.setting_request(Setting::Mode, &asks);
+        self.call(method, params).await?;
+        self.theirs = Some(now);
+        Ok(Vec::new())
+    }
+
     async fn set(&mut self, which: Setting, value: &str) -> Result<Applied, String> {
         Conn::remember(self, which, value);
+        if which == Setting::Mode && self.theirs.is_some() {
+            // For the next question that needn't be `careful`.
+            self.theirs = Some(value.into());
+            if let Some(m) = self.choices.mode.as_mut() {
+                m.current = value.into();
+            }
+            return Ok(Applied::Live);
+        }
         if self.session.is_empty() || self.choices.get(which).is_none() {
             return Ok(Applied::NextSession);
         }
@@ -1258,6 +1327,66 @@ mod tests {
         });
         let e = opened.unwrap_err();
         assert!(e.contains("\"read-only\" mode") && e.contains("agent, full"), "{e}");
+    }
+
+    /// A locked phone's question is asked in the mode that asks first; the
+    /// menu goes on showing the user's, which comes back after it.
+    #[tokio::test]
+    async fn a_careful_question_leaves_the_users_mode_for_a_while() {
+        let modes = json!({ "currentModeId": "ask", "availableModes": [{ "id": "ask" }, { "id": "full" }, { "id": "auto" }] });
+        let (mut c, mut a) = pair(Settings { mode: "full".into(), ..settings() });
+        let shown = |c: &AcpConn| c.choices.mode.as_ref().unwrap().current.clone();
+        let opened = tokio::join!(c.open(Path::new("/tmp"), "p"), async {
+            let init = a.read().await;
+            a.reply(&init["id"], json!({ "protocolVersion": 1, "agentCapabilities": {} })).await;
+            let new = a.read().await;
+            a.reply(&new["id"], json!({ "sessionId": "s1", "modes": modes })).await;
+            let set = a.read().await;
+            assert_eq!(set["params"]["modeId"], "full");
+            a.reply(&set["id"], json!({})).await;
+        });
+        opened.0.unwrap();
+        // It says that it changed, too.
+        let (done, ()) = tokio::join!(c.careful(true), async {
+            let set = a.read().await;
+            assert_eq!((set["method"].as_str(), set["params"]["modeId"].as_str()), (Some("session/set_mode"), Some("ask")));
+            a.reply(&set["id"], json!({})).await;
+            a.update("s1", json!({ "sessionUpdate": "current_mode_update", "currentModeId": "ask" })).await;
+        });
+        assert_eq!(done.unwrap().len(), 0);
+        events(&mut c, 1).await;
+        assert_eq!(shown(&c), "full");
+        // Another picked meanwhile is for later. (Nothing is sent for it, nor
+        // for one more such question.)
+        assert_eq!(c.set(Setting::Mode, "auto").await, Ok(Applied::Live));
+        c.careful(true).await.unwrap();
+        let (done, ()) = tokio::join!(c.careful(false), async {
+            let set = a.read().await;
+            assert_eq!(set["params"]["modeId"], "auto");
+            a.reply(&set["id"], json!({})).await;
+        });
+        done.unwrap();
+        assert_eq!(shown(&c), "auto");
+        // It won't: then it isn't asked.
+        let (done, ()) = tokio::join!(c.careful(true), async {
+            let set = a.read().await;
+            a.send(json!({ "jsonrpc": "2.0", "id": set["id"], "error": { "code": -32602, "message": "not now" } })).await;
+        });
+        assert_eq!((done.unwrap_err().as_str(), shown(&c).as_str()), ("not now", "auto"));
+        // It leaves that mode by itself: the next is told again.
+        let (done, ()) = tokio::join!(c.careful(true), async {
+            let set = a.read().await;
+            a.reply(&set["id"], json!({})).await;
+        });
+        done.unwrap();
+        a.update("s1", json!({ "sessionUpdate": "current_mode_update", "currentModeId": "full" })).await;
+        events(&mut c, 1).await;
+        let (done, ()) = tokio::join!(c.careful(true), async {
+            let set = a.read().await;
+            assert_eq!(set["params"]["modeId"], "ask");
+            a.reply(&set["id"], json!({})).await;
+        });
+        done.unwrap();
     }
 
     #[tokio::test]

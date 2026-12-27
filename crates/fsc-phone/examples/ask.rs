@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
     let phone = Phone::new(dir.display().to_string(), "pretend phone".into(), Arc::new(Tell(tx)));
     phone.connect(std::fs::read_to_string(file)?);
     let early = std::env::var("EARLY").ok().and_then(|ms| ms.parse().ok());
-    let id = phone.ask(question.clone(), voice.first().cloned(), early.is_some(), std::env::var_os("TYPED").is_some());
+    let id = phone.ask(question.clone(), voice.first().cloned(), early.is_some(), std::env::var_os("TYPED").is_some(), std::env::var_os("LOCKED").is_none());
     if let Some(ms) = early {
         std::thread::sleep(std::time::Duration::from_millis(ms));
         phone.stands(id);

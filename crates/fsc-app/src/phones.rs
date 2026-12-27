@@ -45,6 +45,8 @@ struct Open {
     line: Arc<dyn Line>,
     /// Not spoken: they read the answer.
     typed: bool,
+    /// The phone wasn't unlocked: anyone may be asking.
+    locked: bool,
     /// There's some of the answer, and a break was put after what there is.
     begun: AtomicBool,
     broken: AtomicBool,
@@ -60,12 +62,16 @@ impl Drop for Open {
 }
 
 impl Question {
-    pub fn new(id: Id, line: Arc<dyn Line>, typed: bool) -> Self {
-        Self(Arc::new(Open { id, line, typed, begun: AtomicBool::default(), broken: AtomicBool::default(), over: AtomicBool::default() }))
+    pub fn new(id: Id, line: Arc<dyn Line>, typed: bool, locked: bool) -> Self {
+        Self(Arc::new(Open { id, line, typed, locked, begun: AtomicBool::default(), broken: AtomicBool::default(), over: AtomicBool::default() }))
     }
 
     pub fn typed(&self) -> bool {
         self.0.typed
+    }
+
+    pub fn locked(&self) -> bool {
+        self.0.locked
     }
 
     pub fn id(&self) -> Id {
@@ -407,7 +413,7 @@ pub mod tests {
     #[test]
     fn a_question_always_ends_once() {
         let line = Arc::new(Noted::default());
-        let q = |number| Question::new(Id { phone: phone(1), number }, line.clone(), false);
+        let q = |number| Question::new(Id { phone: phone(1), number }, line.clone(), false, false);
         let answered = q(1);
         answered.clone().done(None);
         drop(answered);

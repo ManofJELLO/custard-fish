@@ -334,6 +334,8 @@ pub struct Preset {
     pub install: Option<&'static str>,
     /// The session mode to ask for unless the config names one.
     pub mode: &'static str,
+    /// The one in which it asks before it changes anything. Empty: not known.
+    pub asks: &'static str,
 }
 
 /// Which agent answers.
@@ -391,6 +393,7 @@ impl AgentKind {
                 install: Some("codex-acp (npm i -g @agentclientprotocol/codex-acp)"),
                 // Ask before edits, commands and network use.
                 mode: "read-only",
+                asks: "read-only",
             },
             AgentKind::Antigravity => Preset {
                 program: "agy",
@@ -398,6 +401,7 @@ impl AgentKind {
                 login: Some("agy acp --login"),
                 install: Some("antigravity-cli"),
                 mode: "",
+                asks: "default",
             },
             AgentKind::OpenCode => Preset {
                 program: "opencode",
@@ -405,9 +409,10 @@ impl AgentKind {
                 login: Some("opencode auth login"),
                 install: Some("opencode"),
                 mode: "",
+                asks: "build",
             },
-            AgentKind::Claude => Preset { program: "claude", args: &[], login: None, install: None, mode: "" },
-            AgentKind::Acp => Preset { program: "", args: &[], login: None, install: None, mode: "" },
+            AgentKind::Claude => Preset { program: "claude", args: &[], login: None, install: None, mode: "", asks: "default" },
+            AgentKind::Acp => Preset { program: "", args: &[], login: None, install: None, mode: "", asks: "" },
         }
     }
 

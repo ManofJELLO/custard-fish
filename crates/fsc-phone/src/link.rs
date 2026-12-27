@@ -42,6 +42,7 @@ pub struct Question {
     /// They may go on talking.
     pub early: bool,
     pub typed: bool,
+    pub unlocked: bool,
 }
 
 pub trait Dial: Send + Sync + 'static {
@@ -108,11 +109,11 @@ impl Asked {
 
     /// What to say to the computer to get it, or the rest of it.
     fn say(&self) -> FromPhone {
-        let Question { id, text, voice, only_say, early, typed } = &self.question;
+        let Question { id, text, voice, only_say, early, typed, unlocked } = &self.question;
         let (id, text, voice, heard) = (*id, text.clone(), voice.clone(), self.heard);
         match voice {
             Some(voice) if *only_say => FromPhone::Say { id, text, voice, heard },
-            voice => FromPhone::Ask { id, text, have: self.have, voice, heard, early: *early, typed: *typed },
+            voice => FromPhone::Ask { id, text, have: self.have, voice, heard, early: *early, typed: *typed, unlocked: *unlocked },
         }
     }
 
@@ -585,7 +586,7 @@ mod tests {
         }
 
         fn ask(&self, id: u64) {
-            let _ = self.todo.send(Do::Ask(Question { id, text: "What's the capital of France?".into(), voice: None, only_say: false, early: false, typed: false }));
+            let _ = self.todo.send(Do::Ask(Question { id, text: "What's the capital of France?".into(), voice: None, only_say: false, early: false, typed: false, unlocked: true }));
         }
 
         /// The answer to `id` as it came, why it failed, and how long it took.
@@ -648,7 +649,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_rest_of_the_sound_follows() {
         let mut r = Rig::new(&[Computer::Halfway, Computer::Works]);
-        let _ = r.todo.send(Do::Ask(Question { id: 1, text: "Hello.".into(), voice: Some("alan".into()), only_say: true, early: false, typed: false }));
+        let _ = r.todo.send(Do::Ask(Question { id: 1, text: "Hello.".into(), voice: Some("alan".into()), only_say: true, early: false, typed: false, unlocked: true }));
         let mut bytes = 0;
         loop {
             match tokio::time::timeout(Duration::from_secs(60), r.events.recv()).await.expect("it never ended").unwrap() {
@@ -665,7 +666,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn what_must_arrive_does() {
         let mut r = Rig::new(&[Computer::Asks, Computer::Works]);
-        let _ = r.todo.send(Do::Ask(Question { id: 1, text: "Tidy up".into(), voice: None, only_say: false, early: true, typed: false }));
+        let _ = r.todo.send(Do::Ask(Question { id: 1, text: "Tidy up".into(), voice: None, only_say: false, early: true, typed: false, unlocked: true }));
         let _ = r.todo.send(Do::Stands(1));
         while !matches!(r.events.recv().await.unwrap(), Event::Permission { .. }) {}
         let _ = r.todo.send(Do::Answer { ask: "a".into(), allow: true });

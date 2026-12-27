@@ -34,6 +34,10 @@ pub enum FromPhone {
         /// Not spoken: the answer is read, not heard.
         #[serde(default)]
         typed: bool,
+        /// The phone was unlocked, so it's its user who asks. If not (or it
+        /// doesn't say), nothing is to be changed without their leave.
+        #[serde(default)]
+        unlocked: bool,
     },
     /// The early question `id` was all of it.
     Stands { id: u64 },
@@ -139,7 +143,7 @@ mod tests {
 
     #[tokio::test]
     async fn messages_read_back() {
-        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0, voice: None, heard: 0, early: true, typed: false }];
+        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0, voice: None, heard: 0, early: true, typed: false, unlocked: true }];
         let mut wire = Vec::new();
         for m in &said {
             write(&mut wire, m).await.unwrap();
@@ -151,11 +155,12 @@ mod tests {
         assert_eq!(read::<FromPhone>(&mut from).await.unwrap(), None);
     }
 
-    /// The first app didn't say `early`: what it asks stands.
+    /// The first app didn't say `early`: what it asks stands. Nor `unlocked`:
+    /// it may not have been.
     #[tokio::test]
     async fn an_older_app_is_understood() {
         let mut from = &b"{\"say\":\"ask\",\"id\":3,\"text\":\"hi\"}\n"[..];
-        assert!(matches!(read::<FromPhone>(&mut from).await.unwrap(), Some(FromPhone::Ask { id: 3, early: false, .. })));
+        assert!(matches!(read::<FromPhone>(&mut from).await.unwrap(), Some(FromPhone::Ask { id: 3, early: false, unlocked: false, .. })));
     }
 
     #[tokio::test]

@@ -1982,7 +1982,7 @@ impl Controller {
             sent.push_str("(This waited for what came before it. That's done now, so answer this one.)\n\n");
         }
         sent.push_str(&text);
-        self.claude.ask(fsc_core::agent::Prompt { text: sent, images: image.into_iter().collect(), early });
+        self.claude.ask(fsc_core::agent::Prompt { text: sent, images: image.into_iter().collect(), early, careful: phone.as_ref().is_some_and(Question::locked) });
         self.scroll_to_end(now);
         self.tell_ready();
         if phone.is_none() && self.listen_along() {

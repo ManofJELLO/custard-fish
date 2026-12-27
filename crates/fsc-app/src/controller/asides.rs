@@ -140,7 +140,7 @@ impl Controller {
             sent.push_str(&cut_note(&cut));
         }
         sent.push_str(&w.text);
-        agent.ask(fsc_core::agent::Prompt { text: sent, images: w.image.iter().cloned().collect(), early: false });
+        agent.ask(fsc_core::agent::Prompt { text: sent, images: w.image.iter().cloned().collect(), early: false, careful: w.phone.as_ref().is_some_and(Question::locked) });
         let note = format!("— {}", tr("WORKING ON THIS TOO"));
         match w.note {
             Some(n) => self.history.set_text(n, &note),

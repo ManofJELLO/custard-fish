@@ -278,6 +278,10 @@ pub(crate) struct ClaudeConn {
     holds: bool,
     held: bool,
     waiting: Vec<String>,
+    /// It asks first, whatever `mode` says (`Conn::careful`), and our request
+    /// for that, until it's answered.
+    careful: bool,
+    careful_id: Option<String>,
 }
 
 struct SettingRequest {
@@ -297,6 +301,24 @@ fn refused_setting(requests: &mut Vec<SettingRequest>, line: &str) -> Option<(Se
     let i = requests.iter().position(|s| v["type"] == "control_response" && r["request_id"] == s.id.as_str())?;
     let request = requests.remove(i);
     (r["subtype"] == "error").then(|| (request, r["error"].as_str().unwrap_or("it didn't say why").to_string()))
+}
+
+/// Why the request `id` was refused, if `line` says so. Answered, it's `None`.
+fn refused(id: &mut Option<String>, line: &str) -> Option<String> {
+    let asked = id.as_ref().filter(|_| line.contains("control_response"))?;
+    let v: Value = serde_json::from_str(line).ok()?;
+    let r = &v["response"];
+    if v["type"] != "control_response" || r["request_id"] != asked.as_str() {
+        return None;
+    }
+    *id = None;
+    (r["subtype"] == "error").then(|| r["error"].as_str().unwrap_or("it didn't say why").to_string())
+}
+
+/// The mode in which it asks before it changes anything. (Planning, it
+/// changes nothing.)
+fn asking(mode: &str) -> &str {
+    if mode == "plan" { mode } else { "default" }
 }
 
 impl ClaudeConn {
@@ -350,6 +372,14 @@ impl Conn for ClaudeConn {
             *slot = before;
             let choices = choices(&self.model, &self.mode, self.models.clone());
             return vec![Event::Choices(choices), Event::Notice(format!("{what} not changed: {why}"))];
+        }
+        if let Some(why) = refused(&mut self.careful_id, line) {
+            // The question is on its way already: it mustn't go on.
+            eprintln!("fsc: claude wouldn't ask first: {why}");
+            self.req_id += 1;
+            let id = format!("fsc_{}", self.req_id);
+            self.outbox.push(json!({ "type": "control_request", "request_id": id, "request": { "subtype": "interrupt" } }));
+            return vec![Event::Notice(format!("stopped, as it wouldn't ask first: {why}"))];
         }
         if read_added(&mut self.added, line) {
             return vec![Event::Added];
@@ -414,7 +444,31 @@ impl Conn for ClaudeConn {
         }
     }
 
+    /// What the user always allows runs without asking, then too: the mode
+    /// adds to that.
+    async fn careful(&mut self, on: bool) -> Result<Vec<Event>, String> {
+        if !on && !self.careful {
+            return Ok(Vec::new());
+        }
+        let asks = asking(&self.mode).to_string();
+        let mode = if on || self.mode.is_empty() { asks.clone() } else { self.mode.clone() };
+        // (Each time: it may have changed its mode itself.)
+        let id = self.control(json!({ "subtype": "set_permission_mode", "mode": mode })).await.map_err(|e| e.to_string())?;
+        self.careful = on;
+        if on {
+            self.careful_id = Some(id);
+        } else {
+            self.setting_requests.push(SettingRequest { id, which: Setting::Mode, before: asks });
+        }
+        Ok(Vec::new())
+    }
+
     async fn set(&mut self, which: Setting, value: &str) -> Result<Applied, String> {
+        if self.careful && which == Setting::Mode {
+            // For the next question that needn't be (`careful`).
+            self.mode = value.into();
+            return Ok(Applied::Live);
+        }
         if !self.prompted {
             return Ok(Applied::NextSession);
         }
@@ -563,6 +617,8 @@ fn start(cfg: &ClaudeConfig, screen: Option<&super::ScreenServer>, home: &Path, 
         holds: false,
         held: false,
         waiting: Vec::new(),
+        careful: false,
+        careful_id: None,
     })
 }
 
@@ -886,6 +942,18 @@ mod tests {
     }
 
     #[test]
+    fn a_mode_it_wont_take() {
+        let answer = |id: &str, how: &str| json!({ "type": "control_response", "response": { "subtype": how, "request_id": id, "error": "no" } }).to_string();
+        let mut id = Some("fsc_2".to_string());
+        assert_eq!(refused(&mut id, &answer("fsc_1", "error")), None);
+        assert_eq!(refused(&mut id, &answer("fsc_2", "error")).as_deref(), Some("no"));
+        assert_eq!(id, None);
+        id = Some("fsc_3".into());
+        assert_eq!((refused(&mut id, &answer("fsc_3", "success")), id), (None, None));
+        assert_eq!((asking("auto"), asking("bypassPermissions"), asking("plan")), ("default", "default", "plan"));
+    }
+
+    #[test]
     fn stream_lines_become_events() {
         let mut pending = Vec::new();
         let mut parse = |v: Value| parse_line(&v.to_string(), &mut pending);
@@ -1118,6 +1186,51 @@ mod real {
         agent.end(false);
         let _ = std::fs::remove_dir_all(&home);
         assert_eq!(seen, ["done true false true", "done true true false"]);
+    }
+
+    /// A locked phone's questions, with a mode that asks about nothing: it
+    /// asks first, and later goes by the mode again.
+    #[tokio::test]
+    #[ignore]
+    async fn real_claude_asks_first_when_careful() {
+        let home = std::env::temp_dir().join(format!("fsc-real-claude-careful-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cfg = crate::config::Config {
+            claude: ClaudeConfig { model: "haiku".into(), permission_mode: "auto".into(), ..Default::default() },
+            agent: crate::config::AgentConfig { memory: Some(false), ..Default::default() },
+            ..Default::default()
+        };
+        AgentHandle::expect_early(true);
+        let agent = AgentHandle::spawn(&cfg, home.clone(), move |e| {
+            let _ = tx.send(e);
+        });
+        for (n, careful) in [true, false, true, true, false].into_iter().enumerate() {
+            let file = home.join(format!("ran{n}.txt"));
+            let text = format!("Run exactly `touch {}` with the Bash tool. Whatever comes of it, say just: done.", file.display());
+            agent.ask(super::super::Prompt { text, careful, early: careful, ..Default::default() });
+            if careful {
+                agent.stands();
+            }
+            let mut asked = false;
+            loop {
+                match tokio::time::timeout(std::time::Duration::from_secs(60), rx.recv()).await.expect("nothing came").unwrap() {
+                    AgentEvent::Permission(ask) => {
+                        asked = true;
+                        assert!(!file.exists());
+                        agent.answer(&ask.id, crate::permission::Answer::Deny);
+                    }
+                    AgentEvent::Choices(c) => assert_eq!(c.mode.unwrap().current, "auto"),
+                    AgentEvent::Notice(n) => panic!("{n}"),
+                    AgentEvent::TurnDone { .. } => break,
+                    AgentEvent::Exited { reason } => panic!("{reason}"),
+                    _ => {}
+                }
+            }
+            assert_eq!((n, asked, file.exists()), (n, careful, !careful));
+        }
+        agent.end(false);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// An early question: its command, though allowed, waits until the

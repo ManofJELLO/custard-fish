@@ -1682,7 +1682,7 @@ impl Rig {
     }
 
     fn phone_asks(&mut self, n: u64, text: &str, early: bool) {
-        self.phone(Heard::Ask { id: number(n), text: text.into(), voice: None, early, typed: false });
+        self.phone(Heard::Ask { id: number(n), text: text.into(), voice: None, early, typed: false, unlocked: true });
     }
 }
 
@@ -1712,7 +1712,7 @@ fn a_phones_question_is_part_of_the_conversation() {
 #[test]
 fn a_phone_shows_what_was_asked_where() {
     let (mut r, _line) = with_phone(|_| {});
-    r.phone(Heard::Ask { id: number(1), text: "And in France?".into(), voice: None, early: false, typed: true });
+    r.phone(Heard::Ask { id: number(1), text: "And in France?".into(), voice: None, early: false, typed: true, unlocked: true });
     let agent = r.told().0;
     assert!(agent[0].contains("reads the answer") && !agent[0].contains("hears"), "{agent:?}");
     r.agent(AgentEvent::TextDelta("Paris.".into()));
@@ -1724,6 +1724,34 @@ fn a_phone_shows_what_was_asked_where() {
     // It can begin a new one.
     r.phone(Heard::New);
     assert!(r.c.said().is_empty());
+}
+
+/// Anybody may be asking: the agent is to ask before it changes anything,
+/// also when it's asked beside something else, or has waited.
+#[test]
+fn a_locked_phones_question_is_asked_carefully() {
+    let locked = |n, early| Heard::Ask { id: number(n), text: "Tidy up".into(), voice: None, early, typed: false, unlocked: false };
+    for parallel in [0, 2] {
+        let (mut r, mut beside) = at_work_beside(parallel);
+        r.c.line = Some(std::sync::Arc::new(Noted::default()));
+        r.phone(locked(1, true));
+        r.phone(Heard::Stands(number(1)));
+        let mut asked = beside();
+        assert_eq!(asked.len(), usize::from(parallel > 0), "{asked:?}");
+        r.agent(done(false));
+        asked.extend(r.told().0);
+        assert!(asked.len() == 1 && asked[0].contains("ask carefully "), "{asked:?}");
+    }
+    let (mut r, _line) = with_phone(|_| {});
+    r.phone(locked(1, true));
+    assert!(r.told().0[0].starts_with("ask early carefully "));
+    r.phone(Heard::Stands(number(1)));
+    r.agent(done(false));
+    r.told();
+    // What's asked here isn't.
+    r.with(|c| c.ask("and here?", false));
+    let agent = r.told().0;
+    assert!(agent[0].starts_with("ask ") && !agent[0].contains("carefully"), "{agent:?}");
 }
 
 #[test]
