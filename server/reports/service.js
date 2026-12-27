@@ -98,6 +98,7 @@ const report = object(
     wake_model: text(80),
     voice_quality: text(20),
     voice_speed: number(100000),
+    voice_on: text(20),
     microphone: text(20),
     speaker: text(20),
     steps: list(STEPS.length, object({ what: one(STEPS), times: howMany, middle_ms: howMany, slowest_tenth_ms: howMany, longest_ms: howMany }, ["what", "times", "middle_ms", "slowest_tenth_ms", "longest_ms"])),

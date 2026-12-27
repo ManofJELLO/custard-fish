@@ -174,6 +174,7 @@ impl Supertonic {
             Err(e) if self.on == On::Graphics => {
                 eprintln!("fsc: the voice leaves the graphics for the CPU: {e:#}");
                 self.change(On::Cpu)?;
+                fsc_core::timings::voice_on_cpu();
                 self.make(&part)?
             }
             made => made?,

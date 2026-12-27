@@ -15,6 +15,7 @@
   "wake_model": "ggml-base-q8_0.bin",
   "voice_quality": "medium",
   "voice_speed": 2.1,
+  "voice_on": "CPU",
   "microphone": "USB",
   "speaker": "built-in",
   "steps": [

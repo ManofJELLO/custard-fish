@@ -1899,3 +1899,50 @@ fn supertonic_speed() {
         said = Some(pcm);
     }
 }
+
+/// A question is transcribed once, from soon after its last word: a second
+/// time has to wait for the first, as a GPU can't stop halfway. (Needs
+/// PIPER_ESPEAKNG_DATA_DIRECTORY=/usr/share outside a package build.)
+#[test]
+#[ignore]
+fn a_question_is_transcribed_once() {
+    let _unpace = pace_if_asked();
+    let cfg = test_cfg();
+    let env = test_env();
+    let (heard, events) = mpsc::channel();
+    let mut e = Engine::new(cfg.clone(), move |ev| {
+        if let AudioEvent::Transcript(text) = ev {
+            let _ = heard.send(text);
+        }
+    });
+    e.stt = Some(Arc::new(load_stt(&cfg)));
+    e.vad = Some(Vad::load(env, &models::vad_path()).unwrap());
+    e.turn = Some(Arc::new(std::sync::Mutex::new(turn::Turn::load(env).unwrap())));
+    let mut tts = Tts::load(env, "en_GB-alan-medium", 1.0, false).unwrap();
+    let mut more = 0;
+    for question in ["What time is it in Paris?", "How long should I boil an egg?", "What's the weather like tomorrow?", "Who wrote the play about the prince of Denmark?", "How far away is the moon?"] {
+        let mut audio = vec![0.001; MIC_RATE as usize / 2];
+        io::Resampler::new(tts.sample_rate(), MIC_RATE).push(&tts.synth(question).unwrap(), &mut audio);
+        audio.truncate(audio.iter().rposition(|v| v.abs() > 0.01).map_or(0, |i| i + 1));
+        audio.extend(vec![0.001; MIC_RATE as usize * 4]);
+        e.begin_listening(Mic::heard(&[]), false, Vec::new(), true, false);
+        let (mut of, mut runs, mut ended) = (None, 0, None);
+        for chunk in audio.chunks(MIC_RATE as usize / 50) {
+            tick();
+            let Some(l) = e.listening.as_mut() else { break };
+            l.mic = Mic::heard(chunk);
+            ended = Some(l.pcm.len() + chunk.len() - l.last_speech);
+            e.step_listen();
+            let now = e.listening.as_ref().and_then(|l| l.ahead.as_ref()).map(|a| a.of);
+            if now.is_some() && now != of {
+                runs += 1;
+            }
+            of = now.or(of);
+        }
+        let text = events.try_recv().unwrap_or_default();
+        eprintln!("{question:?}: {runs} transcriptions, over {:.2}s after the last word: {text:?}", ended.unwrap_or(0) as f32 / MIC_RATE as f32);
+        assert!(!text.is_empty());
+        more += runs - 1;
+    }
+    assert_eq!(more, 0, "transcribed again");
+}
