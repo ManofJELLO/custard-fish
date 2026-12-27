@@ -58,7 +58,7 @@ QtObject {
     signal hidePopup()
     signal repaint(string part)
     signal placementChanged()
-    signal showSettings()
+    signal showSettings(int page)
 
     // What was asked of it: [name, argument, …].
     property var calls: []

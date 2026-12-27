@@ -1722,6 +1722,32 @@ mod tests {
         );
     }
 
+    /// An agent whose tools can't be made to wait hears of an early
+    /// question only once it stands.
+    #[tokio::test]
+    async fn an_early_question_waits_for_an_agent_that_cant_hold() {
+        let mut h = Harness::new("early");
+        let early = |t: &str| Req::Ask(Prompt { early: true, ..t.into() });
+        h.send(early("delete the"));
+        h.settle().await;
+        h.send(Req::Interrupt);
+        assert!(matches!(h.next().await, AgentEvent::TurnDone { interrupted: true, .. }));
+        h.send(early("delete the old logs"));
+        h.settle().await;
+        assert_eq!(h.fake.log().len(), 1, "{:?}", h.fake.log());
+        h.send(Req::Stands);
+        h.settle().await;
+        for m in ["text:done", "end"] {
+            h.fake.say(m);
+        }
+        assert!(matches!(h.next().await, AgentEvent::TextDelta(_)));
+        assert!(matches!(h.next().await, AgentEvent::TurnDone { ok: true, interrupted: false, .. }));
+        // Said twice, as over a line that broke: nothing more comes of it.
+        h.send(Req::Stands);
+        h.settle().await;
+        assert_eq!(h.fake.log()[1..], ["prompt delete the old logs"]);
+    }
+
     #[tokio::test]
     async fn a_remark_never_leaves_the_app_busy() {
         let mut h = Harness::new("unread");

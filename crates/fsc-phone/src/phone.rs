@@ -37,6 +37,12 @@ pub enum Event {
     Text { id: u64, text: String },
     /// More of the answer in the computer's voice: 48 kHz, mono, 16 bits.
     Sound { id: u64, pcm: Vec<u8> },
+    /// The computer's agent may only go on with `id` if they allow this:
+    /// `answer` it. `action`: what it wants to do; `detail`: exactly what.
+    /// Not `whole`: too long for a phone, so it can only be refused here.
+    Permission { id: u64, ask: String, action: String, detail: String, whole: bool },
+    /// It isn't asked any more.
+    PermissionClosed { ask: String },
     /// `error`: why there's no (more) answer.
     Done { id: u64, error: Option<String> },
     /// It isn't connected, and has stopped trying until it's needed; and why.
@@ -107,15 +113,27 @@ impl Phone {
     /// Ask, connected or not: it goes as soon as it can. `Done` always
     /// follows, unless `stop` comes first. Returns the question's number.
     /// `voice`: the computer's to answer with, as `Sound`. When there's none
-    /// of that by `Done`, it couldn't.
-    pub fn ask(&self, text: String, voice: Option<String>) -> u64 {
-        self.send(text, voice, false)
+    /// of that by `Done`, it couldn't. `early`: they may go on talking;
+    /// nothing is done for it until `stands`, and nothing kept of it if it's
+    /// stopped.
+    pub fn ask(&self, text: String, voice: Option<String>, early: bool) -> u64 {
+        self.send(text, voice, false, early)
+    }
+
+    /// The early question `id` was all of it.
+    pub fn stands(&self, id: u64) {
+        let _ = self.link.send(Do::Stands(id));
+    }
+
+    /// Allow what a `Permission` asks for, this once, or refuse it.
+    pub fn answer(&self, ask: String, allow: bool) {
+        let _ = self.link.send(Do::Answer { ask, allow });
     }
 
     /// Have the computer say `text`, to hear what `voice` is like. Goes as
     /// `ask` does.
     pub fn say(&self, text: String, voice: String) -> u64 {
-        self.send(text, Some(voice), true)
+        self.send(text, Some(voice), true, false)
     }
 
     pub fn stop(&self) {
@@ -133,9 +151,9 @@ impl Phone {
 }
 
 impl Phone {
-    fn send(&self, text: String, voice: Option<String>, only_say: bool) -> u64 {
+    fn send(&self, text: String, voice: Option<String>, only_say: bool, early: bool) -> u64 {
         let id = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = self.link.send(Do::Ask(Question { id, text, voice, only_say }));
+        let _ = self.link.send(Do::Ask(Question { id, text, voice, only_say, early }));
         id
     }
 }

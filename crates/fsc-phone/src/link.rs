@@ -20,6 +20,10 @@ use crate::sound::Unpacker;
 pub enum Do {
     Connect(String),
     Ask(Question),
+    /// The early question with this number was all of it.
+    Stands(u64),
+    /// To a permission question.
+    Answer { ask: String, allow: bool },
     Stop,
     NetworkChanged,
     Disconnect,
@@ -32,6 +36,8 @@ pub struct Question {
     pub voice: Option<String>,
     /// Not a question: `text` itself is to be said.
     pub only_say: bool,
+    /// They may go on talking.
+    pub early: bool,
 }
 
 pub trait Dial: Send + Sync + 'static {
@@ -85,22 +91,26 @@ struct Asked {
     /// How much of its sound has (packets).
     heard: usize,
     unpacker: Option<Unpacker>,
+    /// The permission questions the user is being asked.
+    asks: Vec<String>,
+    /// Of those, the ones not heard of again since the line was made anew.
+    gone: Vec<String>,
     /// The computer hasn't been heard about it since: from when patience runs.
     since: Instant,
 }
 
 impl Asked {
     fn new(question: Question) -> Self {
-        Self { question, have: 0, heard: 0, unpacker: None, since: Instant::now() }
+        Self { question, have: 0, heard: 0, unpacker: None, asks: Vec::new(), gone: Vec::new(), since: Instant::now() }
     }
 
     /// What to say to the computer to get it, or the rest of it.
     fn say(&self) -> FromPhone {
-        let Question { id, text, voice, only_say } = &self.question;
+        let Question { id, text, voice, only_say, early } = &self.question;
         let (id, text, voice, heard) = (*id, text.clone(), voice.clone(), self.heard);
         match voice {
             Some(voice) if *only_say => FromPhone::Say { id, text, voice, heard },
-            voice => FromPhone::Ask { id, text, have: self.have, voice, heard, early: false },
+            voice => FromPhone::Ask { id, text, have: self.have, voice, heard, early: *early },
         }
     }
 
@@ -120,10 +130,13 @@ struct Link<D> {
     listener: Arc<dyn Listener>,
     code: Option<String>,
     asked: Option<Asked>,
+    /// What must arrive though nothing comes back for it: said again over
+    /// the next connection, until a ping sent after it was answered.
+    owed: Vec<FromPhone>,
 }
 
 pub async fn run<D: Dial>(mut todo: UnboundedReceiver<Do>, dial: Arc<D>, listener: Arc<dyn Listener>) {
-    let mut link = Link { dial, listener, code: None, asked: None };
+    let mut link = Link { dial, listener, code: None, asked: None, owed: Vec::new() };
     // Whether there's to be a connection.
     let mut wanted = false;
     loop {
@@ -207,6 +220,14 @@ impl<D: Dial> Link<D> {
                 self.asked = Some(Asked::new(q));
                 true
             }
+            Do::Stands(id) => {
+                self.stands(id);
+                true
+            }
+            Do::Answer { ask, allow } => {
+                self.answer(ask, allow);
+                true
+            }
             Do::Stop => {
                 self.asked = None;
                 false
@@ -219,7 +240,24 @@ impl<D: Dial> Link<D> {
         }
     }
 
+    fn stands(&mut self, id: u64) {
+        if let Some(a) = self.asked.as_mut().filter(|a| a.question.id == id) {
+            a.question.early = false;
+        }
+        // (Only the last question's answer is still wanted.)
+        self.owed.retain(|m| !matches!(m, FromPhone::Stands { .. }));
+        self.owed.push(FromPhone::Stands { id });
+    }
+
+    fn answer(&mut self, ask: String, allow: bool) {
+        if let Some(a) = &mut self.asked {
+            a.asks.retain(|open| *open != ask);
+        }
+        self.owed.push(FromPhone::Answer { ask, allow });
+    }
+
     fn give_up(&mut self, why: &str) {
+        self.owed.clear();
         self.listener.heard(Event::Lost { why: why.into() });
         if let Some(a) = self.asked.take() {
             self.listener.heard(Event::Done { id: a.question.id, error: Some(why.into()) });
@@ -244,11 +282,21 @@ impl<D: Dial> Link<D> {
         let mut due: Option<Instant> = None;
         let mut look = Instant::now() + LOOK;
         let mut pings = 0;
+        // The ping that was sent after all that's owed.
+        let mut settled = None;
         let mut say = Vec::new();
-        if let Some(a) = &self.asked {
+        if let Some(a) = &mut self.asked {
+            a.gone = a.asks.clone();
             say.push(a.say());
         }
+        let mut owing = self.asked.is_some() || !self.owed.is_empty();
         loop {
+            if std::mem::take(&mut owing) {
+                say.extend(self.owed.iter().cloned());
+                pings += 1;
+                settled = Some(pings);
+                say.push(FromPhone::Ping { id: pings });
+            }
             for m in say.drain(..) {
                 if !matches!(m, FromPhone::Stop) {
                     due.get_or_insert_with(Instant::now);
@@ -266,6 +314,9 @@ impl<D: Dial> Link<D> {
                 m = hearing.recv() => {
                     let Some(m) = m else { return Some(Left::Broken) };
                     due = None;
+                    if matches!(m, FromComputer::Pong { id } if Some(id) == settled) {
+                        self.settled();
+                    }
                     self.heard(m);
                 }
                 d = todo.recv() => match d? {
@@ -276,6 +327,14 @@ impl<D: Dial> Link<D> {
                         return Some(Left::Broken);
                     }
                     Do::Ask(q) => say.push(self.asked.insert(Asked::new(q)).say()),
+                    Do::Stands(id) => {
+                        self.stands(id);
+                        owing = true;
+                    }
+                    Do::Answer { ask, allow } => {
+                        self.answer(ask, allow);
+                        owing = true;
+                    }
                     Do::Stop => {
                         if self.asked.take().is_some() {
                             say.push(FromPhone::Stop);
@@ -300,6 +359,17 @@ impl<D: Dial> Link<D> {
         }
     }
 
+    /// Everything owed has arrived, and everything the computer had to say
+    /// by then is here.
+    fn settled(&mut self) {
+        self.owed.clear();
+        let Some(a) = &mut self.asked else { return };
+        for ask in std::mem::take(&mut a.gone) {
+            a.asks.retain(|open| *open != ask);
+            self.listener.heard(Event::PermissionClosed { ask });
+        }
+    }
+
     fn heard(&mut self, m: FromComputer) {
         let Some(a) = &mut self.asked else { return };
         a.since = Instant::now();
@@ -314,6 +384,20 @@ impl<D: Dial> Link<D> {
                     Ok(pcm) => self.listener.heard(Event::Sound { id, pcm }),
                     Err(e) => eprintln!("fsc-phone: {e:#}"),
                 }
+            }
+            FromComputer::Permission { id, ask, action, detail, whole } if id == a.question.id => {
+                a.gone.retain(|g| *g != ask);
+                // (Told again over a new line: they see it already. Or have
+                // just answered it.)
+                let answered = self.owed.iter().any(|m| matches!(m, FromPhone::Answer { ask: said, .. } if *said == ask));
+                if !answered && !a.asks.contains(&ask) {
+                    a.asks.push(ask.clone());
+                    self.listener.heard(Event::Permission { id, ask, action, detail, whole });
+                }
+            }
+            FromComputer::PermissionClosed { ask } if a.asks.contains(&ask) => {
+                a.asks.retain(|open| *open != ask);
+                self.listener.heard(Event::PermissionClosed { ask });
             }
             FromComputer::Done { id, error } if id == a.question.id => {
                 self.asked = None;
@@ -359,6 +443,8 @@ mod tests {
         Dead,
         /// Says half the answer, then nothing.
         Halfway,
+        /// Asks permission for each question, and then nothing.
+        Asks,
         /// Can't be connected to.
         Away,
         Refuses,
@@ -368,6 +454,8 @@ mod tests {
         next: Mutex<VecDeque<Computer>>,
         /// (`text`, `have`) of each question that arrived.
         asked: Arc<Mutex<Vec<(String, usize)>>>,
+        /// Everything but questions and pings.
+        told: Arc<Mutex<Vec<FromPhone>>>,
     }
 
     /// Packets of sound in the answer said aloud.
@@ -387,19 +475,21 @@ mod tests {
             }
             let (ours, theirs) = tokio::io::duplex(4096);
             let (from, to) = tokio::io::split(ours);
-            tokio::spawn(computer(tokio::io::split(theirs), how, self.asked.clone()));
+            tokio::spawn(computer(tokio::io::split(theirs), how, self.asked.clone(), self.told.clone()));
             Ok(Wire::new(to, BufReader::new(from), ()))
         }
 
         async fn network_changed(&self) {}
     }
 
-    async fn computer((from, mut to): (ReadHalf<DuplexStream>, WriteHalf<DuplexStream>), how: Computer, asked: Arc<Mutex<Vec<(String, usize)>>>) {
+    async fn computer((from, mut to): (ReadHalf<DuplexStream>, WriteHalf<DuplexStream>), how: Computer, asked: Arc<Mutex<Vec<(String, usize)>>>, told: Arc<Mutex<Vec<FromPhone>>>) {
         let mut from = BufReader::new(from);
         let mut quiet = how == Computer::Dead;
         while let Ok(Some(m)) = message::read::<FromPhone>(&mut from).await {
             if let FromPhone::Ask { text, have, .. } = &m {
                 asked.lock().unwrap().push((text.clone(), *have));
+            } else if !matches!(m, FromPhone::Ping { .. }) {
+                told.lock().unwrap().push(m.clone());
             }
             if quiet {
                 continue;
@@ -415,6 +505,10 @@ mod tests {
                     } else {
                         vec![FromComputer::Sound { id, packets }, FromComputer::Done { id, error: None }]
                     }
+                }
+                FromPhone::Ask { id, .. } if how == Computer::Asks => {
+                    quiet = true;
+                    vec![FromComputer::Got { id }, FromComputer::Permission { id, ask: "a".into(), action: "run a command".into(), detail: "ls".into(), whole: true }]
                 }
                 FromPhone::Ask { id, have, .. } => {
                     let rest: String = ANSWER.chars().skip(have).collect();
@@ -446,21 +540,22 @@ mod tests {
         todo: mpsc::UnboundedSender<Do>,
         events: UnboundedReceiver<Event>,
         asked: Arc<Mutex<Vec<(String, usize)>>>,
+        told: Arc<Mutex<Vec<FromPhone>>>,
     }
 
     impl Rig {
         fn new(next: &[Computer]) -> Self {
-            let asked = Arc::default();
+            let (asked, told) = (Arc::default(), Arc::default());
             let (todo, doing) = mpsc::unbounded_channel();
             let (tell, events) = mpsc::unbounded_channel();
-            let fake = Fake { next: Mutex::new(next.iter().copied().collect()), asked: Arc::clone(&asked) };
+            let fake = Fake { next: Mutex::new(next.iter().copied().collect()), asked: Arc::clone(&asked), told: Arc::clone(&told) };
             tokio::spawn(run(doing, Arc::new(fake), Arc::new(Tell(tell))));
             let _ = todo.send(Do::Connect("code".into()));
-            Self { todo, events, asked }
+            Self { todo, events, asked, told }
         }
 
         fn ask(&self, id: u64) {
-            let _ = self.todo.send(Do::Ask(Question { id, text: "What's the capital of France?".into(), voice: None, only_say: false }));
+            let _ = self.todo.send(Do::Ask(Question { id, text: "What's the capital of France?".into(), voice: None, only_say: false, early: false }));
         }
 
         /// The answer to `id` as it came, why it failed, and how long it took.
@@ -523,7 +618,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_rest_of_the_sound_follows() {
         let mut r = Rig::new(&[Computer::Halfway, Computer::Works]);
-        let _ = r.todo.send(Do::Ask(Question { id: 1, text: "Hello.".into(), voice: Some("alan".into()), only_say: true }));
+        let _ = r.todo.send(Do::Ask(Question { id: 1, text: "Hello.".into(), voice: Some("alan".into()), only_say: true, early: false }));
         let mut bytes = 0;
         loop {
             match tokio::time::timeout(Duration::from_secs(60), r.events.recv()).await.expect("it never ended").unwrap() {
@@ -533,6 +628,44 @@ mod tests {
             }
         }
         assert_eq!(bytes, SOUND * 960 * 2);
+    }
+
+    /// Said over a line that's dead, it's said again over the next: also
+    /// that an early question stands, though its answer is here already.
+    #[tokio::test(start_paused = true)]
+    async fn what_must_arrive_does() {
+        let mut r = Rig::new(&[Computer::Asks, Computer::Works]);
+        let _ = r.todo.send(Do::Ask(Question { id: 1, text: "Tidy up".into(), voice: None, only_say: false, early: true }));
+        let _ = r.todo.send(Do::Stands(1));
+        while !matches!(r.events.recv().await.unwrap(), Event::Permission { .. }) {}
+        let _ = r.todo.send(Do::Answer { ask: "a".into(), allow: true });
+        assert_eq!(r.answer(1).await.0, ANSWER);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let told = std::mem::take(&mut *r.told.lock().unwrap());
+        let (stands, answer) = (FromPhone::Stands { id: 1 }, FromPhone::Answer { ask: "a".into(), allow: true });
+        assert_eq!(told, [stands.clone(), stands.clone(), answer.clone(), stands.clone(), answer], "said until it's certain, and no more");
+        let _ = r.todo.send(Do::Stands(1));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(*r.told.lock().unwrap(), [stands]);
+    }
+
+    /// The line breaks while they're asked: the question stays as it is if
+    /// it's still open, and goes if it isn't.
+    #[tokio::test(start_paused = true)]
+    async fn a_permission_question_outlives_the_line() {
+        let mut r = Rig::new(&[Computer::Asks, Computer::Asks, Computer::Works]);
+        r.ask(1);
+        let mut events = Vec::new();
+        loop {
+            match tokio::time::timeout(Duration::from_secs(60), r.events.recv()).await.expect("it never ended").unwrap() {
+                Event::Permission { ask, .. } => events.push(format!("asks {ask}")),
+                Event::PermissionClosed { ask } => events.push(format!("closed {ask}")),
+                Event::Done { .. } => break,
+                _ => {}
+            }
+        }
+        assert_eq!(events[0], "asks a");
+        assert!(events.len() == 1 || events[1..] == ["closed a"], "{events:?}");
     }
 
     #[tokio::test(start_paused = true)]

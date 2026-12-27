@@ -50,7 +50,7 @@ Item {
             t.mics = ["System default", "USB"]
             Backend.problem = ""
             send()
-            Backend.showSettings()
+            Backend.showSettings(-1)
             tryVerify(() => maker.window && maker.window.visible)
             waitForRendering(maker.window.contentItem, 300)
             tryVerify(() => maker.window.active)
@@ -346,6 +346,40 @@ Item {
             keyClick(Qt.Key_Tab)
             verify(learn.activeFocus)
             verify(learn.background.ringed)
+        }
+
+        // "Connect a phone…" opens it there, whatever page it was on.
+        function test_it_opens_on_the_page_asked_for() {
+            compare(maker.window.page, 0)
+            Backend.showSettings(1)
+            compare(maker.window.page, 1)
+            compare(rows().length, 14)
+            Backend.showSettings(-1)
+            compare(maker.window.page, 1)
+        }
+
+        // The code comes, and goes, in a place kept for it.
+        function test_a_code_moves_nothing() {
+            const square = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADElEQVR4nGNg+A+EAAYAAf+T0eSJAAAAAElFTkSuQmCC"
+            function shows(code, text) {
+                Backend.settings = JSON.stringify({ restart: false, pages: [{ title: "Phone", rows: [
+                    { kind: "code", label: "Code", note: "Scan it.", enabled: true, code: code, text: text },
+                    { kind: "buttons", label: "", note: "", enabled: true, options: [{ label: "Remove", enabled: false, act: -1 }] },
+                ] }] })
+            }
+            shows("", "It shows up here.")
+            waitForRendering(maker.window.contentItem, 300)
+            const place = () => rows().map(r => [r.y, r.height])
+            const before = place()
+            const picture = find(control(0), i => i.sourceSize !== undefined)[0]
+            compare(picture.width, 0)
+            shows(square, "")
+            tryVerify(() => picture.width > 100)
+            compare(picture.width % picture.sourceSize.width, 0)
+            compare(place(), before)
+            shows("", "Pixel is connected.")
+            tryCompare(picture, "width", 0)
+            compare(place(), before)
         }
 
         function test_restart() {
