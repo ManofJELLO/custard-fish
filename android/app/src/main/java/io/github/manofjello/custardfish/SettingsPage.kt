@@ -83,8 +83,7 @@ fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, back: () -> Unit) {
             Card("Voice") {
                 Words("This phone's are the quickest, and nothing is sent for them. Tap one to hear it.", size = 12.sp, color = look.dim)
                 Spacer(Modifier.height(12.dp))
-                val here = remember { talk.voices() }
-                for ((row, two) in here.chunked(2).withIndex()) {
+                for ((row, two) in talk.voices.chunked(2).withIndex()) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), Arrangement.spacedBy(14.dp)) {
                         for ((i, name) in two.withIndex()) Pick("Voice ${row * 2 + i + 1}", talk.voice == name, Modifier.weight(1f)) { talk.pick(name) }
                         if (two.size == 1) Spacer(Modifier.weight(1f))

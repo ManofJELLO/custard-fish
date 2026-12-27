@@ -617,7 +617,7 @@ class Talk(private val app: Context) {
     /** The voice that answers: one of the phone's, or the computer's by its id. */
     val voice get() = speaking.computers ?: speaking.voice
 
-    fun voices() = speaking.voices()
+    val voices get() = speaking.voices
 
     /** Use this voice of the phone's from now on, and hear it. */
     fun pick(voice: String) {

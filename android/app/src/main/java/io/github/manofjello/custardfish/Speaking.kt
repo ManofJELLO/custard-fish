@@ -42,6 +42,8 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
         if (picked != null) tts.voice = picked
         else if (tts.voice == null || tts.voice !in here) here.maxByOrNull { it.quality }?.let { tts.voice = it }
         voice = tts.voice?.name.orEmpty()
+        // (Not known until now, a moment after the app has started.)
+        voices = here.map { it.name }.filterNot { it.endsWith("-language") }.sorted()
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) {
                 bars.begins(id)
@@ -69,7 +71,8 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
     }
 
     /** The voices on this phone for its language that need no server. */
-    fun voices() = here().map { it.name }.filterNot { it.endsWith("-language") }.sorted()
+    var voices by mutableStateOf(listOf<String>())
+        private set
 
     private fun here() = tts.voices.orEmpty().filter {
         it.locale == Locale.getDefault() && !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features
