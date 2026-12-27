@@ -1,6 +1,6 @@
 //! StatusNotifierItem tray icon (works with Waybar's `tray` module).
 
-use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, SubMenu};
+use ksni::menu::{CheckmarkItem, RadioGroup, RadioItem, StandardItem, Submenu};
 use ksni::{MenuItem, ToolTip, TrayMethods};
 use tokio::sync::mpsc;
 
@@ -40,19 +40,19 @@ fn to_ksni(item: Item) -> MenuItem<FscTray> {
             label: menu_label(&label),
             icon_name: icon.into(),
             enabled,
-            activate: Box::new(move |t: &mut FscTray| t.send(cmd.clone())),
+            activate: Box::new(move |t: &mut FscTray, _| t.send(cmd.clone())),
             ..Default::default()
         }
         .into(),
         Item::Check { label, checked, cmd } => CheckmarkItem {
             label: menu_label(&label),
             checked,
-            activate: Box::new(move |t: &mut FscTray| t.send(cmd.clone())),
+            activate: Box::new(move |t: &mut FscTray, _| t.send(cmd.clone())),
             ..Default::default()
         }
         .into(),
         // Only notes ("Not loaded yet"): plain greyed lines, no radio marks.
-        Item::Choice { label, icon, enabled, options, .. } if options.iter().all(|o| o.cmd.is_none()) => SubMenu {
+        Item::Choice { label, icon, enabled, options, .. } if options.iter().all(|o| o.cmd.is_none()) => Submenu {
             label: menu_label(&label),
             icon_name: icon.into(),
             enabled,
@@ -69,14 +69,14 @@ fn to_ksni(item: Item) -> MenuItem<FscTray> {
                 .map(|o| RadioItem { label: menu_label(&o.label), enabled: o.enabled, ..Default::default() })
                 .collect();
             let cmds: Vec<Option<Command>> = options.into_iter().map(|o| o.cmd).collect();
-            SubMenu {
+            Submenu {
                 label: menu_label(&label),
                 icon_name: icon.into(),
                 enabled,
                 submenu: vec![
                     RadioGroup {
                         selected: selected.unwrap_or(usize::MAX),
-                        select: Box::new(move |t: &mut FscTray, i: usize| {
+                        select: Box::new(move |t: &mut FscTray, i: usize, _| {
                             if let Some(Some(cmd)) = cmds.get(i) {
                                 t.send(cmd.clone());
                             }
@@ -112,7 +112,7 @@ impl ksni::Tray for FscTray {
         ToolTip { title: "Custard Fish".into(), description, ..Default::default() }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
         self.send(Command::Toggle);
     }
 
