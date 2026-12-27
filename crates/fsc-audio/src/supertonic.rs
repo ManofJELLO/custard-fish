@@ -403,7 +403,7 @@ pub fn sentences(text: &str, lang: &str) -> Vec<String> {
             }
             let (so_far, before) = (line[start..end].trim(), &line[start..i]);
             // "14. März", "Dr. Smith", and "Yes.", which is too short to say alone.
-            let goes_on = c == '.' && (before.ends_with(|c: char| c.is_ascii_digit()) || fsc_core::short_words::is_short_for(before));
+            let goes_on = c == '.' && (before.ends_with(|c: char| c.is_ascii_digit()) || fsc_core::short_words::goes_on(before, &line[end..]));
             if !goes_on && so_far.chars().count() >= crate::tts::LEAST_PART {
                 split_long(so_far, longest, &mut out);
                 start = end;
@@ -473,6 +473,7 @@ mod tests {
         assert_eq!(all("The tests have passed. Shall I fix the rest?"), ["The tests have passed.", "Shall I fix the rest?"]);
         assert_eq!(all("Yes. It should be dry today."), ["Yes. It should be dry today."]);
         assert_eq!(all("Yesterday I asked Dr. Smith about it."), ["Yesterday I asked Dr. Smith about it."]);
+        assert_eq!(all("The vitamin you need is C. It is in oranges.").len(), 2);
         assert_eq!(all("Does the U.S. ever start one? It meets at 9 a.m. on Friday.").len(), 2);
         assert_eq!(sentences("Das Treffen ist am 14. März um 15:30 Uhr.", "de").len(), 1);
         // No space after a sentence, nor any before its quote ends.
