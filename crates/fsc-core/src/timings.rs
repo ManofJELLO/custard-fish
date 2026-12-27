@@ -53,7 +53,8 @@ named! {
         StartWakeTest = "start: wake phrase model's speed test",
         StartMainModel = "start: main speech model",
         StartMainTest = "start: main speech model's speed test",
-        /// In the background, once the wake phrase can be heard.
+        /// In the background, once the wake phrase can be heard. Or later, for
+        /// a voice that's picked while fscd runs.
         StartVoice = "start: reply voice",
         /// All of the above, from fscd starting.
         Ready = "start: ready",
@@ -124,6 +125,17 @@ pub struct Hearing {
     /// The models' file names.
     pub model: String,
     pub wake_model: Option<String>,
+}
+
+/// The voice in use.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Voice {
+    /// Its quality is in it.
+    pub name: String,
+    /// How many times as fast as it's said it makes speech.
+    pub speed: f32,
+    /// "GPU" or "CPU", for one that can run on either.
+    pub on: Option<&'static str>,
 }
 
 /// One step's times, in marks a fifth apart: enough for the middle one and
@@ -218,8 +230,7 @@ struct Keeper {
     first: bool,
     version: String,
     hearing: Option<Hearing>,
-    /// The voice's quality is in its name.
-    voice: Option<(String, f32)>,
+    voice: Option<Voice>,
     /// Not in `file` yet.
     fresh: Tallies,
     /// Something in it that shouldn't be lost if fscd crashes or is killed.
@@ -230,7 +241,7 @@ struct Keeper {
 /// What there is for a report.
 pub struct Seen {
     pub hearing: Option<Hearing>,
-    pub voice: Option<(String, f32)>,
+    pub voice: Option<Voice>,
     pub all: Tallies,
 }
 
@@ -264,15 +275,18 @@ impl Keeper {
         }
     }
 
-    /// Another voice's times aren't mixed in: the old one's go.
-    fn speaks_with(&mut self, name: &str, speed: f32) {
-        if self.file.voice != name {
-            self.file.voice = name.into();
+    /// Another voice's times aren't mixed in: the old one's go. Whether it's
+    /// another.
+    fn speaks_with(&mut self, voice: Voice) -> bool {
+        let another = self.file.voice != voice.name;
+        if another {
+            self.file.voice = voice.name.clone();
             for all in self.file.days.iter_mut().map(|d| &mut d.all).chain([&mut self.fresh]) {
                 all.steps.retain(|step, _| ![Step::StartVoice, Step::FirstSound, Step::SpeechGap].iter().any(|s| s.name() == step));
             }
         }
-        self.voice = Some((name.into(), speed));
+        self.voice = Some(voice);
+        another
     }
 
     /// All loaded: this version has been started.
@@ -368,10 +382,15 @@ pub fn hearing(h: Hearing) {
     }
 }
 
-/// The voice in use, and how many times as fast as it's said it makes speech.
-pub fn voice(name: &str, speed: f32) {
-    if let Some(k) = keeper().as_mut() {
-        k.speaks_with(name, speed);
+/// The voice in use, from now on. Whether it's another than before.
+pub fn voice(voice: Voice) -> bool {
+    keeper().as_mut().is_some_and(|k| k.speaks_with(voice))
+}
+
+/// The voice had to leave the graphics.
+pub fn voice_on_cpu() {
+    if let Some(v) = keeper().as_mut().and_then(|k| k.voice.as_mut()) {
+        v.on = Some("CPU");
     }
 }
 
@@ -429,9 +448,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fsc-timings-{}", std::process::id()));
         let path = dir.join("timings.json");
         let loaded = |k: &mut Keeper| k.hearing = Some(Hearing { model: "one".into(), ..Hearing::default() });
+        let voice = |name: &str| Voice { name: name.into(), speed: 2.0, on: None };
         let mut k = Keeper::new(Some(path.clone()), "1.0.0");
         assert!(k.first);
-        k.speaks_with("a voice", 2.0);
+        assert!(k.speaks_with(voice("a voice")));
         for step in [Step::Ready, Step::FirstSound] {
             add(&mut k, step, 100);
         }
@@ -450,9 +470,9 @@ mod tests {
         loaded(&mut k);
         add(&mut k, Step::Ready, 300);
         k.fresh.problems.insert(Problem::MicStopped.name().into(), 2);
-        k.speaks_with("a voice", 2.0);
+        assert!(!k.speaks_with(voice("a voice")));
         assert!(k.seen(12).all.steps.contains_key(Step::FirstSound.name()));
-        k.speaks_with("another", 1.0);
+        assert!(k.speaks_with(voice("another")));
         let all = k.seen(12).all;
         assert!(!all.steps.contains_key(Step::FirstSound.name()));
         assert_eq!((all.steps[Step::Ready.name()].times, all.steps[Step::Ready.name()].longest_ms), (2, 300));

@@ -62,6 +62,9 @@ pub struct Report {
     /// How many times as fast as it's said the voice makes speech.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice_speed: Option<f32>,
+    /// "GPU" or "CPU", for a voice that can run on either.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_on: Option<String>,
     /// What kind: "USB", "Bluetooth", "built-in"...
     pub microphone: String,
     pub speaker: String,
@@ -147,8 +150,9 @@ impl Report {
             cpu_code: hearing.and_then(|h| h.cpu_code.as_deref()).map(short),
             hearing_model: hearing.map(|h| model(&h.model)),
             wake_model: hearing.and_then(|h| h.wake_model.as_deref()).map(model),
-            voice_quality: voice.map(|(name, _)| voice_quality(name).into()),
-            voice_speed: voice.map(|(_, speed)| tenths(*speed)).filter(|s| s.is_finite()),
+            voice_quality: voice.map(|v| voice_quality(&v.name).into()),
+            voice_speed: voice.map(|v| tenths(v.speed)).filter(|s| s.is_finite()),
+            voice_on: voice.and_then(|v| v.on).map(Into::into),
             microphone: short(here.microphone),
             speaker: short(here.speaker),
             steps: steps.collect(),
@@ -419,7 +423,7 @@ impl Sent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timings::{Hearing, Tallies};
+    use crate::timings::{Hearing, Tallies, Voice};
     use serde_json::Value;
 
     /// What the service's own test takes.
@@ -437,7 +441,8 @@ mod tests {
             model: "ggml-base-q8_0.bin".into(),
             wake_model: Some("anns-own.bin".into()),
         };
-        Seen { hearing: Some(hearing), voice: Some(("en_GB-alan-medium".into(), 2.14)), all: Tallies::default() }
+        let voice = Voice { name: "en_GB-alan-medium".into(), speed: 2.14, on: Some("CPU") };
+        Seen { hearing: Some(hearing), voice: Some(voice), all: Tallies::default() }
     }
 
     #[test]
@@ -455,7 +460,7 @@ mod tests {
         assert_eq!((r.hearing_on.as_deref(), r.gpu_problem.as_deref()), (Some("CPU"), Some("too slow")));
         // A model of the user's own can be called anything.
         assert_eq!((r.hearing_model.as_deref(), r.wake_model.as_deref()), (Some("ggml-base-q8_0.bin"), Some("other")));
-        assert_eq!((r.voice_quality.as_deref(), r.voice_speed), (Some("medium"), Some(2.1)));
+        assert_eq!((r.voice_quality.as_deref(), r.voice_speed, r.voice_on.as_deref()), (Some("medium"), Some(2.1), Some("CPU")));
         assert_eq!(r.steps.iter().map(|t| &*t.what).collect::<Vec<_>>(), ["start: ready", "popup on screen (key)"]);
         assert_eq!((r.steps[0].times, r.steps[0].middle_ms, r.steps[0].longest_ms), (3, 63, 90));
         assert_eq!(r.problems, [Went { what: "microphone stopped".into(), times: 2 }]);

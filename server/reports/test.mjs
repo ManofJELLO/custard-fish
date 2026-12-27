@@ -105,4 +105,5 @@ test("the summary goes by type of PC and version, slowest first", () => {
   assert.equal(windows.name, "Windows, CPU (2 cores), FSC 0.30.0");
   assert.deepEqual(windows.steps[0], { what: "start: ready", middle: 34000, slow: 41000, reports: 2 });
   assert.equal(windows.problems[0].times, 4);
+  assert.deepEqual([linux.voices, windows.voices], [[], ["2.1x on the CPU"]]);
 });

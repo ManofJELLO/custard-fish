@@ -445,9 +445,8 @@ fn voice_place_file() -> Option<std::path::PathBuf> {
     fsc_core::paths::state_dir().map(|d| d.join("voice-place.json"))
 }
 
-/// A voice, how many times as fast as it's said it makes speech, and how long
-/// it took to load.
-type LoadedVoice = (Voice, f32, Duration);
+/// A voice, how it does here, and how long it took to load.
+type LoadedVoice = (Voice, timings::Voice, Duration);
 
 struct Engine<F> {
     cfg: VoiceConfig,
@@ -875,11 +874,12 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             }
             let t0 = Instant::now();
             let tts = Tts::load_knowing(&env, &voice, rate, gpu, voice_place_file().as_deref())?;
-            let speed = tts.speed();
-            if let Some(on) = tts.on() {
+            let (speed, on) = (tts.speed(), tts.on());
+            if let Some(on) = on {
                 eprintln!("fsc: the voice runs on the {}", if on == supertonic::On::Graphics { "graphics" } else { "CPU" });
             }
-            Ok((Voice::start(tts)?, speed, t0.elapsed()))
+            let known = timings::Voice { name: voice, speed, on: on.map(|on| if on == supertonic::On::Graphics { "GPU" } else { "CPU" }) };
+            Ok((Voice::start(tts)?, known, t0.elapsed()))
         };
         self.voice_loading = Some(Later::spawn("fsc-voice-load", load).unwrap_or_else(|e| Later::ready(Err(e.into()))));
     }
@@ -894,10 +894,10 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             };
             self.voice_loading = None;
             match loaded {
-                Ok((v, speed, t)) => {
-                    eprintln!("fsc: voice {} ready in {:.1}s; it makes speech {speed:.1} times as fast as it's said", self.voice, t.as_secs_f32());
-                    timings::voice(&self.voice, speed);
-                    if self.starting {
+                Ok((v, known, t)) => {
+                    eprintln!("fsc: voice {} ready in {:.1}s; it makes speech {:.1} times as fast as it's said", self.voice, t.as_secs_f32(), known.speed);
+                    // (Not when it's only loaded again, after Analyze PC.)
+                    if timings::voice(known) || self.starting {
                         took(Step::StartVoice, t);
                     }
                     // It may have been changed since.
