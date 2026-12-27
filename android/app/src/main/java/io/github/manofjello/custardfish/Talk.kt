@@ -72,6 +72,7 @@ class Talk(private val app: Context) {
     val asks = mutableStateListOf<Ask>()
     /** In a word (it's drawn in dots). */
     val says get() = when {
+        !paired -> "HELLO"
         asks.isNotEmpty() -> "ALLOW?"
         hushed || state == State.Held -> "PAUSED"
         state == State.Opening -> "OPENING"
