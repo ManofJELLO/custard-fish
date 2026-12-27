@@ -121,7 +121,7 @@ fn phonemize(text: &str, voice: &str) -> Result<Vec<String>> {
             let phonemes = without_switches(&phonemes);
             if !phonemes.trim().is_empty() {
                 sentence.push_str(phonemes.trim());
-                match mark(so_far, last) {
+                match mark(so_far, last, line.get(end..).unwrap_or("")) {
                     ' ' => sentence.push(' '),
                     // Too short to say alone: with what's next.
                     c if !last && (!matches!(c, '.' | '?' | '!') || sentence.chars().count() < LEAST_PART) => sentence.extend([c, ' ']),
@@ -156,8 +156,9 @@ fn without_switches(phonemes: &str) -> String {
 
 /// The punctuation a clause ends with, as Piper's voices know it; ' ' when
 /// the next one carries straight on. `so_far` is the text up to there:
-/// unless it's the `last`, with the first letter of the next.
-fn mark(so_far: &str, last: bool) -> char {
+/// unless it's the `last`, with the first letter of the next, and `after` is
+/// the rest of that.
+fn mark(so_far: &str, last: bool, after: &str) -> char {
     let mut clause = so_far.trim_end();
     if !last {
         clause = clause.strip_suffix(|_| true).unwrap_or(clause);
@@ -166,7 +167,7 @@ fn mark(so_far: &str, last: bool) -> char {
     let nothing = if last { '.' } else { ' ' };
     let before = |c: char| clause.trim_end_matches(c);
     match clause.chars().next_back() {
-        Some('.') if !last && fsc_core::short_words::is_short_for(before('.')) => ' ',
+        Some('.') if !last && fsc_core::short_words::goes_on(before('.'), &next(so_far, after)) => ' ',
         Some('.') if !last && clause.ends_with("..") => ',',
         Some('…') if !last => ',',
         Some('.' | '…' | '。' | '।') => '.',
@@ -180,6 +181,12 @@ fn mark(so_far: &str, last: bool) -> char {
         Some(',' | '，' | '、' | '،' | '—' | '–' | '-') => if last { '.' } else { ',' },
         _ => nothing,
     }
+}
+
+/// The word after a clause: its first letter is at the end of `so_far`.
+fn next(so_far: &str, after: &str) -> String {
+    let first = so_far.chars().next_back().filter(|c| c.is_alphanumeric());
+    first.into_iter().chain(after.chars().take_while(|c| !c.is_whitespace())).collect()
 }
 
 /// Making speech this many times as fast as it's said is plenty: there's no
@@ -793,10 +800,11 @@ mod tests {
             ("one two", ' '),
         ] {
             let want = if want == '。' { '.' } else { want };
-            assert_eq!(mark(clause, false), want, "{clause:?}");
+            assert_eq!(mark(clause, false, "mith"), want, "{clause:?}");
         }
+        assert_eq!(mark("you need is C. I", false, "t is in"), '.');
         for (clause, want) in [("ive \"six.\"", '.'), ("on it?", '?'), ("the cable", '.'), ("these:", ':'), ("wait…", '.')] {
-            assert_eq!(mark(clause, true), want, "{clause:?}");
+            assert_eq!(mark(clause, true, ""), want, "{clause:?}");
         }
     }
 

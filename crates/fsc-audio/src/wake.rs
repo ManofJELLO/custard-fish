@@ -364,9 +364,15 @@ impl ByWord {
                 if !start.is_empty() && (!joined.starts_with(&self.first[..1]) || n > 0 && start.len() > 1) {
                     return None;
                 }
+                // "Customfish", in one.
+                if joined != self.first && OTHER_WORDS.iter().any(|w| sound(w) == joined) {
+                    return None;
+                }
                 let off = levenshtein(&joined, &self.first);
                 if n <= self.words {
-                    return (off <= self.first.len() * 3 / 7).then_some(n + 1);
+                    // "Fiche" is a word of its own in French: "Costaud, fiche-moi la paix".
+                    let most = if said.ends_with("fiche") { 1 } else { 3 };
+                    return (off <= self.first.len() * most / 7).then_some(n + 1);
                 }
                 // In more words than it has ("cus tard fish", "Къс търт фиш")
                 // it must be closer, and need them all: "a custard fish" is one.
@@ -585,7 +591,8 @@ mod tests {
         for (lang, other) in [
             ("ru", "Кастрюля с рыбой на плите."), ("ru", "Костёр у реки, и рыба."), ("ko", "커스터드 크림빵 하나 주세요."),
             ("ja", "カスタードクリームが好きです。"), ("ja", "フィッシュバーガーをください。"), ("hi", "फिश करी बना दो।"), ("ar", "كيف حالك اليوم؟"),
-            ("tr", "Fiş nerede?"), ("fr", "Cette fiche est vide."), ("fr", "Custom fiche"), ("ko", "새 PC 하나 추천해 줘."), ("ko", "커스텀 PC 추천해 줘."),
+            ("tr", "Fiş nerede?"), ("fr", "Cette fiche est vide."), ("fr", "Custom fiche"), ("fr", "Costaud, fiche-moi la paix."),
+            ("fr", "Castor, fiche le camp."), ("en", "Customfish tanks are expensive."), ("en", "Crustedfish is on the menu."), ("ko", "새 PC 하나 추천해 줘."), ("ko", "커스텀 PC 추천해 줘."),
             ("el", "Το φις δεν δουλεύει."),
         ] {
             assert_eq!(match_wake_after(other, "custard fish", Lead::Fillers, lang), None, "{other}");
@@ -608,6 +615,9 @@ mod tests {
         assert_eq!(match_wake_after("Custard fish, what's fishsticks and custard?", P, Lead::Any(usize::MAX), "en").as_deref(), Some("what's fishsticks and custard?"));
         // A phrase of the user's own is the only one, and may be a little off.
         assert_eq!(match_wake("Computer Ana, what time is it?", "computer anna").as_deref(), Some("what time is it?"));
+        for said in ["Garçon", "Garcon", "Garson"] {
+            assert_eq!(match_wake(&format!("{said}, what time is it?"), "garçon").as_deref(), Some("what time is it?"), "{said}");
+        }
         assert_eq!(match_wake("Custom gear max, hello.", "custom gear max").as_deref(), Some("hello."));
         for said in ["Custard fish, hello.", "Fishsticks and custard, hello."] {
             assert_eq!(match_wake(said, "hey computer"), None, "{said}");
