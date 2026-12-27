@@ -78,8 +78,17 @@ class MainActivity : ComponentActivity() {
         if (talk.called != null) listen()
     }
 
+    override fun onStart() {
+        super.onStart()
+        talk.windows += 1
+    }
+
     override fun onStop() {
         super.onStop()
+        // The held power button opens another window than the icon does, and
+        // that one is listening by the time this one goes.
+        talk.windows -= 1
+        if (talk.windows > 0) return
         // Out of sight, it doesn't listen; it may finish what it's saying.
         if (talk.state == Talk.State.Opening || talk.state == Talk.State.Listening) talk.stop()
         talk.hidden()

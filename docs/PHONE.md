@@ -76,6 +76,8 @@ leave nothing in the conversation. The trial's Claude has no tools, and is inter
 
 ## Worth knowing
 
+- The held power button and the icon each open a window of their own (two tasks). The old one's
+  `onStop` comes 0.4 s after the new one has begun to listen, so only the last may stop it.
 - Kill the app's process a few times and Android stops starting it as the assistant: holding
   power does nothing until it's installed again (`dumpsys voiceinteraction`: `mService=null`).
 - One `SpeechRecognizer`, kept: made anew for each question it's still busy with the last.

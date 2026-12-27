@@ -56,6 +56,8 @@ class Talk(private val app: Context) {
     /** Trial only: a recording to hear next, in place of the microphone. */
     var clip: File? = null
     var showVoices by mutableStateOf(false)
+    /** The app's windows in sight. */
+    var windows = 0
 
     private val times = LinkedHashMap<String, Long>()
     private var began = 0L
@@ -121,8 +123,8 @@ class Talk(private val app: Context) {
     /** A finger is on the button: hear from now, not from when it's lifted. */
     fun press() {
         if (state != State.Idle) return
-        playing.stop()
-        speaking.stop()
+        // (A voice's sample, more of which may still be on its way.)
+        stop()
         hearing.open()
     }
 

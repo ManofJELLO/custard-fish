@@ -147,7 +147,8 @@ fn speak(todo: std::sync::mpsc::Receiver<(u64, Say)>, given: AllGiven) {
                     }
                     *seconds += pcm.len() as f32 / rate as f32;
                     // A bit at a time: the first is on its way while the rest is packed.
-                    pcm.chunks(rate as usize / 5).all(|some| packer.push(some).map(add).is_ok())
+                    let wanted = || given.borrow().get(&id).is_none_or(|g| !g.stopped);
+                    pcm.chunks(rate as usize / 5).all(|some| wanted() && packer.push(some).map(add).is_ok())
                 })
             }
             (Say::End(_), Some(_)) => match packer.as_mut().filter(|p| p.0 == id) {
