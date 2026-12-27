@@ -8,16 +8,17 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
+import uniffi.fsc_phone.Quiet
 
 /**
  * The microphone, from the instant it's opened. Android's recognizer opens it
  * late and misses the first second or so when it does it by itself; so this
  * keeps everything, and gives it to the recognizer as soon as that's ready.
  *
- * `opened`: sound is coming in; called on a thread of its own.
+ * `quiet` hears it all, too. `opened`: sound is coming in; called on a thread of its own.
  */
 @SuppressLint("MissingPermission") // The app asks before it opens one.
-class Microphone(private val opened: () -> Unit) {
+class Microphone(private val quiet: Quiet, private val opened: () -> Unit) {
     // An empty one: that's all.
     private val sound = LinkedBlockingQueue<ByteArray>()
     @Volatile private var open = true
@@ -42,7 +43,9 @@ class Microphone(private val opened: () -> Unit) {
                 if (n <= 0) break
                 if (first) opened()
                 first = false
-                sound.add(some.copyOf(n))
+                val new = some.copyOf(n)
+                sound.add(new)
+                quiet.hear(new)
             }
         } finally {
             from.release()

@@ -10,6 +10,7 @@ pub mod code;
 mod link;
 pub mod message;
 pub mod phone;
+pub mod quiet;
 pub mod sound;
 
 /// The protocol's name and version. A phone and a computer that don't share

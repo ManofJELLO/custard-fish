@@ -66,8 +66,7 @@ async fn main() -> Result<()> {
         tokio::spawn(async move {
             let from = incoming.remote_addr();
             if let Err(e) = serve(incoming, secret, &answers).await {
-                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() % 86400);
-                println!("{at} s, from {from:?}: {e:#}");
+                println!("{} from {from:?}: {e:#}", clock());
             }
         });
     }
@@ -147,7 +146,8 @@ fn speak(todo: std::sync::mpsc::Receiver<(u64, Say)>, given: AllGiven) {
                         println!("{name}: sound after {} ms", at.elapsed().as_millis());
                     }
                     *seconds += pcm.len() as f32 / rate as f32;
-                    packer.push(&pcm).map(add).is_ok()
+                    // A bit at a time: the first is on its way while the rest is packed.
+                    pcm.chunks(rate as usize / 5).all(|some| packer.push(some).map(add).is_ok())
                 })
             }
             (Say::End(_), Some(_)) => match packer.as_mut().filter(|p| p.0 == id) {
@@ -181,7 +181,12 @@ impl Answers {
         tokio::spawn(async move {
             let mut claude = None;
             while let Some((id, text)) = asked.recv().await {
-                println!("asked: {text}");
+                println!("{} asked: {text}", clock());
+                if to.borrow().get(&id).is_some_and(|g| g.stopped) {
+                    println!("not wanted any more");
+                    let _ = sayer.send((id, Say::End(None)));
+                    continue;
+                }
                 if echo {
                     let text = format!("You said: {text}");
                     to.send_modify(|g| g.entry(id).or_default().text = text.clone());
@@ -301,6 +306,13 @@ async fn serve(incoming: Incoming, secret: String, answers: &Answers) -> Result<
     Ok(())
 }
 
+/// The time of day, in UTC.
+fn clock() -> String {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let s = t.as_secs() % 86400;
+    format!("{:02}:{:02}:{:02}.{:03}", s / 3600, s / 60 % 60, s % 60, t.subsec_millis())
+}
+
 struct Claude {
     _child: tokio::process::Child,
     input: tokio::process::ChildStdin,
@@ -331,7 +343,23 @@ impl Claude {
         self.input.write_all(format!("{line}\n").as_bytes()).await?;
         self.input.flush().await?;
         let mut first = true;
-        while let Some(line) = self.lines.next_line().await? {
+        let mut given = to.subscribe();
+        let mut stopped = false;
+        loop {
+            let line = tokio::select! {
+                line = self.lines.next_line() => Some(line?),
+                () = async { drop(given.wait_for(|g| g.get(&id).is_some_and(|g| g.stopped)).await) }, if !stopped => None,
+            };
+            let Some(line) = line else {
+                // They went on talking, or pressed the button.
+                stopped = true;
+                println!("stopped after {} ms", at.elapsed().as_millis());
+                let line = serde_json::json!({ "type": "control_request", "request_id": format!("stop-{id}"), "request": { "subtype": "interrupt" } });
+                self.input.write_all(format!("{line}\n").as_bytes()).await?;
+                self.input.flush().await?;
+                continue;
+            };
+            let Some(line) = line else { break };
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
             if let Some(more) = v["event"]["delta"]["text"].as_str() {
                 if std::mem::take(&mut first) {
@@ -344,7 +372,7 @@ impl Claude {
                 }
             } else if v["type"] == "result" {
                 println!("answered after {} ms", at.elapsed().as_millis());
-                let error = (v["is_error"] == true).then(|| v["result"].as_str().unwrap_or("Claude failed").to_string());
+                let error = (v["is_error"] == true && !stopped).then(|| v["result"].as_str().unwrap_or("Claude failed").to_string());
                 say.send((id, Say::Text(unsaid)))?;
                 say.send((id, Say::End(error)))?;
                 return Ok(());

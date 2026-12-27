@@ -61,6 +61,8 @@ class MainActivity : ComponentActivity() {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         if (intent.getBooleanExtra("compare", false)) Compare(application as App).start()
         talk.showVoices = intent.getBooleanExtra("voices", false)
+        Trial.quiet = intent.getBooleanExtra("quiet", false)
+        intent.getStringExtra("pick")?.let { id -> talk.computerVoices.find { it.id == id }?.let(talk::pick) ?: talk.pick(id) }
         intent.getStringExtra("clip")?.let { talk.clip = File(File(filesDir, "clips"), File(it).name) }
     }
 

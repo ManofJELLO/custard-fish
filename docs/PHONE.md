@@ -28,7 +28,8 @@ which Arch's `rust` package doesn't have (rustup does).
 The trial app reads the code from `files/code` in its own folder (`adb shell run-as`).
 From `adb`, `am start ... --es clip NAME.pcm` has it hear a recording from `files/clips`
 at the next question, `--ez compare true` hears them all into `files/clips.txt`, and
-`--ez voices true` opens the list of voices.
+`--ez voices true` opens the list of voices, `--es pick ID` picks one, and `--ez quiet true`
+makes it do everything without a sound. How long each part took is kept in `files/times.txt`.
 
 ## When the connection breaks
 
@@ -48,6 +49,18 @@ Android would send "What was the" at the first pause. So it listens piece by pie
 sure. Speech in the meantime goes on with the same question. Android's own question marks
 don't count: it puts one after "What was the", too.
 
+## Asking early
+
+Android says that they've stopped 0.8 s after they have, and then comes the wait above.
+So the question goes out as soon as it may be all: 0.35 s of quiet at the microphone
+(`quiet.rs`) with no new words, or 0.7 s without new words where it's never quiet. The
+answer waits in the app (`Early` in `Talk.kt`) until they're surely done. If they go on,
+it's stopped and the longer question asked in its place; nobody hears of it.
+
+**For fscd's end:** an early question may be half of one, so its agent must not *do*
+anything for it, only think, until the app says that it stands; and a dropped one should
+leave nothing in the conversation. The trial's Claude has no tools, and is interrupted.
+
 ## Measured on a Nothing Phone (2), Android 16 (2026-12-26)
 
 - 120 recordings (5 Piper voices, 12 sentences, clean and with an echoing room and
@@ -58,11 +71,13 @@ don't count: it puts one after "What was the", too.
 - Question sent to the first spoken word: 1.2 to 1.6 s, 0.6 to 1.0 s of it Claude's; about the same
   through the relay.
 
-- From the first written words to the first sound, on a desktop's CPU: Alan 0.9 s,
-  Supertonic 0.8 to 1.3 s. A first sentence must be complete before it's said.
+- From the first written words to the first sound, on a desktop's CPU: Alan 0.5 to 0.7 s,
+  Supertonic 0.6 to 1 s. A first sentence must be complete before it's said.
 
 ## Worth knowing
 
+- Kill the app's process a few times and Android stops starting it as the assistant: holding
+  power does nothing until it's installed again (`dumpsys voiceinteraction`: `mService=null`).
 - One `SpeechRecognizer`, kept: made anew for each question it's still busy with the last.
 - With a recording, and at times without, the final result is empty: the words came in
   `onPartialResults` and `onSegmentResults`.

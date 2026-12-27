@@ -8,7 +8,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
 
 /** Plays an answer in the computer's voice as its sound arrives (48 kHz, mono, 16 bits). */
-class Playing(context: Context, private val began: () -> Unit, private val done: () -> Unit) {
+class Playing(private val context: Context, private val began: () -> Unit, private val done: () -> Unit) {
     // Called on the main thread; the players work on their own.
     private val main = context.mainExecutor
     private var now: Player? = null
@@ -39,7 +39,10 @@ class Playing(context: Context, private val began: () -> Unit, private val done:
             .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setBufferSizeInBytes(RATE / 2)
             // Begin with what there is, not once the buffer's full.
-            .build().apply { setStartThresholdInFrames(RATE / 20) }
+            .build().apply {
+                setStartThresholdInFrames(RATE / 20)
+                if (Trial.quiet) setVolume(0f)
+            }
 
         init {
             thread(name = "playing") {
@@ -65,10 +68,14 @@ class Playing(context: Context, private val began: () -> Unit, private val done:
                 track.write(some, 0, some.size)
                 frames += some.size / 2
             }
-            // Plays what's still in the buffer.
+            // What's still in the buffer plays on after `stop`; but how far it
+            // has got can't be asked any more then.
+            val left = (frames - track.playbackHeadPosition).coerceAtLeast(0) * 1000L / RATE
+            val gaps = track.underrunCount
             track.stop()
-            val until = System.nanoTime() + 2_000_000_000
-            while (!dropped && track.playbackHeadPosition < frames && System.nanoTime() < until) Thread.sleep(20)
+            val until = System.nanoTime() + left * 1_000_000
+            while (!dropped && System.nanoTime() < until) Thread.sleep(10)
+            if (!dropped) Trial.note(context, "played ${frames * 1000L / RATE} ms, $gaps gaps, the last $left ms from the buffer")
         }
 
         fun drop() {

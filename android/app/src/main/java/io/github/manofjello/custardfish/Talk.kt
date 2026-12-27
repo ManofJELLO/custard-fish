@@ -17,6 +17,7 @@ import uniffi.fsc_phone.Event
 import uniffi.fsc_phone.Listener
 import uniffi.fsc_phone.Phone
 import uniffi.fsc_phone.Voice
+import uniffi.fsc_phone.sameWords
 
 /** A question, its answer so far, and how long each part took. */
 class Turn(val question: String) {
@@ -60,6 +61,13 @@ class Talk(private val app: Context) {
     private var began = 0L
     private var asking = 0UL
     private val main = Handler(app.mainLooper)
+
+    /** Asked before it's certain that they're done, which saves a second; the answer waits here until it is. */
+    private class Early(val text: String, val id: ULong) {
+        val came = ArrayList<Event>()
+    }
+
+    private var early: Early? = null
 
     val hearing = Hearing(app, ::heard)
     private val speaking = Speaking(app, began = ::voiceBegan, done = {
@@ -142,35 +150,71 @@ class Talk(private val app: Context) {
         playing.stop()
         speaking.stop()
         phone.stop()
+        early = null
         asking = 0UL
         sampling = false
         state = State.Idle
     }
 
     fun ask(text: String) {
+        val already = early?.takeIf { sameWords(it.text, text) }
+        if (already == null) forget()
+        early = null
         turns.add(Turn(text))
         soFar = ""
         state = State.Thinking
         connect()
-        asking = phone.ask(text, speaking.computers)
+        asking = already?.id ?: phone.ask(text, speaking.computers)
         mark("asked")
+        already?.came?.forEach(::linkHeard)
+    }
+
+    /** They may be done. */
+    private fun askEarly(text: String) {
+        if (early?.let { sameWords(it.text, text) } == true) return
+        forget()
+        early = Early(text, phone.ask(text, speaking.computers))
+        times.remove("early")
+        mark("early")
+    }
+
+    /** They weren't. */
+    private fun forget() {
+        if (early == null) return
+        early = null
+        phone.stop()
     }
 
     private fun heard(h: Hearing.Heard) {
         when (h) {
             Hearing.Heard.Ready -> { state = State.Listening; mark("mic") }
             Hearing.Heard.Began -> mark("voice")
-            is Hearing.Heard.SoFar -> { soFar = h.text; mark("words") }
+            is Hearing.Heard.SoFar -> {
+                soFar = h.text
+                mark("words")
+                times.remove("last words")
+                mark("last words")
+                if (early?.let { sameWords(it.text, h.text) } == false) forget()
+            }
+            is Hearing.Heard.Perhaps -> askEarly(h.text)
             Hearing.Heard.Ended -> mark("ended")
             is Hearing.Heard.Said -> if (h.text.isEmpty()) {
+                forget()
                 state = State.Idle
                 problem = "I didn't hear anything."
             } else ask(h.text)
-            is Hearing.Heard.Failed -> failed(h.why)
+            is Hearing.Heard.Failed -> { forget(); failed(h.why) }
         }
     }
 
     private fun linkHeard(e: Event) {
+        val about = when (e) {
+            is Event.Text -> e.id
+            is Event.Sound -> e.id
+            is Event.Done -> e.id
+            else -> null
+        }
+        early?.let { if (it.id == about) return it.came.add(e).let {} }
         if (e !is Event.Text && e !is Event.Sound) Log.i(TAG, "link: $e")
         when (e) {
             Event.Connecting -> { link = "Connecting…"; reaching = true }
@@ -222,7 +266,7 @@ class Talk(private val app: Context) {
         times[what] = SystemClock.elapsedRealtime() - began
         val line = times.entries.joinToString("  ") { "${it.key} ${it.value}" }
         turns.lastOrNull()?.takeIf { "asked" in times }?.times = line
-        if (what == "spoken" || what == "all of it") Log.i(TAG, "times (ms): $line; voice $voice; locked ${locked()}")
+        if (what == "spoken" || what == "all of it") Trial.note(app, "times (ms): $line; voice $voice; locked ${locked()}")
     }
 
     /** The voice that answers: one of the phone's, or the computer's by its id. */

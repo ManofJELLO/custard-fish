@@ -43,6 +43,14 @@ pub enum Event {
     Lost { why: String },
 }
 
+/// Whether they say the same, however it's written: Android goes back and
+/// adds capitals and punctuation.
+#[uniffi::export]
+pub fn same_words(a: &str, b: &str) -> bool {
+    let letters = |s: &str| -> String { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+    letters(a) == letters(b)
+}
+
 /// How long to wait for more once a piece of speech has ended, in
 /// milliseconds, going by its words. `language`: a tag ("en-US").
 #[uniffi::export]
@@ -223,5 +231,12 @@ mod tests {
         assert_eq!(wait_for_more("What was?", "en-US"), 1300);
         assert_eq!(wait_for_more("What was the cause?", "en-US"), 600);
         assert_eq!(wait_for_more("Wie ist das Wetter und", "de-DE"), 3000);
+    }
+
+    #[test]
+    fn the_same_words_written_differently() {
+        assert!(same_words("what's the weather like", "What's the weather, like?"));
+        assert!(!same_words("What's the weather", "What's the weather like?"));
+        assert!(!same_words("", "Yes."));
     }
 }

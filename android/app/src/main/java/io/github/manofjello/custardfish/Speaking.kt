@@ -2,6 +2,7 @@ package io.github.manofjello.custardfish
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.getValue
@@ -111,7 +112,8 @@ class Speaking(context: Context, private val began: () -> Unit, private val done
     }
 
     private fun queue(sentence: String) {
-        tts.speak(sentence, TextToSpeech.QUEUE_ADD, null, "$queued")
+        val how = if (Trial.quiet) Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0f) } else null
+        tts.speak(sentence, TextToSpeech.QUEUE_ADD, how, "$queued")
     }
 
     companion object {
