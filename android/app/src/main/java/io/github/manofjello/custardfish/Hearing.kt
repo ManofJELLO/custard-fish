@@ -5,7 +5,6 @@ import android.content.Intent
 import android.media.AudioFormat
 import android.os.Bundle
 import android.os.Handler
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognitionSupport
@@ -14,12 +13,14 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.io.File
 import java.util.Locale
-import kotlin.concurrent.thread
 import uniffi.fsc_phone.Quiet
 import uniffi.fsc_phone.waitForMore
 
-/** Speech to text on the phone itself: never the kind that asks a server. */
-class Hearing(private val context: Context, private val heard: (Heard) -> Unit) {
+/**
+ * Speech to text on the phone itself: never the kind that asks a server.
+ * `ends`: going quiet is the end of a question; else only `finish` is.
+ */
+class Hearing(private val context: Context, private val ends: () -> Boolean, private val heard: (Heard) -> Unit) {
     sealed interface Heard {
         data object Ready : Heard
         data object Began : Heard
@@ -47,8 +48,8 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
     // The microphone is off, and the last words are on their way.
     var finishing = false
         private set
-    // The recording that's heard now, by its number.
-    @Volatile private var recording = 0
+    // How often in a row the recognizer was started again for nothing.
+    private var again = 0
     private val pieces = ArrayList<String>()
     private var piece = ""
 
@@ -92,6 +93,7 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
                 piece = more
                 say(Heard.SoFar(all()))
                 worded = SystemClock.elapsedRealtime()
+                again = 0
             }
 
             // What came before a pause. It's the end if nothing follows
@@ -107,20 +109,23 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
                 piece = ""
                 say(Heard.SoFar(all()))
                 main.removeCallbacksAndMessages(null)
-                main.postDelayed(::enough, wait)
+                if (finishing || ends()) main.postDelayed(::enough, wait)
                 perhaps()
             }
 
-            override fun onEndOfSegmentedSession() = say(Heard.Said(all()))
+            override fun onEndOfSegmentedSession() {
+                if (!goOn()) say(Heard.Said(all()))
+            }
 
             // Empty at times, though words were heard.
             override fun onResults(results: Bundle?) {
                 piece = words(results) ?: piece
-                say(Heard.Said(all()))
+                if (!goOn()) say(Heard.Said(all()))
             }
 
-            override fun onError(error: Int) = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> say(Heard.Said(all()))
+            override fun onError(error: Int) = when {
+                goOn() -> {}
+                error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> say(Heard.Said(all()))
                 else -> say(Heard.Failed("speech recognition failed ($error)"))
             }
 
@@ -129,6 +134,32 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
             override fun onEvent(type: Int, params: Bundle?) {}
         })
         return r
+    }
+
+    /**
+     * Android gives up after some 10 s of quiet. Where only `finish` ends a
+     * question they may be thinking: hear on, with the microphone as it is.
+     */
+    private fun goOn(): Boolean {
+        val open = microphone
+        if (!listening || finishing || ends() || open == null || !spoke) return false
+        if (SystemClock.elapsedRealtime() - worded > THINKING || again > 9) return false
+        again += 1
+        if (piece.isNotBlank()) pieces.add(piece)
+        piece = ""
+        // (At once, it's still "busy".)
+        main.postDelayed({ if (listening && !finishing && microphone === open) start(open) }, 100)
+        return true
+    }
+
+    private fun start(from: Microphone) {
+        val r = recognizer ?: make().also { recognizer = it }
+        r.startListening(
+            intent().putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, from.pour())
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Microphone.RATE)
+                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1),
+        )
     }
 
     /** See whether they've stopped: Android says so only most of a second later. */
@@ -143,7 +174,7 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
     private fun perhaps() {
         val said = all()
         // (One or two words are hardly ever all of it, or are answered soon enough.)
-        if (listening && !finishing && said.trim().count { it == ' ' } > 1 && waitForMore(said, language()) <= LIKELY) heard(Heard.Perhaps(said))
+        if (listening && !finishing && ends() && said.trim().count { it == ' ' } > 1 && waitForMore(said, language()) <= LIKELY) heard(Heard.Perhaps(said))
     }
 
     /** Nothing more came. */
@@ -155,11 +186,11 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
     }
 
     /** They're about to press the button: hear from here on. `listen` or `stop` follows. */
-    fun open() {
-        if (microphone != null) return
+    fun open(file: File? = null) {
+        if (file != null) close() else if (microphone != null) return
         var it: Microphone? = null
         quiet = Quiet()
-        it = Microphone(quiet, { context.mainExecutor.execute { if (microphone === it && listening) heard(Heard.Ready) else ready = true } })
+        it = Microphone(file, quiet, { context.mainExecutor.execute { if (microphone === it && listening) heard(Heard.Ready) else ready = true } })
         ready = false
         microphone = it
     }
@@ -173,7 +204,6 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
     fun finish() {
         if (!listening) return
         finishing = true
-        recording += 1
         close()
         main.removeCallbacksAndMessages(null)
         main.postDelayed(::enough, LAST)
@@ -189,7 +219,6 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
             return
         }
         if (listening) stop()
-        val r = recognizer ?: make().also { recognizer = it }
         listening = true
         finishing = false
         spoke = false
@@ -197,17 +226,13 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
         pieces.clear()
         if (before.isNotEmpty()) pieces.add(open(before))
         piece = ""
-        if (file == null) open() else quiet = Quiet()
+        worded = SystemClock.elapsedRealtime()
+        again = 0
+        open(file)
         looking.removeCallbacksAndMessages(null)
         look()
-        if (file != null || ready) heard(Heard.Ready)
-        val from = if (file != null) played(file) else microphone!!.pour()
-        r.startListening(
-            intent().putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, from)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Microphone.RATE)
-                .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1),
-        )
+        if (ready) heard(Heard.Ready)
+        start(microphone!!)
     }
 
     fun stop() {
@@ -216,28 +241,6 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
         listening = false
         finishing = false
         main.removeCallbacksAndMessages(null)
-    }
-
-    /** The recording as `Microphone` would give it: the first bit at once, the rest no faster than it's said. */
-    private fun played(file: File): ParcelFileDescriptor {
-        val (from, to) = ParcelFileDescriptor.createPipe()
-        recording += 1
-        val mine = recording
-        thread {
-            // It closes its end once it has heard enough.
-            runCatching {
-                ParcelFileDescriptor.AutoCloseOutputStream(to).use { out ->
-                    file.readBytes().asSequence().chunked(3200).takeWhile { recording == mine }.forEachIndexed { i, some ->
-                        some.toByteArray().let {
-                            out.write(it)
-                            quiet.hear(it)
-                        }
-                        if (i > 4) Thread.sleep(100)
-                    }
-                }
-            }
-        }
-        return from
     }
 
     /** Which languages it can do, and which it has. */
@@ -275,6 +278,7 @@ class Hearing(private val context: Context, private val heard: (Heard) -> Unit) 
         // In milliseconds.
         const val NOBODY = 8_000L
         const val LAST = 1_200L
+        const val THINKING = 60_000L
         const val SETTLED = 150L
         const val STOPPED = 350L
         // It's never quiet: go by the words alone.

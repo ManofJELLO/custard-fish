@@ -6,6 +6,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
 import uniffi.fsc_phone.Quiet
@@ -15,18 +16,20 @@ import uniffi.fsc_phone.Quiet
  * late and misses the first second or so when it does it by itself; so this
  * keeps everything, and gives it to the recognizer as soon as that's ready.
  *
- * `quiet` hears it all, too. `opened`: sound is coming in; called on a thread of its own.
+ * `file`: a recording (16 kHz, mono, 16 bits, no header) in its place, for
+ * trying things out. `quiet` hears it all, too. `opened`: sound is coming in; called on a thread of its own.
  */
 @SuppressLint("MissingPermission") // The app asks before it opens one.
-class Microphone(private val quiet: Quiet, private val opened: () -> Unit) {
+class Microphone(private val file: File?, private val quiet: Quiet, private val opened: () -> Unit) {
     // An empty one: that's all.
     private val sound = LinkedBlockingQueue<ByteArray>()
     @Volatile private var open = true
+    @Volatile private var poured = 0
 
     init {
         thread(name = "microphone") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            runCatching(::record)
+            runCatching { if (file == null) record() else play(file) }
             sound.add(ByteArray(0))
         }
     }
@@ -52,14 +55,35 @@ class Microphone(private val quiet: Quiet, private val opened: () -> Unit) {
         }
     }
 
-    /** Everything since it was opened, and on until it's closed. Once only. */
+    /** The first bit at once, the rest no faster than it's said. */
+    private fun play(file: File) {
+        opened()
+        file.readBytes().asSequence().chunked(RATE / 5).takeWhile { open }.forEachIndexed { i, some ->
+            val new = some.toByteArray()
+            sound.add(new)
+            quiet.hear(new)
+            if (i > 4) Thread.sleep(100)
+        }
+    }
+
+    /**
+     * Everything since it was opened, and on until it's closed. Again, once a
+     * recognizer has given up: what came since.
+     */
     fun pour(): ParcelFileDescriptor {
         val (from, to) = ParcelFileDescriptor.createPipe()
+        poured += 1
+        val mine = poured
         thread(name = "microphone to recognizer") {
             // The recognizer closes its end once it has heard enough.
             runCatching {
                 ParcelFileDescriptor.AutoCloseOutputStream(to).use { out ->
-                    while (true) out.write(sound.take().takeIf { it.isNotEmpty() } ?: break)
+                    while (poured == mine) {
+                        val some = sound.peek() ?: run { Thread.sleep(5); null } ?: continue
+                        if (some.isEmpty()) break
+                        out.write(some)
+                        sound.poll()
+                    }
                 }
             }
         }

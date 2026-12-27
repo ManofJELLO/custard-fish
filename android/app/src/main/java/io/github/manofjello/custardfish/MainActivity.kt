@@ -24,16 +24,19 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import java.io.File
 
@@ -111,6 +116,10 @@ private fun allowed(context: Context) = context.checkSelfPermission(Manifest.per
 @Composable
 private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
     val context = LocalContext.current
+    // Else the phone sleeps while they think, and that pauses the question.
+    val view = LocalView.current
+    val hears = talk.hears
+    SideEffect { view.keepScreenOn = hears }
     MaterialTheme(if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding().padding(20.dp), Arrangement.spacedBy(12.dp)) {
@@ -119,6 +128,14 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
                     if (!locked) TextButton({ talk.showVoices = !talk.showVoices }) { Text(if (talk.showVoices) "Back" else "Voices") }
                 }
                 if (talk.showVoices) return@Column Voices(talk)
+                Row(
+                    Modifier.fillMaxWidth().toggleable(talk.sendsItself, role = Role.Switch, onValueChange = talk::sendItself),
+                    Arrangement.SpaceBetween,
+                    Alignment.CenterVertically,
+                ) {
+                    Text("Send when I go quiet", style = MaterialTheme.typography.bodyLarge)
+                    Switch(talk.sendsItself, null)
+                }
                 // Whoever holds a locked phone sees only what's just been said.
                 val turns = if (locked) talk.turns.takeLast(1) else talk.turns
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(16.dp)) {

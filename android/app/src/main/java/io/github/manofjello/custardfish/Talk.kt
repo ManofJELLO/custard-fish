@@ -55,6 +55,7 @@ class Talk(private val app: Context) {
     val says get() = when {
         state == State.Thinking && reaching -> "Reaching your computer…"
         hushed -> State.Held.says
+        state == State.Listening && !sendsItself -> "Listening until you tap Send…"
         else -> state.says
     }
     val hears get() = state == State.Opening || state == State.Listening
@@ -86,7 +87,19 @@ class Talk(private val app: Context) {
 
     private var early: Early? = null
 
-    val hearing = Hearing(app, ::heard)
+    private val settings = app.getSharedPreferences("app", Context.MODE_PRIVATE)
+    /** A question goes when they go quiet; else only by "Send", and until then nothing leaves the phone. */
+    var sendsItself by mutableStateOf(settings.getBoolean("sends itself", true))
+        private set
+
+    fun sendItself(on: Boolean) {
+        sendsItself = on
+        settings.edit().putBoolean("sends itself", on).apply()
+        // One asked ahead isn't wanted any more.
+        if (!on) forget()
+    }
+
+    val hearing = Hearing(app, { sendsItself }, ::heard)
     private val speaking = Speaking(app, began = ::voiceBegan, done = {
         if (state == State.Speaking) state = State.Idle
     })
@@ -290,13 +303,22 @@ class Talk(private val app: Context) {
             } else if (kept.isNotEmpty() && sameWords(h.text, kept) && !sending) {
                 // They went on, but said nothing: it's still theirs to send.
                 state = State.Held
+            } else if (h.text.isNotEmpty() && !sendsItself && !sending) {
+                // Android stopped by itself, after a long silence.
+                kept = h.text
+                soFar = h.text
+                state = State.Held
             } else if (h.text.isEmpty()) {
                 forget()
                 state = State.Idle
                 problem = "I didn't hear anything."
             } else ask(h.text)
             // (Of a paused question, what was heard is kept.)
-            is Hearing.Heard.Failed -> if (state != State.Held) { forget(); failed(h.why) } else if (sending) ask(kept)
+            is Hearing.Heard.Failed -> when {
+                state == State.Held -> if (sending) ask(kept)
+                soFar.isEmpty() -> { forget(); failed(h.why) }
+                else -> { forget(); kept = soFar; sending = false; state = State.Held; problem = h.why }
+            }
         }
     }
 

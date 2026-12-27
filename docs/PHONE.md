@@ -67,6 +67,10 @@ A phone is used among other people and noises (the user, 2026-12-27). So it list
 when it's asked to, never by itself after an answer, and anything can be held:
 
 - **Tap to talk**, which is **Send** during a question: no need to wait for quiet.
+- The switch "Send when I go quiet" (on at first): off, a question goes only by "Send", and
+  nothing leaves the phone before that, no early question either. After a minute's silence
+  it's paused, not sent. (Android's recognizer gives up after some 10 s; it's started again
+  on the same microphone.)
 - **Pause / Continue**: a question keeps its words with the microphone off; an answer stops
   where it is (Android's own voices: at the start of the sentence); one that's still
   being thought of comes in writing only.
