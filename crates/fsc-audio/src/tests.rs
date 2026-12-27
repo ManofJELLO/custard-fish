@@ -57,7 +57,8 @@ fn fetch_voice_test_models() {
 /// set to that language, must hear it back. Downloads it (400 MB) if need be.
 /// `FSC_TEST_LANGS=en,de` for some of them, `FSC_TEST_STYLES=F1,M1` for which
 /// voices, `FSC_TEST_WAV=folder` to keep what they said, `FSC_TEST_SAY=file`
-/// for lines of your own ("en Hello.").
+/// for lines of your own ("en Hello."), and `FSC_TEST_MODEL=small-q8_0` for how
+/// a PC without a fast GPU hears them.
 /// `cargo test -p fsc-audio --release -- --ignored --nocapture supertonic_round_trip`
 #[test]
 #[ignore]
@@ -66,7 +67,7 @@ fn supertonic_round_trip() {
     let env = test_env();
     let set = |name: &str| std::env::var(name).ok();
     let list = |name: &str, usual: &str| set(name).unwrap_or(usual.into()).split(',').map(str::to_string).collect::<Vec<_>>();
-    let base = VoiceConfig::default();
+    let base = test_cfg();
     let only = models::SpeechModels { main: models::whisper_path(&base), wake: None, cpu: None, slow: None };
     let stt = Stt::load(&only, "en", base.gpu, &base.wake_phrase).unwrap();
     for m in models::voice_files("en-F1-supertonic").iter().filter(|m| !m.path.exists()) {
@@ -87,7 +88,7 @@ fn supertonic_round_trip() {
         row[b.len()]
     };
     let own = set("FSC_TEST_SAY").map(|f| std::fs::read_to_string(f).unwrap());
-    let langs = list("FSC_TEST_LANGS", "cs,da,de,en,es,fi,fr,hi,hu,id,it,ko,nl,pl,pt,ro,ru,sv,tr,uk,vi");
+    let langs = list("FSC_TEST_LANGS", "bg,cs,da,de,el,en,es,et,fi,fr,hi,hr,hu,id,it,ko,lt,lv,nl,pl,pt,ro,ru,sk,sl,sv,tr,uk,vi");
     let (mut wrong, mut all) = (0, 0);
     for l in lang::LANGUAGES.iter().filter(|l| langs.iter().any(|c| c == l.code)) {
         stt.set_language(l.code);

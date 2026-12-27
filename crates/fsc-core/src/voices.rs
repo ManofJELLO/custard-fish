@@ -1,5 +1,5 @@
 //! The voices offered for each language: Supertonic 3's ten, which each speak
-//! 21 of FSC's languages (`SUPERTONIC`), and FSC's own for it (`OWN`), which
+//! 29 of FSC's languages (`SUPERTONIC`), and FSC's own for it (`OWN`), which
 //! are built in. They're named "en-F1-supertonic", so a voice's name always
 //! starts with its language.
 
@@ -74,7 +74,9 @@ macro_rules! supertonic {
 
 /// Of the languages FSC speaks, all but Chinese.
 pub static SUPERTONIC: &[VoiceInfo] =
-    supertonic!("cs" "da" "de" "en" "es" "fi" "fr" "hi" "hu" "id" "it" "ko" "nl" "pl" "pt" "ro" "ru" "sv" "tr" "uk" "vi");
+    supertonic!(
+    "bg" "cs" "da" "de" "el" "en" "es" "et" "fi" "fr" "hi" "hr" "hu" "id" "it" "ko" "lt" "lv" "nl" "pl" "pt" "ro" "ru" "sk" "sl" "sv" "tr" "uk" "vi"
+);
 
 /// FSC's own voices, each made from the averages of many people's (see
 /// docs/DEVELOPING.md). English only: that's where their accents were tried.
@@ -91,7 +93,7 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!(SUPERTONIC.len(), 210);
+        assert_eq!(SUPERTONIC.len(), 290);
         assert!(OWN.iter().chain(SUPERTONIC).all(|v| crate::lang::find(v.lang).is_some() && parts(v.key).is_some_and(|(l, _)| l == v.lang)));
         assert_eq!(parts("de-M3-supertonic"), Some(("de", "M3")));
         assert_eq!(parts("en-NewYorkMan-supertonic"), Some(("en", "NewYorkMan")));
