@@ -166,7 +166,7 @@ fn mark(so_far: &str, last: bool) -> char {
     let nothing = if last { '.' } else { ' ' };
     let before = |c: char| clause.trim_end_matches(c);
     match clause.chars().next_back() {
-        Some('.') if !last && is_short_for(before('.')) => ' ',
+        Some('.') if !last && fsc_core::short_words::is_short_for(before('.')) => ' ',
         Some('.') if !last && clause.ends_with("..") => ',',
         Some('…') if !last => ',',
         Some('.' | '…' | '。' | '।') => '.',
@@ -180,13 +180,6 @@ fn mark(so_far: &str, last: bool) -> char {
         Some(',' | '，' | '、' | '،' | '—' | '–' | '-') => if last { '.' } else { ',' },
         _ => nothing,
     }
-}
-
-/// The full stop after this is part of the word: a title, or an initial.
-pub(crate) fn is_short_for(text: &str) -> bool {
-    let word = text.rsplit(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
-    let initial = word.chars().count() == 1 && word.chars().all(char::is_uppercase);
-    initial || ["Mr", "Mrs", "Ms", "Dr", "Prof", "St", "Mt", "Sr", "Sra", "Jr", "Hr", "Fr"].contains(&word)
 }
 
 /// Making speech this many times as fast as it's said is plenty: there's no
