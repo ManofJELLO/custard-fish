@@ -1,11 +1,12 @@
 # The phone app
 
-Your phone as a remote for Custard Fish on your computer. Being built on the `phone`
-branch: so far a trial app and a stand-in for the computer's end.
+Your phone as a remote for Custard Fish on your computer. Being built on the `android-app`
+branch: the computer's end is in fscd; the app is still the trial one.
 
 - `crates/fsc-phone`: the link. `message.rs` is what the two say to each other, `code.rs`
-  the pairing code, `phone.rs` the phone's end, which the app calls through UniFFI, and
-  `link.rs` what keeps its connection going. The
+  the pairing code, `computer.rs` the computer's end (feature `computer`), `phone.rs` the
+  phone's end (feature `phone`), which the app calls through UniFFI, and `link.rs` what
+  keeps its connection going. The
   connection is [iroh](https://docs.rs/iroh)'s: dialled by the computer's public key,
   encrypted, direct where it can be, else through a relay.
 - `android/`: the app. The phone hears and speaks by itself (`Hearing.kt`: only
@@ -15,6 +16,28 @@ branch: so far a trial app and a stand-in for the computer's end.
   (`sound.rs`, played by `Playing.kt`). If it can't, the phone's voice says it.
 - `Microphone.kt` opens the microphone when a finger touches the button, and keeps all
   it hears for the recognizer. Left to open it by itself, that missed the first second.
+- `crates/fsc-app`: `phones.rs` is fscd's side of the link (which phones there are, answers
+  said aloud), `controller/phones.rs` what a phone's questions do there.
+
+## Which phones, and what they may do
+
+- Nothing listens until **Connect a phone…** is chosen, and then only for as long as there's
+  a code or a phone. The code works once, for ten minutes, and while its window is open.
+- A phone is known by its key. `phones.json` has theirs and this computer's own, readable by
+  the user only. **Settings ▸ Phone** removes one: what it had asked stops, and its line is cut.
+- It can ask, stop, have a voice say something, and answer the permission questions its own
+  question led to. That's all there is in `FromPhone`: not what `fsc` can do.
+- A permission question goes to the phone that asked, and is refused after 5 minutes. The
+  card has **Allow once**, for which the phone must be unlocked, and **Deny**. **ALWAYS** is
+  only on the computer. Nothing can be allowed there unless all of it was shown: fscd checks
+  the length (8000 letters), the app that they scrolled to the end. Letters that don't show
+  are written out. As on the computer, writing a file shows its name, not what goes in it.
+
+## In the conversation
+
+A phone's question joins the one conversation, marked with a phone, beside longer work if the
+agent is busy. The computer neither speaks nor opens the popup for it, and goes on with
+whatever it was doing. The agent is told that its user isn't at the computer.
 
 ## Building and trying it
 
@@ -22,8 +45,8 @@ branch: so far a trial app and a stand-in for the computer's end.
 tools 37.0.0, NDK 30.0.16248370), `cargo-ndk`, and Rust's `aarch64-linux-android` target,
 which Arch's `rust` package doesn't have (rustup does).
 
-    cargo run -p fsc-phone --example trial -- FOLDER   # the computer's end; Claude answers
-    cargo run -p fsc-phone --example ask -- FOLDER/code "a question"   # a pretend phone
+    fsc connect-phone > code
+    cargo run -p fsc-phone --example ask -- code "a question"   # a pretend phone
 
 The trial app reads the code from `files/code` in its own folder (`adb shell run-as`).
 From `adb`, `am start ... --es clip NAME.pcm` has it hear a recording from `files/clips`
@@ -61,9 +84,12 @@ So the question goes out as soon as it may be all: 0.35 s of quiet at the microp
 answer waits in the app (`Early` in `Talk.kt`) until they're surely done. If they go on,
 it's stopped and the longer question asked in its place; nobody hears of it.
 
-**For fscd's end:** an early question may be half of one, so its agent must not *do*
-anything for it, only think, until the app says that it stands; and a dropped one should
-leave nothing in the conversation. The trial's Claude has no tools, and is interrupted.
+An early question may be half of one, so on the computer the agent doesn't *do* anything for
+it until the app says that it `Stands`. Claude thinks and writes at once, but a `PreToolUse`
+hook holds every tool until then (`claude.rs`); other agents can't be held, so they hear of
+the question only once it stands. It shows in the conversation from then on, and one that's
+dropped leaves nothing there. (It does stay in Claude's own session.) If the app never says,
+it's dropped after a minute.
 
 ## Pause, Stop, and the big button
 
@@ -116,6 +142,6 @@ was meant for "Send" does nothing.
   `onPartialResults` and `onSegmentResults`.
 - Android wants an assistant to have a `RecognitionService` of its own. Other apps keep
   using the phone's usual one.
-- The relay's address test shows up at the computer as failed connections from
-  `*.relay.n0.iroh.link` port 7842. They're harmless.
+- The relays test the computer's address every few minutes. That looks like a connection that
+  fails before it says who it is, so those aren't logged.
 - Its voices all call themselves the same quality (400), so only ears can choose one.

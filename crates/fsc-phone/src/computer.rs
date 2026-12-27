@@ -413,11 +413,13 @@ async fn listen(inner: Arc<Inner>) {
 
 async fn take(incoming: Incoming, inner: &Inner, waiting: tokio::sync::OwnedSemaphorePermit) -> Result<()> {
     let greeted = async {
-        let connection = incoming.await?;
+        // No phone gets this far and fails: it's one of the relays, which try
+        // this computer's address every few minutes, or a stranger.
+        let Ok(connection) = incoming.await else { return Ok(None) };
         let (to, from) = connection.accept_bi().await?;
-        anyhow::Ok((connection, to, from))
+        anyhow::Ok(Some((connection, to, from)))
     };
-    let (connection, mut to, from) = tokio::time::timeout(HELLO, greeted).await.context("it said nothing")??;
+    let Some((connection, mut to, from)) = tokio::time::timeout(HELLO, greeted).await.context("it said nothing")?? else { return Ok(()) };
     let phone = connection.remote_id();
     let known = serve(inner, phone, BufReader::new(from), &mut to, waiting).await;
     match known {

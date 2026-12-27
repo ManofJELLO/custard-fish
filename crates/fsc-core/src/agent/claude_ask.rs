@@ -15,7 +15,7 @@
 use serde_json::{Value, json};
 
 use super::claude::pretty_tool;
-use crate::permission::{Answer, AskKind, PermissionAsk, phrase, truncate};
+use crate::permission::{Answer, AskKind, PermissionAsk, phrase};
 
 /// A question the CLI is waiting on, with what's needed to answer it.
 #[derive(Debug, Clone)]
@@ -24,8 +24,6 @@ pub struct Pending {
     input: Value,
     suggestions: Value,
 }
-
-const MAX_DETAIL: usize = 300;
 
 /// Read a `can_use_tool` request.
 pub fn parse(request_id: &str, req: &Value) -> (PermissionAsk, Pending) {
@@ -79,7 +77,7 @@ pub fn parse(request_id: &str, req: &Value) -> (PermissionAsk, Pending) {
             id: request_id.to_string(),
             tool,
             action,
-            detail: detail.map(|d| truncate(&d, MAX_DETAIL)),
+            detail,
             spoken,
             kind,
             can_always,

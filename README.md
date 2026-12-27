@@ -545,6 +545,7 @@ The menu:
 | **Style** | How the popup is drawn: original, neumorphic, neubrutalism or acrylic (see [Settings](#settings)). |
 | **Colours** | Linux: takes the popup's colours from your Qt theme, your GTK theme, or its own black and white. |
 | **Settings…** | Opens your settings (see [Settings](#settings)). |
+| **Connect a phone…** | Shows a code for the phone app to scan, so that you can talk to this computer's assistant from there. The app isn't out yet (see [its notes](docs/PHONE.md)). |
 | **Send performance report…** | Shows how quick FSC is on your computer, and sends that to its developer if you click **SEND** (see [Privacy](#privacy)). Up to 3 a day. |
 | **Analyze PC** | Finds out again which speech models your PC is fast enough for, and uses those. It does this by itself the first time it starts; do it yourself after changing hardware or a driver, or if it chose while the PC was busy. It can't hear you meanwhile (up to half a minute on a slow PC). |
 | **Restart** | Closes the assistant and starts it again, for changes to the settings file to take effect. It remembers what it would when you quit. If the file has a mistake in it, it says so and carries on instead. |
@@ -601,6 +602,7 @@ full list.
 | `fsc palette [qt\|gtk\|app]` | Linux: shows where the popup's colours come from, or switches. |
 | `fsc history [n] [--open]` | Lists saved conversations, or prints one; `--open` shows them in the popup. |
 | `fsc settings` | Opens your settings. |
+| `fsc connect-phone` | The same as **Connect a phone…**, and prints the code. |
 | `fsc log [--path]` | Shows the log in your file manager and prints where it is; `--path` only prints. Works when the assistant isn't running. |
 | `fsc analyze` | Finds out again which speech models this PC is fast enough for (see **Analyze PC** above). |
 | `fsc report` | Quit the assistant first. Tests how fast this PC hears and speaks, then saves a report with that and with how quick it was in use: the popup coming up, the wake phrase, answers. Nothing you said is in it. |
@@ -960,6 +962,7 @@ list to be asked again, or add one to `deny` to refuse it every time.
 | Saved conversations, if you save them | `~/.local/share/fsc/conversations` | `~/Library/Application Support/fsc/conversations` | `%APPDATA%\fsc\conversations` |
 | Memory, persona and saved conversations, if you set `memory_path` | that folder | that folder | that folder |
 | Your voice print, if it learned your voice | `~/.local/share/fsc/my-voice.json` | `~/Library/Application Support/fsc/my-voice.json` | `%APPDATA%\fsc\my-voice.json` |
+| The phones you've connected, and this computer's key for them | `~/.local/share/fsc/phones.json` | `~/Library/Application Support/fsc/phones.json` | `%LOCALAPPDATA%\fsc\phones.json` |
 | Speech models | `~/.local/share/fsc/models` | `~/Library/Application Support/fsc/models` | `%LOCALAPPDATA%\fsc\models` |
 | Log | `~/.local/state/fsc/fscd.log` | `~/Library/Application Support/fsc/state/fscd.log` | `%LOCALAPPDATA%\fsc\state\fscd.log` |
 

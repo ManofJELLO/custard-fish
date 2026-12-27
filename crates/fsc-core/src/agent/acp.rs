@@ -33,12 +33,11 @@ use tokio::process::Child;
 
 use super::{Applied, Backend, Choice, Choices, Conn, Event, Select, Setting};
 use crate::config::{AcpAgentConfig, AgentKind};
-use crate::permission::{Answer, AskKind, PermissionAsk, phrase, truncate};
+use crate::permission::{Answer, AskKind, PermissionAsk, phrase};
 
 /// Longest wait for the agent to start or open a session. Antigravity
 /// signs in to its servers first.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_DETAIL: usize = 300;
 /// How `call` says the agent stopped answering.
 const GONE: &str = "the agent went away";
 const EXITED: &str = "the agent exited";
@@ -909,7 +908,7 @@ fn describe_tool(id: &str, call: &Value, can_always: bool) -> PermissionAsk {
         kind,
         spoken: format!("May I {action}?"),
         action,
-        detail: detail.map(|d| truncate(&d, MAX_DETAIL)),
+        detail,
         can_always,
     }
 }

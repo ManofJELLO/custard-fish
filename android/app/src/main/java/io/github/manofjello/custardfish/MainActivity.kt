@@ -1,19 +1,23 @@
 package io.github.manofjello.custardfish
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,9 +48,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import java.io.File
 
@@ -58,7 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { Screen(talk, locked, ::button) }
+        setContent { Screen(talk, locked, ::button, ::allow) }
         trial(intent)
     }
 
@@ -106,6 +113,20 @@ class MainActivity : ComponentActivity() {
         else microphone.launch(Manifest.permission.RECORD_AUDIO)
     }
 
+    /** Whoever holds a locked phone may ask, but not allow. */
+    private fun allow(ask: Ask) {
+        getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() {
+                locked = talk.locked()
+                if (!locked) talk.answer(ask, true)
+            }
+            // (Not locked.)
+            override fun onDismissError() {
+                if (!talk.locked()) talk.answer(ask, true)
+            }
+        })
+    }
+
     private fun listen() {
         if (allowed(this)) talk.listen()
         else microphone.launch(Manifest.permission.RECORD_AUDIO)
@@ -115,7 +136,7 @@ class MainActivity : ComponentActivity() {
 private fun allowed(context: Context) = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
+private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Unit) {
     val context = LocalContext.current
     // Else the phone sleeps while they think, and that pauses the question.
     val view = LocalView.current
@@ -133,14 +154,18 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
                 Choice("Listen again after each answer", talk.keepsGoing, talk::keepGoing)
                 // Whoever holds a locked phone sees only what's just been said.
                 val turns = if (locked) talk.turns.takeLast(1) else talk.turns
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    items(turns.reversed()) {
-                        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
-                            Text(it.question, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
-                            Text(it.answer, style = MaterialTheme.typography.bodyLarge)
-                            Text(it.times, style = MaterialTheme.typography.labelSmall)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(Modifier.fillMaxSize().alpha(if (talk.asks.isEmpty()) 1f else 0f), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        items(turns.reversed()) {
+                            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
+                                Text(it.question, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+                                Text(it.answer, style = MaterialTheme.typography.bodyLarge)
+                                Text(it.times, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
+                    // Over the conversation, where there's nothing to tap: nothing moves for it.
+                    talk.asks.firstOrNull()?.let { Permission(it, allow) { talk.answer(it, false) } }
                 }
                 Text(talk.says, Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 Text(talk.soFar.ifEmpty { talk.problem }, Modifier.fillMaxWidth().height(72.dp), style = MaterialTheme.typography.titleMedium)
@@ -158,6 +183,30 @@ private fun Screen(talk: Talk, locked: Boolean, press: () -> Unit) {
                 Button(press, Modifier.fillMaxWidth().height(88.dp), talk.state != Talk.State.Thinking, interactionSource = touches(talk) { talk.state != Talk.State.Held || talk.soFar.isEmpty() }) {
                     Text(if (send) "Send" else "Tap to talk", style = MaterialTheme.typography.titleLarge)
                 }
+            }
+        }
+    }
+}
+
+/** What the computer wants to do, all of it, and the two answers. */
+@Composable
+private fun Permission(ask: Ask, allow: (Ask) -> Unit, deny: () -> Unit) {
+    // Not for a finger that was on its way to something else.
+    val meant = { answer: () -> Unit -> if (SystemClock.elapsedRealtime() - ask.since > 700) answer() }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.large) {
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+            Text("May I ${ask.action}?", style = MaterialTheme.typography.titleLarge)
+            // (Another one's text begins at its top.)
+            val scroll = remember(ask) { ScrollState(0) }
+            // What's below the edge may be the part that matters. (Before it's laid out, its length is unknown.)
+            var read by remember(ask) { mutableStateOf(false) }
+            if (scroll.maxValue != Int.MAX_VALUE && !scroll.canScrollForward) SideEffect { read = true }
+            Text(ask.detail, Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Monospace)
+            val more = if (!ask.whole) "That isn't all of it. You can allow it on your computer." else if (!read) "There's more: scroll down to allow it." else ""
+            Text(more, Modifier.fillMaxWidth(), maxLines = 1, style = MaterialTheme.typography.labelLarge)
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+                OutlinedButton({ meant(deny) }, Modifier.weight(1f).height(56.dp)) { Text("Deny") }
+                Button({ meant { allow(ask) } }, Modifier.weight(1f).height(56.dp), ask.whole && read) { Text("Allow once") }
             }
         }
     }

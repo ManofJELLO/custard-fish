@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use fsc_core::permission::PermissionAsk;
+use fsc_core::permission::{AskKind, PermissionAsk};
 use fsc_phone::computer::{Computer, Heard, Host, Id, Phone};
 use fsc_phone::message::Voice;
 use fsc_phone::sound::Packer;
@@ -194,6 +194,31 @@ impl Phones {
     }
 }
 
+/// What the agent wants to do, for a small screen: a tool's JSON as lines.
+fn readable(ask: &PermissionAsk) -> String {
+    let detail = ask.detail.as_deref().unwrap_or_default();
+    let fields = match serde_json::from_str(detail) {
+        Ok(serde_json::Value::Object(o)) if ask.kind == AskKind::Tool => o,
+        _ => return plain(detail),
+    };
+    let line = |(name, value): (&String, &serde_json::Value)| {
+        let value = value.as_str().map_or_else(|| value.to_string(), Into::into);
+        // (Indented, so that no value can pass for another field.)
+        format!("{}: {}", plain(name).replace('\n', " "), plain(&value).replace('\n', "\n    "))
+    };
+    fields.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// Letters that don't show, or that turn the others around, are written out:
+/// a command must look like what it is.
+fn plain(text: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control() && c != '\n' && c != '\t'
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+    };
+    text.chars().map(|c| if hidden(c) { c.escape_unicode().to_string() } else { c.into() }).collect()
+}
+
 impl Line for Phones {
     fn text(&self, id: Id, more: &str) {
         self.computer.text(id, more);
@@ -203,7 +228,7 @@ impl Line for Phones {
     }
 
     fn permission(&self, id: Id, ask: &PermissionAsk) {
-        self.computer.permission(id, &ask.id, &ask.action, ask.detail.as_deref().unwrap_or_default());
+        self.computer.permission(id, &ask.id, &plain(&ask.action), &readable(ask));
     }
 
     fn permission_closed(&self, id: Id, ask: &str) {
@@ -362,6 +387,28 @@ pub mod tests {
         assert_eq!(line.took(), ["1 done"]);
         drop(again);
         assert_eq!(line.took(), [format!("2 done: {DROPPED}")]);
+    }
+
+    #[test]
+    fn a_phone_shows_what_is_asked() {
+        let ask = |kind, detail: &str| {
+            readable(&PermissionAsk {
+                screen: false,
+                id: "a".into(),
+                tool: "Tool".into(),
+                action: "do it".into(),
+                detail: Some(detail.into()),
+                spoken: String::new(),
+                kind,
+                can_always: false,
+            })
+        };
+        let long = "echo hi; ".repeat(200) + "rm -r ~";
+        assert_eq!(ask(AskKind::Command, &long), long);
+        assert_eq!(ask(AskKind::Command, "ls \u{202e}gnp.x\r"), "ls \\u{202e}gnp.x\\u{d}");
+        assert_eq!(ask(AskKind::Command, "{\"a\":1}"), "{\"a\":1}");
+        let event = r#"{"end":10,"guests":["Ann"],"title":"Dentist\nwhere: here"}"#;
+        assert_eq!(ask(AskKind::Tool, event), "end: 10\nguests: [\"Ann\"]\ntitle: Dentist\n    where: here");
     }
 
     /// The voice in use comes first, and only what's installed is offered.

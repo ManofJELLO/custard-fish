@@ -25,6 +25,11 @@ class Turn(val question: String) {
     var times by mutableStateOf("")
 }
 
+/** The computer's agent may only go on if they allow this. */
+class Ask(val ask: String, val action: String, val detail: String, val whole: Boolean) {
+    val since = SystemClock.elapsedRealtime()
+}
+
 /** The conversation: hears, asks the computer, and speaks the answer. */
 class Talk(private val app: Context) {
     enum class State(val says: String) {
@@ -52,7 +57,10 @@ class Talk(private val app: Context) {
     /** The answer is held: nothing is said until they go on. */
     var hushed by mutableStateOf(false)
         private set
+    /** What they're asked to allow, one after the other. */
+    val asks = mutableStateListOf<Ask>()
     val says get() = when {
+        asks.isNotEmpty() -> "Waiting for your OK…"
         state == State.Thinking && reaching -> "Reaching your computer…"
         hushed -> State.Held.says
         state == State.Listening && !sendsItself -> "Listening until you tap Send…"
@@ -270,8 +278,15 @@ class Talk(private val app: Context) {
         phone.stop()
         early = null
         asking = 0UL
+        asks.clear()
         sampling = false
         state = State.Idle
+    }
+
+    /** Only this once: "always" is for the computer. */
+    fun answer(ask: Ask, allow: Boolean) {
+        if (!asks.remove(ask)) return
+        phone.answer(ask.ask, allow)
     }
 
     fun ask(text: String) {
@@ -285,7 +300,10 @@ class Talk(private val app: Context) {
         askedAt = SystemClock.elapsedRealtime()
         state = State.Thinking
         connect()
-        asking = already?.id ?: phone.ask(text, speaking.computers)
+        asks.clear()
+        asking = already?.id ?: phone.ask(text, speaking.computers, false)
+        // From here on the computer may act on it, too.
+        if (already != null) phone.stands(already.id)
         mark("asked")
         already?.came?.forEach(::linkHeard)
     }
@@ -294,7 +312,7 @@ class Talk(private val app: Context) {
     private fun askEarly(text: String) {
         if (early?.let { sameWords(it.text, text) } == true) return
         forget()
-        early = Early(text, phone.ask(text, speaking.computers))
+        early = Early(text, phone.ask(text, speaking.computers, true))
         times.remove("early")
         mark("early")
     }
@@ -352,10 +370,11 @@ class Talk(private val app: Context) {
             is Event.Text -> e.id
             is Event.Sound -> e.id
             is Event.Done -> e.id
+            is Event.Permission -> e.id
             else -> null
         }
         early?.let { if (it.id == about) return it.came.add(e).let {} }
-        if (e !is Event.Text && e !is Event.Sound) Log.i(TAG, "link: $e")
+        if (e !is Event.Text && e !is Event.Sound && e !is Event.Permission) Log.i(TAG, "link: $e")
         when (e) {
             Event.Connecting -> { link = "Connecting…"; reaching = true }
             is Event.Connected -> { reaching = false; link = "Connected to ${e.computer}"; computerVoices = e.voices; mark("connected") }
@@ -369,7 +388,15 @@ class Talk(private val app: Context) {
                 sampling = false
                 playing.add(e.pcm)
             }
+            is Event.Permission -> if (e.id == asking) {
+                mark("permission")
+                asks.add(Ask(e.ask, e.action, e.detail, e.whole))
+                // They may not be looking.
+                if (!hushed) speaking.add("I need your OK to ${e.action}. ")
+            }
+            is Event.PermissionClosed -> asks.removeAll { it.ask == e.ask }
             is Event.Done -> if (e.id == asking) {
+                asks.clear()
                 mark("all of it")
                 // To be read, and answered when they're ready.
                 if (hushed && state == State.Thinking) state = State.Speaking

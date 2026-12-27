@@ -4086,7 +4086,7 @@ impl Controller {
             ask_id: ask.id.clone(),
             action: sentence(&ask.action),
             below: false,
-            detail: ask.detail.clone().unwrap_or_default(),
+            detail: ask.short_detail(),
             buttons: buttons.join(","),
             answered: false,
             note: String::new(),

@@ -24,7 +24,7 @@ pub struct PermissionAsk {
     pub tool: String,
     /// What it wants to do, as a phrase that follows "May I": "search the web".
     pub action: String,
-    /// The exact command, URL, path or query, if there is one.
+    /// The exact command, URL, path or query, if there is one: all of it.
     pub detail: Option<String>,
     /// The question to read aloud, in English. Other languages ask by `kind`.
     pub spoken: String,
@@ -264,6 +264,13 @@ fn words_of(text: &str) -> Vec<String> {
         .collect()
 }
 
+impl PermissionAsk {
+    /// The beginning of the detail, for a card that has room for no more.
+    pub fn short_detail(&self) -> String {
+        self.detail.as_deref().map(|d| truncate(d, 300)).unwrap_or_default()
+    }
+}
+
 /// "Write \"hi\" into note.txt." -> "write \"hi\" into note.txt", so it
 /// reads after "May I". Leaves a leading proper noun or acronym alone.
 pub(crate) fn phrase(s: &str) -> String {
@@ -275,7 +282,7 @@ pub(crate) fn phrase(s: &str) -> String {
     }
 }
 
-pub(crate) fn truncate(s: &str, max: usize) -> String {
+fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
