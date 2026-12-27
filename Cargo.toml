@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/fsc-core", "crates/fsc-audio", "crates/fsc-app", "crates/fsc-cli", "crates/fsc-phone"]
+members = ["crates/fsc-core", "crates/fsc-audio", "crates/fsc-app", "crates/fsc-cli", "crates/fsc-phone", "crates/fsc-look"]
 
 [workspace.package]
 version = "0.37.1"
@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 fsc-core = { path = "crates/fsc-core" }
+fsc-look = { path = "crates/fsc-look" }
 fsc-audio = { path = "crates/fsc-audio" }
 fsc-phone = { path = "crates/fsc-phone", default-features = false }
 anyhow = "1"

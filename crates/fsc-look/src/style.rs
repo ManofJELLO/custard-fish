@@ -51,6 +51,58 @@ impl Rgb {
         if amount >= 0.0 { Rgb(1.0, 1.0, 1.0).mix(self, amount) } else { Rgb(0.0, 0.0, 0.0).mix(self, -amount) }
     }
 
+    /// Dark or light as HyprCustard decides it, so that the same of each pair
+    /// of its numbers is picked.
+    pub fn is_dark(self) -> bool {
+        0.299 * self.0 + 0.587 * self.1 + 0.114 * self.2 < 0.5
+    }
+
+    /// Relative luminance as contrast is reckoned with (WCAG).
+    pub fn luminance(self) -> f64 {
+        let lin = |v: f64| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * lin(self.0) + 0.7152 * lin(self.1) + 0.0722 * lin(self.2)
+    }
+
+    /// Between the two, 1 to 21.
+    pub fn contrast(self, other: Rgb) -> f64 {
+        let (a, b) = (self.luminance(), other.luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// The same hue at full strength and this luminance, as neubrutalism has
+    /// an accent (Look.qml's `_pop`).
+    pub fn pop(self, luminance: f64) -> Rgb {
+        let (h, s, _) = self.hsl();
+        let s = if s < 0.08 { s } else { s.max(crate::spec::BRUTAL_POP_SATURATION) };
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..18 {
+            let mid = (lo + hi) / 2.0;
+            if Rgb::from_hsl(h, s, mid).luminance() < luminance { lo = mid } else { hi = mid }
+        }
+        Rgb::from_hsl(h, s, (lo + hi) / 2.0)
+    }
+
+    /// Hue, saturation and lightness, each 0 to 1.
+    fn hsl(self) -> (f64, f64, f64) {
+        let Rgb(r, g, b) = self;
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let (l, d) = ((max + min) / 2.0, max - min);
+        if d == 0.0 {
+            return (0.0, 0.0, l);
+        }
+        let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+        (h / 6.0, d / (1.0 - (2.0 * l - 1.0).abs()), l)
+    }
+
+    fn from_hsl(h: f64, s: f64, l: f64) -> Rgb {
+        let a = s * l.min(1.0 - l);
+        let f = |n: f64| {
+            let k = (n + h * 12.0) % 12.0;
+            l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+        };
+        Rgb(f(0.0), f(8.0), f(4.0))
+    }
+
     /// `#rrggbb`.
     pub fn hex(self) -> String {
         let [r, g, b] = self.bytes();
@@ -123,6 +175,19 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_accent_at_full_strength_keeps_its_hue() {
+        let red = NOTHING_RED.pop(0.42);
+        assert!((red.luminance() - 0.42).abs() < 0.001, "{red:?}");
+        assert!(red.0 > red.1 && (red.1 - red.2).abs() < 0.1, "{red:?}");
+        let grey = Rgb(0.5, 0.5, 0.5).pop(0.1);
+        assert!((grey.0 - grey.1).abs() < 1e-9 && (grey.1 - grey.2).abs() < 1e-9);
+        let blue = Rgb::from_hsl(0.6, 0.7, 0.4);
+        let (h, s, l) = blue.hsl();
+        assert!((h - 0.6).abs() < 1e-9 && (s - 0.7).abs() < 1e-9 && (l - 0.4).abs() < 1e-9);
+        assert!((Rgb(1.0, 1.0, 1.0).contrast(Rgb(0.0, 0.0, 0.0)) - 21.0).abs() < 1e-6);
+    }
 
     #[test]
     fn palette_from_system() {

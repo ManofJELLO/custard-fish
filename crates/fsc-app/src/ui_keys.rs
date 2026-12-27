@@ -119,7 +119,7 @@ fn every_language_has_every_word_and_no_more() {
 
 #[test]
 fn the_status_word_fits_the_dot_font_or_stays_english() {
-    use crate::draw::dotfont;
+    use fsc_look::dotfont;
     let wide = 12; // letters the status line has room for beside the record dot
     for (code, _) in ui_text::FILES {
         // Chinese, Korean and Hindi have no 5x7 letters, and Vietnamese

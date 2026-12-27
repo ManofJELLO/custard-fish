@@ -597,7 +597,7 @@ impl cxx_qt::Initialize for qobject::Backend {
         self.as_mut().set_anchors(anchor_bits(ui.anchor));
         self.as_mut().set_placed(ui.placed());
         self.as_mut().set_monitor(QString::from(&ui.monitor));
-        self.as_mut().set_viz_height(draw::viz::HEIGHT);
+        self.as_mut().set_viz_height(fsc_look::viz::HEIGHT);
         self.as_mut().set_status_height(controller::status_height() as i32);
         self.as_mut().set_status_width(controller::status_width() as i32);
         self.as_mut().set_shot(QString::from(&std::env::var("FSC_SHOT").unwrap_or_default()));

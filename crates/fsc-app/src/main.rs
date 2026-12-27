@@ -27,7 +27,6 @@ mod screen;
 mod server;
 mod settings;
 mod speech_text;
-mod style;
 #[cfg(windows)]
 mod taskbar;
 #[cfg(target_os = "linux")]
@@ -52,6 +51,7 @@ use fsc_core::agent::{AgentEvent, AgentHandle};
 use fsc_core::config::{Config, Surface, ThemePref};
 use fsc_core::ipc::{Command, Reply};
 
+use fsc_look::style;
 use crate::style::{Palette, Rgb, ThemeMode};
 
 /// The steps of taking a screenshot, for the controller.

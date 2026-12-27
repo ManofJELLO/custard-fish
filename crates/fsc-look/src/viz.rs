@@ -17,8 +17,7 @@ use std::collections::VecDeque;
 use fsc_core::Phase;
 use fsc_core::config::{UiConfig, Visualiser};
 
-use super::Canvas;
-use crate::style::Palette;
+use crate::style::{Palette, Rgb};
 
 pub const HEIGHT: i32 = 88;
 /// Vertical gap between blocks.
@@ -184,7 +183,20 @@ impl Viz {
         }
     }
 
-    pub fn draw(&self, cr: &mut Canvas, w: f64, h: f64, p: &Palette) {
+    /// How high each bar is, 0 to 1.
+    pub fn levels(&self) -> &[f32] {
+        &self.levels
+    }
+
+    /// How many blocks of bar `c` are lit.
+    fn lit(&self, c: usize) -> usize {
+        let lvl = self.levels.get(c).copied().unwrap_or(0.0);
+        if lvl < FLOOR { 0 } else { ((lvl * self.blocks as f32).round() as usize).clamp(1, self.blocks) }
+    }
+
+    /// Every block, as a rounded rectangle for `fill`: where it is (x, y,
+    /// width, height), its corners' radius, its colour and how solid that is.
+    pub fn paint(&self, w: f64, h: f64, p: &Palette, mut fill: impl FnMut((f64, f64, f64, f64), f64, Rgb, f64)) {
         let n = self.columns(w);
         let rows = self.blocks;
         let (bar_w, pitch) = match self.mode {
@@ -211,12 +223,7 @@ impl Viz {
         let breath = 0.5 - 0.5 * (self.t as f64 * 2.4).cos();
 
         for c in 0..n {
-            let lvl = self.levels.get(c).copied().unwrap_or(0.0);
-            let lit = if lvl < FLOOR {
-                0
-            } else {
-                ((lvl * rows as f32).round() as usize).clamp(1, rows)
-            };
+            let lit = self.lit(c);
             let x = x0 + c as f64 * pitch;
             for r in 0..rows {
                 let y = h - (r as f64 + 1.0) * block_h - r as f64 * GAP_Y;
@@ -227,7 +234,7 @@ impl Viz {
                 } else {
                     (p.fg, 0.08)
                 };
-                cr.fill_rounded((x, y, bar_w, block_h), radius, col, a);
+                fill((x, y, bar_w, block_h), radius, col, a);
             }
         }
     }
@@ -303,48 +310,5 @@ mod tests {
             *v = 0.8;
         }
         assert!((loudness(&s) - 0.8).abs() < 1e-6);
-    }
-}
-
-/// `FSC_VIZ_PNG=dir cargo test -p fsc-app viz_preview -- --ignored`: render
-/// a few frames to PNGs for a look without running the app.
-#[cfg(test)]
-mod preview {
-    use super::*;
-    use crate::style::{NOTHING_RED, Palette, ThemeMode};
-
-    #[test]
-    #[ignore]
-    fn viz_preview() {
-        let Ok(dir) = std::env::var("FSC_VIZ_PNG") else {
-            return;
-        };
-        let (w, h) = (632.0, HEIGHT as f64);
-        let speechy: Vec<f32> = (0..48)
-            .map(|i| {
-                let x = i as f32 / 47.0;
-                (0.9 * (-((x - 0.3) / 0.25).powi(2)).exp() + 0.05 * (i % 3) as f32).min(1.0)
-            })
-            .collect();
-        for (mode, name) in [(Visualiser::Spectrum, "spectrum"), (Visualiser::Loudness, "loudness")] {
-            for (phase, pname) in [(Phase::Listening, "listening"), (Phase::Speaking, "speaking"), (Phase::Asking, "asking")] {
-                let cfg = UiConfig { visualiser: mode, ..Default::default() };
-                let mut v = Viz::new(&cfg);
-                v.phase = phase;
-                for i in 0..120 {
-                    let k = 0.5 + 0.5 * (i as f32 * 0.4).sin();
-                    v.set_spectrum(Some(speechy.iter().map(|s| s * k).collect()));
-                    v.tick(1.0 / 30.0, w);
-                }
-                let mut c = Canvas::new(w + 48.0, h + 48.0, 2.0).unwrap();
-                let p = Palette::new(ThemeMode::Dark, NOTHING_RED);
-                c.paint(crate::style::Rgb(0.08, 0.08, 0.08), 1.0);
-                let mut inner = Canvas::new(w, h, 2.0).unwrap();
-                v.draw(&mut inner, w, h, &p);
-                let mut out = c.pixmap().clone();
-                out.draw_pixmap(48, 48, inner.pixmap().as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
-                out.save_png(format!("{dir}/{name}-{pname}.png")).unwrap();
-            }
-        }
     }
 }

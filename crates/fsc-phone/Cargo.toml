@@ -18,7 +18,7 @@ required-features = ["bindgen"]
 [features]
 default = ["phone", "computer"]
 # The phone's end, for the app.
-phone = ["dep:uniffi", "dep:fsc-core"]
+phone = ["dep:uniffi", "dep:fsc-core", "dep:fsc-look"]
 # The computer's end, for fscd.
 computer = []
 # The tool that writes the app's Kotlin (later Swift) side of `phone.rs`.
@@ -28,6 +28,7 @@ bindgen = ["phone", "uniffi/cli"]
 anyhow.workspace = true
 base64 = "0.23"
 fsc-core = { workspace = true, optional = true }
+fsc-look = { workspace = true, optional = true }
 getrandom = "0.4"
 iroh = "1.7"
 opusic-c = "1.6"

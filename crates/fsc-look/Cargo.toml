@@ -1,0 +1,11 @@
+[package]
+name = "fsc-look"
+description = "What Custard Fish looks like, on the computer and on the phone: colours, HyprCustard's styles in numbers, the dot lettering and the visualiser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fsc-core.workspace = true
+rustfft = "6"

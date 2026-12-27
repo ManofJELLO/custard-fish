@@ -32,7 +32,6 @@ mod numbers;
 mod quick;
 mod report;
 mod speaker;
-mod spectrum;
 mod speaking;
 mod speeds;
 mod stt;
@@ -64,7 +63,7 @@ use live_text::*;
 use speaking::*;
 use io::{MIC_RATE, Mic, Player};
 use near::{Gate, Level};
-use spectrum::Analyzer;
+use fsc_look::spectrum::Analyzer;
 use stt::{Listen, Stt, Wanted};
 use tts::{Made, Tts, Voice};
 use vad::{CHUNK, Vad};
@@ -81,7 +80,7 @@ fn environment() -> ort::Result<ort::environment::Environment> {
 
 pub use aloud::Aloud;
 pub use report::report;
-pub use spectrum::BANDS;
+pub use fsc_look::spectrum::BANDS;
 pub use io::{Microphone, device_kinds, device_setting, is_device_id, microphones, which_mic};
 pub use wake::check_phrase as check_wake_phrase;
 

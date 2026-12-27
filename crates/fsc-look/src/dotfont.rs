@@ -2,15 +2,12 @@
 //! matches the visualiser exactly. Unlit dots are drawn faintly, like an LED
 //! panel.
 
-use super::Canvas;
-use crate::style::Rgb;
-
 pub const ROWS: usize = 7;
 pub const COLS: usize = 5;
 
 /// Each row is 5 bits, MSB = leftmost column. Latin with the accents and
 /// Cyrillic the status words need (`ui_text`), besides plain A-Z.
-fn glyph(c: char) -> [u8; ROWS] {
+pub fn glyph(c: char) -> [u8; ROWS] {
     let c = c.to_uppercase().next().unwrap_or(c);
     // Cyrillic letters drawn as the Latin ones they look like.
     let same = match c {
@@ -173,37 +170,4 @@ pub fn draws(text: &str) -> bool {
 /// line stays in English, not half in one language and half in another.
 pub fn draws_status() -> bool {
     fsc_core::Phase::ALL.iter().all(|p| draws(fsc_core::ui_text::tr(p.label())))
-}
-
-#[allow(clippy::too_many_arguments)]
-/// Draw `text` with its top-left dot centre at (x, y).
-pub fn draw(
-    cr: &mut Canvas,
-    text: &str,
-    x: f64,
-    y: f64,
-    pitch: f64,
-    radius: f64,
-    on: (Rgb, f64),
-    off: (Rgb, f64),
-    halo: Option<(Rgb, f64)>,
-) {
-    for (i, ch) in text.chars().enumerate() {
-        let g = glyph(ch);
-        let gx = x + (i * (COLS + 1)) as f64 * pitch;
-        for (r, bits) in g.iter().enumerate() {
-            for c in 0..COLS {
-                let lit = bits & (1 << (COLS - 1 - c)) != 0;
-                let (col, a) = if lit { on } else { off };
-                if a <= 0.0 {
-                    continue;
-                }
-                let (dx, dy) = (gx + c as f64 * pitch, y + r as f64 * pitch);
-                if let (true, Some((h, ha))) = (lit, halo) {
-                    cr.fill_circle(dx, dy, radius + 1.0, h, ha);
-                }
-                cr.fill_circle(dx, dy, radius, col, a);
-            }
-        }
-    }
 }

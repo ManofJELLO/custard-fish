@@ -1466,6 +1466,7 @@ dependencies = [
  "directories",
  "fsc-audio",
  "fsc-core",
+ "fsc-look",
  "fsc-phone",
  "futures-util",
  "global-hotkey",
@@ -1490,6 +1491,7 @@ dependencies = [
  "espeak-rs",
  "espeak-rs-sys",
  "fsc-core",
+ "fsc-look",
  "ort",
  "rustfft",
  "serde",
@@ -1528,12 +1530,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fsc-look"
+version = "0.37.1"
+dependencies = [
+ "fsc-core",
+ "rustfft",
+]
+
+[[package]]
 name = "fsc-phone"
 version = "0.37.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
  "fsc-core",
+ "fsc-look",
  "getrandom 0.4.4",
  "iroh",
  "jni 0.22.4",

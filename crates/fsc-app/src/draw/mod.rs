@@ -3,15 +3,13 @@
 //! into a `Frame`, which the Qt side shows as is (`qt::Raster`), so the
 //! drawing is the same on every platform and testable without a display.
 
-pub mod dotfont;
 pub mod panel;
-mod spec;
-pub mod viz;
 
 use std::sync::Mutex;
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, Pixmap, Shader, Stroke, Transform};
 
 use crate::style::Rgb;
+use fsc_look::{dotfont, spec};
 
 /// Which drawn part a frame is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,4 +173,83 @@ pub fn rounded_rect(x: f64, y: f64, w: f64, h: f64, r: f64) -> Option<Path> {
     pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
     pb.close();
     pb.finish()
+}
+
+/// Draw `text` as dots, its top-left one's centre at (x, y).
+#[allow(clippy::too_many_arguments)]
+pub fn dots(
+    cr: &mut Canvas,
+    text: &str,
+    x: f64,
+    y: f64,
+    pitch: f64,
+    radius: f64,
+    on: (Rgb, f64),
+    off: (Rgb, f64),
+    halo: Option<(Rgb, f64)>,
+) {
+    for (i, ch) in text.chars().enumerate() {
+        let g = dotfont::glyph(ch);
+        let gx = x + (i * (dotfont::COLS + 1)) as f64 * pitch;
+        for (r, bits) in g.iter().enumerate() {
+            for c in 0..dotfont::COLS {
+                let lit = bits & (1 << (dotfont::COLS - 1 - c)) != 0;
+                let (col, a) = if lit { on } else { off };
+                if a <= 0.0 {
+                    continue;
+                }
+                let (dx, dy) = (gx + c as f64 * pitch, y + r as f64 * pitch);
+                if let (true, Some((h, ha))) = (lit, halo) {
+                    cr.fill_circle(dx, dy, radius + 1.0, h, ha);
+                }
+                cr.fill_circle(dx, dy, radius, col, a);
+            }
+        }
+    }
+}
+
+/// `FSC_VIZ_PNG=dir cargo test -p fsc-app viz_preview -- --ignored`: render
+/// a few frames to PNGs for a look without running the app.
+#[cfg(test)]
+mod viz_preview {
+    use crate::draw::Canvas;
+    use crate::style::{NOTHING_RED, Palette, ThemeMode};
+    use fsc_core::Phase;
+    use fsc_core::config::{UiConfig, Visualiser};
+    use fsc_look::viz::{HEIGHT, Viz};
+
+    #[test]
+    #[ignore]
+    fn viz_preview() {
+        let Ok(dir) = std::env::var("FSC_VIZ_PNG") else {
+            return;
+        };
+        let (w, h) = (632.0, HEIGHT as f64);
+        let speechy: Vec<f32> = (0..48)
+            .map(|i| {
+                let x = i as f32 / 47.0;
+                (0.9 * (-((x - 0.3) / 0.25).powi(2)).exp() + 0.05 * (i % 3) as f32).min(1.0)
+            })
+            .collect();
+        for (mode, name) in [(Visualiser::Spectrum, "spectrum"), (Visualiser::Loudness, "loudness")] {
+            for (phase, pname) in [(Phase::Listening, "listening"), (Phase::Speaking, "speaking"), (Phase::Asking, "asking")] {
+                let cfg = UiConfig { visualiser: mode, ..Default::default() };
+                let mut v = Viz::new(&cfg);
+                v.phase = phase;
+                for i in 0..120 {
+                    let k = 0.5 + 0.5 * (i as f32 * 0.4).sin();
+                    v.set_spectrum(Some(speechy.iter().map(|s| s * k).collect()));
+                    v.tick(1.0 / 30.0, w);
+                }
+                let mut c = Canvas::new(w + 48.0, h + 48.0, 2.0).unwrap();
+                let p = Palette::new(ThemeMode::Dark, NOTHING_RED);
+                c.paint(crate::style::Rgb(0.08, 0.08, 0.08), 1.0);
+                let mut inner = Canvas::new(w, h, 2.0).unwrap();
+                v.paint(w, h, &p, |at, r, c, a| inner.fill_rounded(at, r, c, a));
+                let mut out = c.pixmap().clone();
+                out.draw_pixmap(48, 48, inner.pixmap().as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
+                out.save_png(format!("{dir}/{name}-{pname}.png")).unwrap();
+            }
+        }
+    }
 }

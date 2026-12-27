@@ -34,7 +34,8 @@ pub(crate) use reports::REPORT_BUTTONS;
 pub use updates::UpdateEvent;
 
 use crate::{AppEvent, Asked};
-use crate::draw::{Canvas, Frame, dotfont, panel, viz::Viz};
+use crate::draw::{self, Canvas, Frame, panel};
+use fsc_look::{dotfont, viz::Viz};
 use crate::history::{Card, History, Kind};
 use crate::icon::IconState;
 use crate::outside;
@@ -4315,7 +4316,7 @@ impl Controller {
 
     pub fn draw_viz(&self, w: f64, h: f64, scale: f64) -> Option<Frame> {
         let mut c = Canvas::new(w, h, scale)?;
-        self.st.viz.draw(&mut c, w, h, &self.st.palette);
+        self.st.viz.paint(w, h, &self.st.palette, |at, r, color, a| c.fill_rounded(at, r, color, a));
         Some(c.frame())
     }
 
@@ -4336,7 +4337,7 @@ impl Controller {
         let on = if matches!(phase, Phase::Error | Phase::Asking) { p.accent } else { p.fg };
         // In the language shown where the dot font has all its words' letters, else English.
         let label = if dotfont::draws_status() { tr(phase.label()) } else { phase.label() };
-        dotfont::draw(&mut c, label, x, y, STATUS_PITCH, STATUS_DOT, (on, 1.0), (p.fg, 0.10), Some((p.bg, 0.5)));
+        draw::dots(&mut c, label, x, y, STATUS_PITCH, STATUS_DOT, (on, 1.0), (p.fg, 0.10), Some((p.bg, 0.5)));
         Some(c.frame())
     }
 

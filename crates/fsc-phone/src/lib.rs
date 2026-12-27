@@ -12,12 +12,16 @@ pub mod code;
 pub mod computer;
 #[cfg(feature = "phone")]
 mod link;
+#[cfg(feature = "phone")]
+pub mod look;
 pub mod message;
 #[cfg(feature = "phone")]
 pub mod phone;
 #[cfg(feature = "phone")]
 pub mod quiet;
 pub mod sound;
+#[cfg(feature = "phone")]
+pub mod viz;
 
 /// The protocol's name and version. A phone and a computer that don't share
 /// one can't connect.

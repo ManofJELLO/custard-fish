@@ -15,6 +15,7 @@ voice-gpu = ["fsc-audio/voice-gpu"]
 
 [dependencies]
 fsc-core.workspace = true
+fsc-look.workspace = true
 fsc-audio.workspace = true
 fsc-phone = { workspace = true, features = ["computer"] }
 anyhow.workspace = true
