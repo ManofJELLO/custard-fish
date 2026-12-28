@@ -37,13 +37,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -70,6 +73,8 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
         typed = ""
         focus.clearFocus()
     }
+    // The cursor stays in the field when only the keyboard is closed, and what's said shows there.
+    LaunchedEffect(talk.hears) { if (talk.hears) focus.clearFocus() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
         Row(Modifier.fillMaxWidth().height(40.dp), Arrangement.spacedBy(gap), Alignment.CenterVertically) {
             val live = talk.hears || talk.asks.isNotEmpty()
@@ -102,7 +107,7 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(gap), Alignment.CenterVertically) {
-            Field(if (talk.hears || talk.state == Talk.State.Held) talk.soFar else null, typed, Modifier.weight(1f), { typed = it }, send)
+            Field(if (talk.hears || talk.state == Talk.State.Held && talk.soFar.isNotEmpty()) talk.soFar else null, typed, Modifier.weight(1f), { typed = it }, send)
             if (typing) Push("Send", Modifier.size(56.dp), Kind.Main, typed.isNotBlank(), icon = Icon.SEND, act = send)
         }
         if (typing) return@Column
@@ -185,8 +190,14 @@ private fun Conversation(turns: List<Turn>, modifier: Modifier) {
     val list = rememberLazyListState()
     // Follows new text only while they're at the end: scrolled up to read, it stays still.
     var follows by remember { mutableStateOf(true) }
-    LaunchedEffect(list) {
-        snapshotFlow { list.isScrollInProgress }.collect { if (!it) follows = !list.canScrollForward }
+    // (Only a scroll of theirs comes by here, not the one below.)
+    val theirs = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                follows = !list.canScrollForward
+                return Offset.Zero
+            }
+        }
     }
     // They've asked something: to where its answer goes.
     val last = turns.lastOrNull()
@@ -205,7 +216,7 @@ private fun Conversation(turns: List<Turn>, modifier: Modifier) {
         }
     }
     val above = { if (list.firstVisibleItemIndex > 0) Float.MAX_VALUE else list.firstVisibleItemScrollOffset.toFloat() }
-    SelectionContainer(modifier.fading(above, below)) {
+    SelectionContainer(modifier.nestedScroll(theirs).fading(above, below)) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             items(turns) {
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
@@ -236,15 +247,17 @@ private fun Field(said: String?, typed: String, modifier: Modifier, change: (Str
         cursorBrush = SolidColor(ink(look.accent)),
     ) { field ->
         Box(Modifier.padding(horizontal = 18.dp, vertical = 10.dp).clipToBounds(), Alignment.CenterStart) {
-            if (said != null && typed.isEmpty() && !focused) {
+            // (What they had begun to type is there again afterwards.)
+            val saying = said != null && !focused
+            if (saying) {
                 // The newest words, when there are more than fit.
                 val scroll = remember { ScrollState(Int.MAX_VALUE) }
                 LaunchedEffect(said, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
-                Words(said, Modifier.fillMaxWidth().verticalScroll(scroll, enabled = false))
+                Words(said.orEmpty(), Modifier.fillMaxWidth().verticalScroll(scroll, enabled = false))
             } else if (typed.isEmpty()) {
                 Words("Ask anything…", color = look.faint)
             }
-            field()
+            Box(Modifier.alpha(if (saying) 0f else 1f)) { field() }
         }
     }
 }

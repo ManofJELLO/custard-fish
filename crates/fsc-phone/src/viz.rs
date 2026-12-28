@@ -74,19 +74,34 @@ impl Bars {
     /// More of the piece `id` that's going to be said.
     pub fn say(&self, id: String, pcm: Vec<u8>, rate: u32) {
         let mut i = self.lock();
-        match i.pieces.back_mut() {
-            Some(p) if p.id == id => p.sound.extend(samples(&pcm)),
-            _ => i.pieces.push_back(Piece { id, rate, sound: samples(&pcm).collect() }),
+        match i.pieces.iter_mut().find(|p| p.id == id) {
+            Some(p) => {
+                p.rate = rate;
+                p.sound.extend(samples(&pcm));
+            }
+            None => i.pieces.push_back(Piece { id, rate, sound: samples(&pcm).collect() }),
         }
     }
 
-    /// The piece `id` can be heard now, from its beginning.
+    /// The piece `id` can be heard now, from its beginning. (Android may say so
+    /// before it has handed over any of it.)
     pub fn begins(&self, id: String) {
         let mut i = self.lock();
-        if let Some(at) = i.pieces.iter().position(|p| p.id == id) {
-            i.pieces.drain(..at);
+        match i.pieces.iter().position(|p| p.id == id) {
+            Some(at) => drop(i.pieces.drain(..at)),
+            None => {
+                i.pieces.clear();
+                i.pieces.push_back(Piece { id, rate: 0, sound: Vec::new() });
+            }
         }
         i.playing = Some((Instant::now(), 0.0));
+    }
+
+    /// Nothing more of what was being said.
+    pub fn forget(&self) {
+        let mut i = self.lock();
+        i.pieces.clear();
+        i.playing = None;
     }
 
     pub fn doing(&self, what: Doing) {
@@ -185,6 +200,16 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(30));
         assert!(highest(&b) < 0.05);
         b.begins("2".into());
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        assert!(highest(&b) > 0.5);
+        // One that's heard before any of it was handed over.
+        b.begins("3".into());
+        b.say("3".into(), vec![0; 4800], 24000);
+        b.say("4".into(), hum(24000, 500), 24000);
+        (0..60).for_each(|_| drop(b.frame(0.016)));
+        assert!(highest(&b) < 0.05, "still the one before");
+        b.begins("5".into());
+        b.say("5".into(), hum(24000, 500), 24000);
         std::thread::sleep(std::time::Duration::from_millis(60));
         assert!(highest(&b) > 0.5);
         // Held, and going on.

@@ -372,7 +372,8 @@ class Talk(private val app: Context) {
         silent = false
         asks.clear()
         sampling = false
-        bars.doing(Doing.NOTHING)
+        // (What they show follows `doing`.)
+        bars.forget()
         state = State.Idle
     }
 
