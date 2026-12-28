@@ -72,7 +72,7 @@ you spoke, reads the reply aloud.
 - **Without a fast graphics card** speech is heard on the CPU, by a smaller and less
   accurate model (`cpu_model`), or in English and most other European languages by
   [Parakeet](https://huggingface.co/moondream/parakeet-ultra), which is quick there and hears
-  better (650 MB, downloaded once your PC turns out to need it, if it has 8 GB of memory;
+  better (670 MB, downloaded once your PC turns out to need it, if it has 8 GB of memory;
   `parakeet`). The app times this the first time it starts: if the graphics built
   into a laptop are too slow it uses the CPU too, and on a slow CPU it goes down to a
   smaller model again (`slow_cpu_model`). `fsc log` says what it chose, and why.
