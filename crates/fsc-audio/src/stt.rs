@@ -1,5 +1,6 @@
 //! Speech to text with whisper.cpp, on the GPU through Vulkan (AMD, Intel and
-//! NVIDIA alike), else on the CPU.
+//! NVIDIA alike), else on the CPU: there Parakeet hears the languages it knows
+//! (`parakeet`).
 
 use anyhow::{Context, Result, anyhow};
 use std::cell::Cell;
@@ -8,8 +9,9 @@ use std::sync::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
-use fsc_core::models::SpeechModels;
+use fsc_core::models::{self, SpeechModels};
 use fsc_core::timings::{self, Problem, Step, took, went_wrong};
+use crate::parakeet::Parakeet;
 use crate::speeds::{self, FineCpu, SlowCpu, SlowGpu, Speeds};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
@@ -28,8 +30,8 @@ pub struct Stt {
     pub cpu_fallback: Option<String>,
     /// The file name of the model that hears what's said.
     pub model: String,
-    /// The CPU is slow enough for `voice.slow_cpu_model`, and it isn't
-    /// downloaded: where it goes.
+    /// The CPU is slow enough for `voice.slow_cpu_model`, or Parakeet would do
+    /// better than whisper, and it isn't downloaded: where it goes.
     pub wants: Option<PathBuf>,
     /// See `speech_first`.
     speech_first: AtomicBool,
@@ -49,14 +51,33 @@ pub struct Stt {
     /// The GPU's models, the small one (if any) and the main one, if it may
     /// be used.
     gpu_try: Option<(Option<PathBuf>, PathBuf)>,
+    /// Parakeet's there for the languages it knows, on the CPU, and as far as
+    /// is known this PC can run it.
+    has_parakeet: bool,
 }
 
-/// A whisper model, ready to run.
+/// What does the hearing.
+enum Engine {
+    Whisper { _ctx: WhisperContext, state: Mutex<WhisperState> },
+    Parakeet(Box<Mutex<Parakeet>>),
+}
+
+/// What helps a model along.
+#[derive(Clone, Copy, Default)]
+struct Hints<'a> {
+    /// Whisper: the language spoken, or "auto".
+    language: &'a str,
+    /// Whisper: text it takes to come before.
+    prompt: &'a str,
+    /// Parakeet: what may well be said on its own (`Parakeet::hear`).
+    known: &'a [&'a str],
+}
+
+/// A speech model, ready to run.
 struct Model {
     /// Its file's name.
     name: String,
-    _ctx: WhisperContext,
-    state: Mutex<WhisperState>,
+    engine: Engine,
     on_cpu: bool,
     /// It can skip most of the silence whisper pads each clip with
     /// (`window`): the least to go through for a brief clip.
@@ -329,6 +350,34 @@ fn load_on_gpu(m: &SpeechModels, known: bool) -> Result<std::result::Result<(Mod
     Ok(Ok((main, wake)))
 }
 
+/// Parakeet, if this PC is quick enough for it.
+fn load_parakeet(dir: &Path) -> Option<Model> {
+    let model = match timed(Step::StartMainModel, || Parakeet::load(dir)) {
+        Ok(p) => Model::new(file_name(dir), Engine::Parakeet(Box::new(Mutex::new(p))), true, None),
+        Err(e) => {
+            eprintln!("fsc: Parakeet didn't load ({e:#}); whisper hears instead (voice.parakeet)");
+            return None;
+        }
+    };
+    let t = timed(Step::StartMainTest, || model.time(SLOW_ON_CPU, false, &AtomicBool::new(false)));
+    if t > SLOW_ON_CPU {
+        eprintln!("fsc: Parakeet takes {:.1}s here for a word; whisper hears instead (voice.parakeet)", t.as_secs_f32());
+        return None;
+    }
+    Some(model)
+}
+
+/// What may be said on its own in `language`, in a word or two: the answers to
+/// a question, and with `over` what's said over a reply. Not English's as well,
+/// as it was only tried without (`parakeet::AS_GOOD`).
+pub(crate) fn said_alone(language: &str, over: bool) -> Vec<&'static str> {
+    let answers = fsc_core::lang::find(language).map(|l| &l.answers);
+    let answers = answers.into_iter().flat_map(|a| a.consent.iter().chain(a.deny)).copied();
+    let commands = over.then(|| fsc_core::commands::all(language)).into_iter().flatten();
+    // Not "k" or "y", which are for what's typed.
+    answers.chain(commands).filter(|w| w.chars().count() > 1).collect()
+}
+
 /// The CPU's models: the smaller pair if it's downloaded, or the slow PC's
 /// one if that's still slow. The paths are the main one's, and the slow PC's
 /// if it's called for but isn't there (`Stt::wants`). `speeds`: what's known
@@ -474,8 +523,19 @@ impl Stt {
             Err((why, _)) => {
                 eprintln!("fsc: speech recognition runs on the CPU: {why}");
                 eprintln!("fsc: its CPU code uses {}, with {} threads", crate::cpu::features(), crate::cpu::threads());
-                let (main, wake, path, wants) = load_on_cpu(m, &mut speeds)?;
-                if path != m.main {
+                let wanted = m.parakeet.as_ref().filter(|_| models::parakeet_hears(language));
+                let parakeet = wanted.filter(|dir| models::parakeet_ready(dir)).and_then(|dir| Some((load_parakeet(dir)?, dir)));
+                let (main, wake, path, wants) = match parakeet {
+                    Some((model, dir)) => (model, None, dir.clone(), None),
+                    None => {
+                        let (main, wake, path, wants) = load_on_cpu(m, &mut speeds)?;
+                        let missing = wanted.filter(|dir| !models::parakeet_files(dir).iter().all(|m| m.path.exists()));
+                        (main, wake, path, missing.cloned().or(wants))
+                    }
+                };
+                if main.is_parakeet() {
+                    eprintln!("fsc: speech is heard by Parakeet (voice.parakeet)");
+                } else if path != m.main {
                     eprintln!("fsc: speech is heard by the smaller {} (voice.cpu_model; \"\" keeps {})", file_name(&path), file_name(&m.main));
                 } else if m.cpu.is_some() {
                     eprintln!("fsc: {} is slow there; `fsc fetch-models` gets the smaller voice.cpu_model", file_name(&path));
@@ -490,7 +550,14 @@ impl Stt {
             speeds.write(f, &key);
         }
         let there = |p: &Option<PathBuf>| p.as_ref().is_some_and(|p| p.exists());
-        let has_smaller = if main.on_cpu { there(&m.slow) } else { m.cpu.as_ref().is_some_and(|(p, _)| p.exists()) };
+        let has_smaller = if main.is_parakeet() {
+            false
+        } else if main.on_cpu {
+            there(&m.slow)
+        } else {
+            m.cpu.as_ref().is_some_and(|(p, _)| p.exists())
+        };
+        let parakeet = main.is_parakeet();
         timings::hearing(timings::Hearing {
             gpu: (!gpus.is_empty()).then(gpu_name),
             gpu_problem,
@@ -503,7 +570,8 @@ impl Stt {
             wake,
             language: Mutex::new(language.to_string()),
             wake_phrase: Mutex::new(wake_phrase.to_string()),
-            cpu_fallback: (path != m.main).then(|| file_name(&path)),
+            // (Parakeet doesn't hear any worse.)
+            cpu_fallback: (path != m.main && !parakeet).then(|| file_name(&path)),
             model: file_name(&path),
             wants,
             speech_first: AtomicBool::new(false),
@@ -514,6 +582,8 @@ impl Stt {
             retired: AtomicBool::new(false),
             has_smaller,
             gpu_try: gpu.then(|| (m.wake.clone(), m.main.clone())),
+            // (For one it knows it would be in use, if it could.)
+            has_parakeet: parakeet || (!models::parakeet_hears(language) && m.parakeet.as_deref().is_some_and(models::parakeet_ready)),
         })
     }
 
@@ -566,7 +636,9 @@ impl Stt {
             if t >= FAILED {
                 return true; // says nothing about its speed
             }
-            if let Some(slow) = known.cpu {
+            if self.main.is_parakeet() {
+                // What's known of the CPU is about whisper.
+            } else if let Some(slow) = known.cpu {
                 let slower = known.slower_again(speeds::much_slower(slow.smaller, t));
                 known.cpu = slow.again(t, slower);
                 same = known.cpu.is_some();
@@ -708,6 +780,12 @@ impl Stt {
         *self.language.lock().unwrap_or_else(|e| e.into_inner()) = language.to_string();
     }
 
+    /// These are the models for `language`: Parakeet for one it knows (on the
+    /// CPU), whisper for another.
+    pub fn suits(&self, language: &str) -> bool {
+        !self.main.on_cpu || self.main.is_parakeet() == (self.has_parakeet && models::parakeet_hears(language))
+    }
+
     fn languages(&self) -> (String, String) {
         let language = self.language.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let phrase = self.wake_phrase.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -739,16 +817,20 @@ impl Stt {
     pub fn hear(&self, what: Listen, pcm: &[f32], stop: &AtomicBool) -> Result<String> {
         let _heed = self.heed();
         let (language, phrase) = self.languages();
+        // Only Parakeet is told these.
+        let alone = |over| if self.main.is_parakeet() { said_alone(&language, over) } else { Vec::new() };
+        let main = |prompt: &str, known: &[&str]| self.main.run(pcm, Hints { language: &language, prompt, known }, stop);
         match what {
-            Listen::Said => self.main.run(pcm, &language, &prompt_for(&language, &phrase), stop),
-            Listen::Unprompted => self.main.run(pcm, &language, "", stop),
+            Listen::Said => main(&prompt_for(&language, &phrase), &alone(false)),
+            Listen::Unprompted => main("", &[]),
             Listen::Over => {
                 let prompt = if language == "en" { OVER_PROMPT.to_string() } else { prompt_for(&language, &phrase) };
-                self.main.run(pcm, &language, &prompt, stop)
+                main(&prompt, &alone(true))
             }
             Listen::Wake => {
                 let language = wake_language(&phrase, &language);
-                self.wake.as_ref().unwrap_or(&self.main).run(pcm, &language, &prompt_for(&language, &phrase), stop)
+                let hints = Hints { language: &language, prompt: &prompt_for(&language, &phrase), known: &[] };
+                self.wake.as_ref().unwrap_or(&self.main).run(pcm, hints, stop)
             }
         }
     }
@@ -773,7 +855,7 @@ impl Stt {
         let model = self.wake.as_ref().unwrap_or(&self.main);
         let steps = glance_window(pcm.len());
         let worth_it = !prompt.is_empty() && model.short_window.is_some_and(|brief| steps < window(pcm.len(), brief));
-        worth_it.then(|| model.run_in(pcm, &language, &prompt, stop, Look::Glance(steps)).map(|(text, _)| text))
+        worth_it.then(|| model.run_in(pcm, Hints { language: &language, prompt: &prompt, known: &[] }, stop, Look::Glance(steps)).map(|(text, _)| text))
     }
 
     /// `transcribe_wake` with another prompt: for the false-wake probe.
@@ -781,7 +863,7 @@ impl Stt {
     pub(crate) fn transcribe_wake_prompted(&self, pcm: &[f32], prompt: &str) -> Result<String> {
         let (language, phrase) = self.languages();
         let language = wake_language(&phrase, &language);
-        self.wake.as_ref().unwrap_or(&self.main).run(pcm, &language, prompt, &AtomicBool::new(false))
+        self.wake.as_ref().unwrap_or(&self.main).run(pcm, Hints { language: &language, prompt, known: &[] }, &AtomicBool::new(false))
     }
 
     /// Go through whisper's whole window (`None`), or only what the speech
@@ -812,7 +894,15 @@ impl Model {
         let state = ctx.create_state().map_err(|e| anyhow!("{e}"))?;
         // On the GPU it's fast enough as it is.
         let short_window = (!gpu && fsc_core::models::is_small(path)).then_some(LEAST_WINDOW);
-        Ok(Self { name: file_name(path), _ctx: ctx, state: Mutex::new(state), on_cpu: !gpu, short_window, took: AtomicU32::new(0) })
+        Ok(Self::new(file_name(path), Engine::Whisper { _ctx: ctx, state: Mutex::new(state) }, !gpu, short_window))
+    }
+
+    fn new(name: String, engine: Engine, on_cpu: bool, short_window: Option<usize>) -> Self {
+        Self { name, engine, on_cpu, short_window, took: AtomicU32::new(0) }
+    }
+
+    fn is_parakeet(&self) -> bool {
+        matches!(self.engine, Engine::Parakeet(_))
     }
 
     /// How long it takes over a second of silence, after a first run to warm
@@ -822,11 +912,11 @@ impl Model {
     /// says then is of no use.
     fn time(&self, limit: Duration, known: bool, stop: &AtomicBool) -> Duration {
         let once = || {
-            match self.run_in(&[0.0; 16_000], "en", "", stop, Look::Timed) {
+            match self.run_in(&[0.0; 16_000], Hints { language: "en", ..Hints::default() }, stop, Look::Timed) {
                 Ok((_, t)) => t,
                 Err(_) if stop.load(Ordering::Relaxed) => FAILED,
                 Err(e) => {
-                    eprintln!("fsc: whisper's first run failed: {e:#}");
+                    eprintln!("fsc: {}'s first run failed: {e:#}", self.name);
                     FAILED
                 }
             }
@@ -853,12 +943,34 @@ impl Model {
         }
     }
 
-    fn run(&self, pcm: &[f32], language: &str, prompt: &str, stop: &AtomicBool) -> Result<String> {
-        self.run_in(pcm, language, prompt, stop, Look::Usual).map(|(text, _)| text)
+    fn run(&self, pcm: &[f32], hints: Hints, stop: &AtomicBool) -> Result<String> {
+        self.run_in(pcm, hints, stop, Look::Usual).map(|(text, _)| text)
+    }
+
+    /// The last run took this long.
+    fn note(&self, ran_for: Duration) {
+        let took = ran_for.as_millis() as u32;
+        #[cfg(test)]
+        let took = match TOOK.load(Ordering::Relaxed) {
+            0 => took,
+            pinned => pinned,
+        };
+        self.took.store(took, Ordering::Relaxed);
     }
 
     /// What's heard, and how long that took (not counting other runs waited for).
-    fn run_in(&self, pcm: &[f32], language: &str, prompt: &str, stop: &AtomicBool, look: Look) -> Result<(String, Duration)> {
+    fn run_in(&self, pcm: &[f32], hints: Hints, stop: &AtomicBool, look: Look) -> Result<(String, Duration)> {
+        let Hints { language, prompt, known } = hints;
+        let state = match &self.engine {
+            Engine::Whisper { state, .. } => state,
+            Engine::Parakeet(parakeet) => {
+                let mut parakeet = parakeet.lock().unwrap_or_else(|e| e.into_inner());
+                let t = Instant::now();
+                let text = parakeet.hear(pcm, known, stop)?;
+                self.note(t.elapsed());
+                return Ok((text, t.elapsed()));
+            }
+        };
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         p.set_language((language != "auto" && !language.is_empty()).then_some(language));
         let threads = crate::cpu::threads();
@@ -893,7 +1005,7 @@ impl Model {
             p.set_temperature_inc(0.0);
             p.set_max_tokens(40);
         }
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
         if stop.load(Ordering::Relaxed) {
             return Err(anyhow!("not wanted any more"));
         }
@@ -910,13 +1022,7 @@ impl Model {
         ran.map_err(|e| anyhow!("{e}"))?;
         let ran_for = t.elapsed();
         if !glance {
-            let took = ran_for.as_millis() as u32;
-            #[cfg(test)]
-            let took = match TOOK.load(Ordering::Relaxed) {
-                0 => took,
-                pinned => pinned,
-            };
-            self.took.store(took, Ordering::Relaxed);
+            self.note(ran_for);
         }
 
         let mut text = String::new();

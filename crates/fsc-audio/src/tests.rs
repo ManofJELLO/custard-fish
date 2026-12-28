@@ -1,15 +1,15 @@
 use super::*;
 
-/// ONNX Runtime is set up once per process, so the tests share it.
 pub(crate) fn test_env() -> &'static ort::environment::Environment {
-    static ENV: std::sync::OnceLock<ort::environment::Environment> = std::sync::OnceLock::new();
-    ENV.get_or_init(|| ort::init().with_name("fsc-test").build().unwrap())
+    onnx().unwrap()
 }
 
 /// The usual settings, or with `FSC_TEST_MODEL=small-q8_0` that model
-/// alone, on the CPU: as a PC without a fast GPU hears.
+/// alone, on the CPU: as a PC without a fast GPU hears. `parakeet`: with that,
+/// and whisper where it doesn't know the language.
 fn test_cfg() -> VoiceConfig {
     match std::env::var("FSC_TEST_MODEL") {
+        Ok(model) if model == "parakeet" => VoiceConfig { gpu: false, ..Default::default() },
         Ok(model) => VoiceConfig { whisper_model: model, gpu: false, wake_model: "".into(), cpu_model: "".into(), slow_cpu_model: "".into(), ..Default::default() },
         Err(_) => VoiceConfig::default(),
     }
@@ -44,13 +44,40 @@ fn load_stt(cfg: &VoiceConfig) -> Stt {
 #[test]
 #[ignore]
 fn fetch_voice_test_models() {
-    let mut files = models::required(&test_cfg());
+    let cfg = test_cfg();
+    let mut files = models::required(&cfg);
+    files.extend(models::parakeet_path(&cfg).filter(|_| !cfg.gpu).iter().flat_map(|dir| models::parakeet_files(dir)));
     files.push(models::speaker_file());
     for m in files.iter().filter(|m| !models::verified(m)) {
         eprintln!("fetching {}", m.path.display());
         models::download(m, |_, _| {}).unwrap();
         assert!(models::verified(m), "{} doesn't check out", m.path.display());
     }
+}
+
+/// Without a GPU, Parakeet hears the languages it knows, and whisper the rest.
+#[test]
+#[ignore = "needs the models"]
+fn the_model_goes_with_the_language() {
+    let cfg = VoiceConfig { gpu: false, ..Default::default() };
+    let models = models::speech_models(&cfg);
+    let stt = Stt::load(&models, "de", false, &cfg.wake_phrase).unwrap();
+    assert_eq!((stt.model.as_str(), &stt.cpu_fallback, stt.separate_wake()), ("parakeet-ultra", &None, false));
+    assert!(stt.suits("de") && stt.suits("en") && !stt.suits("ja") && !stt.suits("auto"));
+    let stt = Stt::load(&models, "ja", false, &cfg.wake_phrase).unwrap();
+    assert!(stt.model.starts_with("ggml-") && stt.suits("ja") && stt.suits("auto") && !stt.suits("en"));
+    // There, but it won't run: whisper does it, and that's not tried over and over.
+    let broken = std::env::temp_dir().join(format!("fsc-broken-parakeet-{}", std::process::id())).join("parakeet-other");
+    std::fs::create_dir_all(&broken).unwrap();
+    for f in models::PARAKEET_FILES {
+        std::fs::write(broken.join(f), "{}").unwrap();
+    }
+    let stt = Stt::load(&models::SpeechModels { parakeet: Some(broken.clone()), ..models.clone() }, "en", false, &cfg.wake_phrase).unwrap();
+    assert!(stt.model.starts_with("ggml-") && stt.suits("en"));
+    std::fs::remove_dir_all(broken.parent().unwrap()).unwrap();
+    // Turned off, or with nothing but whisper there, nothing changes with the language.
+    let stt = Stt::load(&models::SpeechModels { parakeet: None, ..models }, "ja", false, &cfg.wake_phrase).unwrap();
+    assert!(stt.suits("en"));
 }
 
 /// Supertonic says what FSC itself says, in each of its languages; whisper,
@@ -68,7 +95,7 @@ fn supertonic_round_trip() {
     let set = |name: &str| std::env::var(name).ok();
     let list = |name: &str, usual: &str| set(name).unwrap_or(usual.into()).split(',').map(str::to_string).collect::<Vec<_>>();
     let base = test_cfg();
-    let only = models::SpeechModels { main: models::whisper_path(&base), wake: None, cpu: None, slow: None };
+    let only = models::SpeechModels { main: models::whisper_path(&base), wake: None, cpu: None, slow: None, parakeet: None };
     let stt = Stt::load(&only, "en", base.gpu, &base.wake_phrase).unwrap();
     for m in models::voice_files("en-F1-supertonic").iter().filter(|m| !m.path.exists()) {
         models::download(m, |_, _| {}).unwrap();
@@ -137,7 +164,7 @@ fn supertonic_round_trip() {
 fn phrase_in_other_languages() {
     let list = |name: &str, usual: &str| std::env::var(name).unwrap_or(usual.into()).split(',').map(str::to_string).collect::<Vec<_>>();
     let cfg = test_cfg();
-    let only = models::SpeechModels { main: models::whisper_path(&cfg), wake: None, cpu: None, slow: None };
+    let only = models::SpeechModels { main: models::whisper_path(&cfg), wake: None, cpu: None, slow: None, parakeet: None };
     let stt = Stt::load(&only, "en", cfg.gpu, &cfg.wake_phrase).unwrap();
     let said = [
         ("ru", "Кастард фиш", "какая завтра погода в Москве?"),
@@ -204,7 +231,7 @@ fn languages_round_trip() {
     use fsc_core::permission::{Answer, parse_answer};
     let env = test_env();
     let base = VoiceConfig::default();
-    let only = models::SpeechModels { main: models::whisper_path(&base), wake: None, cpu: None, slow: None };
+    let only = models::SpeechModels { main: models::whisper_path(&base), wake: None, cpu: None, slow: None, parakeet: None };
     let stt = Arc::new(Stt::load(&only, "en", base.gpu, &base.wake_phrase).unwrap());
     let fetch = |voice: &str| {
         for m in models::voice_files(voice) {

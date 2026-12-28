@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use crate::config::VoiceConfig;
-use crate::model_hashes::{MOONSHINE_REV, SHA256, SILERO_REV, SPEAKER_REV, SUPERTONIC_REV, WHISPER_REV};
+use crate::model_hashes::{MOONSHINE_REV, PARAKEET_REV, SHA256, SILERO_REV, SPEAKER_REV, SUPERTONIC_REV, WHISPER_REV};
 
 pub struct ModelFile {
     /// What it's for, shown while downloading.
@@ -33,7 +33,7 @@ impl ModelFile {
         // A live-text model's files are named alike in each language's folder,
         // and Supertonic's names say little without theirs.
         let folder = self.path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str());
-        let folder = folder.filter(|f| f.contains("-streaming-") || *f == SUPERTONIC);
+        let folder = folder.filter(|f| f.contains("-streaming-") || [SUPERTONIC, PARAKEET].contains(f));
         let key = folder.map_or_else(|| name.to_string(), |f| format!("{f}/{name}"));
         SHA256.iter().find(|(n, _)| *n == key).map(|(_, sha)| *sha)
     }
@@ -87,11 +87,59 @@ pub struct SpeechModels {
     /// For when even those are slow there: `slow_cpu_model`, which then
     /// listens for the wake phrase too.
     pub slow: Option<PathBuf>,
+    /// The folder of the one used on the CPU in place of all these, for the
+    /// languages it knows (`parakeet_hears`).
+    pub parakeet: Option<PathBuf>,
 }
 
 pub fn speech_models(v: &VoiceConfig) -> SpeechModels {
     let cpu = cpu_path(v).map(|p| (p, wake_beside(v, v.cpu_model.trim())));
-    SpeechModels { main: whisper_path(v), wake: wake_path(v), cpu, slow: slow_path(v) }
+    SpeechModels { main: whisper_path(v), wake: wake_path(v), cpu, slow: slow_path(v), parakeet: parakeet_path(v) }
+}
+
+/// Parakeet Ultra's files, as we make them (`packaging/parakeet`).
+pub const PARAKEET_FILES: [&str; 4] = ["encoder.onnx", "predict.onnx", "join.onnx", "tokens.json"];
+
+/// The folder they're in.
+const PARAKEET: &str = "parakeet-ultra";
+
+/// This much memory, and there's room for it (it takes about 1 GB). A PC sold
+/// with 8 has a little less to show.
+const PARAKEET_GB: u32 = 7;
+
+/// Where Parakeet goes, if this PC may use it. An empty `cpu_model` asks for
+/// the usual model however slow it is.
+pub fn parakeet_path(v: &VoiceConfig) -> Option<PathBuf> {
+    let roomy = crate::system::memory_gb().is_none_or(|gb| gb >= PARAKEET_GB);
+    (v.parakeet && !v.cpu_model.trim().is_empty() && roomy).then(|| models_dir().join(PARAKEET))
+}
+
+/// Whether Parakeet knows `language` ("de"). It finds out for itself which of
+/// them it hears, so "auto" isn't one: that may be any.
+pub fn parakeet_hears(language: &str) -> bool {
+    const KNOWN: &[&str] = &[
+        "en", "de", "fr", "es", "it", "pt", "nl", "pl", "sv", "da", "fi", "cs", "ru", "uk", "hu", "ro", "el", "bg", "hr", "sk", "sl", "et", "lv",
+        "lt", "mt",
+    ];
+    KNOWN.contains(&language)
+}
+
+/// Parakeet's files in `dir`. (Not in `required`: only a PC that turns out to
+/// have no fast GPU needs them.)
+pub fn parakeet_files(dir: &std::path::Path) -> Vec<ModelFile> {
+    let file = |f: &&str| ModelFile {
+        label: "speech recognition without a GPU (Parakeet)",
+        url: Some(format!("https://github.com/ManofJELLO/custard-fish/releases/download/{PARAKEET_REV}/{f}")),
+        path: dir.join(f),
+        optional: true,
+    };
+    PARAKEET_FILES.iter().map(file).collect()
+}
+
+/// They're all there, and check out (see `verified`).
+pub fn parakeet_ready(dir: &std::path::Path) -> bool {
+    let files = parakeet_files(dir);
+    files.iter().all(|m| m.path.exists()) && files.iter().all(verified)
 }
 
 /// The model for a slow CPU (`voice.slow_cpu_model`): only when it's smaller
@@ -558,6 +606,23 @@ mod tests {
         // No voice for Chinese yet, and so nothing to download for it.
         assert_eq!(voice("zh", "zh_CN-huayan-medium"), "");
         assert!(super::voice_files("").is_empty() && !super::has_voice("") && !super::voice_ready(""));
+    }
+
+    #[test]
+    fn parakeet_is_for_the_cpu_and_its_languages() {
+        use crate::config::VoiceConfig;
+        let dir = |v: VoiceConfig| super::speech_models(&v).parakeet;
+        assert_eq!(dir(VoiceConfig { parakeet: false, ..Default::default() }), None);
+        // The usual model, however slow it is.
+        assert_eq!(dir(VoiceConfig { cpu_model: "".into(), ..Default::default() }), None);
+        // Of the languages it's spoken in, all but these.
+        let unknown: Vec<_> = crate::lang::LANGUAGES.iter().map(|l| l.code).filter(|c| !super::parakeet_hears(c)).collect();
+        assert_eq!(unknown, ["tr", "zh", "ja", "ko", "ar", "hi", "vi", "id"]);
+        assert!(!super::parakeet_hears("auto"));
+        // Not fetched unless a PC turns out to need it, and checked then.
+        let files = super::parakeet_files(std::path::Path::new("models/parakeet-ultra"));
+        assert!(files.iter().all(|m| m.optional && m.sha256().is_some()));
+        assert!(super::required(&VoiceConfig::default()).iter().all(|m| !m.label.contains("Parakeet")));
     }
 
     #[test]

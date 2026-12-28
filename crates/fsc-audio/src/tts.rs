@@ -433,9 +433,9 @@ mod tests {
             let line = status.lines().find(|l| l.starts_with("VmRSS")).unwrap();
             line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() / 1024
         };
-        let env = ort::init().with_name("fsc-test").build().unwrap();
+        let env = crate::onnx().unwrap();
         let voice = std::env::var("FSC_TEST_VOICE").unwrap_or_else(|_| fsc_core::config::VoiceConfig::default().voice());
-        let mut tts = Tts::load(&env, &voice, 1.0, true).unwrap();
+        let mut tts = Tts::load(env, &voice, 1.0, true).unwrap();
         let before = mb();
         for _ in 0..3 {
             tts.synth("It should be dry and bright for most of the day, though it will still feel quite cool in the shade, so dress in layers if you plan to walk around.").unwrap();

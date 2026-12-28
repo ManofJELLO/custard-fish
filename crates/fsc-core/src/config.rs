@@ -252,6 +252,10 @@ pub struct VoiceConfig {
     /// Used instead when that's still slow: a low-end or old processor.
     /// Only when it's smaller again; empty: never.
     pub slow_cpu_model: String,
+    /// Without a fast GPU, hear the languages it knows (most of Europe's)
+    /// with Parakeet, not `cpu_model`: better, and quicker. It's 650 MB, and
+    /// fetched once a PC turns out to need it.
+    pub parakeet: bool,
 }
 
 /// What wakes it, unless `voice.wake_phrase` says otherwise.
@@ -290,6 +294,7 @@ impl Default for VoiceConfig {
             wake_model: "small-q8_0".into(),
             cpu_model: "small-q8_0".into(),
             slow_cpu_model: "base-q8_0".into(),
+            parakeet: true,
         }
     }
 }

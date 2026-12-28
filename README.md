@@ -70,7 +70,10 @@ you spoke, reads the reply aloud.
   with the open driver). On Debian and Ubuntu, AMD and Intel's come in
   `mesa-vulkan-drivers`, and NVIDIA's driver packages include theirs.
 - **Without a fast graphics card** speech is heard on the CPU, by a smaller and less
-  accurate model (`cpu_model`). The app times this the first time it starts: if the graphics built
+  accurate model (`cpu_model`), or in English and most other European languages by
+  [Parakeet](https://huggingface.co/moondream/parakeet-ultra), which is quick there and hears
+  better (650 MB, downloaded once your PC turns out to need it, if it has 8 GB of memory;
+  `parakeet`). The app times this the first time it starts: if the graphics built
   into a laptop are too slow it uses the CPU too, and on a slow CPU it goes down to a
   smaller model again (`slow_cpu_model`). `fsc log` says what it chose, and why.
 
@@ -926,6 +929,7 @@ Some settings in the file you might want to change:
 | `[voice] speech_rate` | How fast it talks. |
 | `[voice] cpu_model` | The smaller speech model used when there's no GPU to run on, or it's a slow one: `"small-q8_0"` (default), or `""` to keep `whisper_model` (slow on the CPU, but more accurate). |
 | `[voice] slow_cpu_model` | The smaller one again for a CPU that's slow with `cpu_model`: `"base-q8_0"` (default), or `""` to keep `cpu_model`. It mishears more. |
+| `[voice] parakeet` | Without a fast GPU, hear the languages it knows with Parakeet instead of those two (on): English, and the other European languages Custard Fish speaks except Turkish. `false` keeps to whisper. |
 | `[voice] wake_model` | The speech model that listens for the wake phrase: `"small-q8_0"` (default) is fast. `""` uses the full model for it too, slower to notice the phrase. It's only used when it's smaller than `whisper_model`. |
 | `[agent] updates` | Say what it's looking up before it does, and how longer work is going (on). |
 | `[agent] parallel` | How many questions asked while it's busy are worked on at the same time (2). Each uses your agent's allowance as any other. `0`: they wait their turn. |

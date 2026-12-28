@@ -503,6 +503,11 @@ pub fn say(command: SpokenCommand, language: &str) -> &'static str {
     words(language).or_else(|| words("en")).unwrap_or("")
 }
 
+/// Everything there is to say to it in this language.
+pub fn all(language: &str) -> impl Iterator<Item = &'static str> {
+    TABLE.iter().filter(move |p| p.code == language).flat_map(|p| p.commands.iter().copied().flatten().copied())
+}
+
 /// What's said over and over in `n` ("stop stop stop"), said once.
 fn once(n: &str, sp: bool) -> Option<String> {
     let parts: Vec<String> = if sp { n.chars().map(String::from).collect() } else { n.split(' ').map(String::from).collect() };
