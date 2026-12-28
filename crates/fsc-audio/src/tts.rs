@@ -5,6 +5,7 @@
 //! takes seconds over a long sentence.
 
 use crate::quick;
+use crate::shortcut::Shortcut;
 use crate::supertonic::{self, On, Supertonic};
 use crate::voice_place::Place;
 use anyhow::{Context, Result, anyhow};
@@ -17,7 +18,7 @@ use std::time::Instant;
 pub struct Tts {
     engine: Supertonic,
     rate: f32,
-    /// In the fewest steps it can do it in (`ALL_STEPS_TAKE` has the rest).
+    /// In the fewest steps it can do it in (`all_steps_take` has the rest).
     pace: Pace,
     /// What it said lately that's short, for the next time: "Let me
     /// check" should start at once. The newest is last.
@@ -88,8 +89,15 @@ fn session(env: &ort::environment::Environment, model: &Path) -> Result<Session>
 }
 
 /// The same, for the graphics or the CPU.
-fn big_session(env: &ort::environment::Environment, model: &Path, on: On) -> Result<Session> {
+fn big_session(env: &ort::environment::Environment, model: &Path, on: On, shortcut: Option<&Shortcut>) -> Result<Session> {
     let loading = || format!("loading {}", model.display());
+    let read = || {
+        let m = std::fs::read(model).with_context(loading)?;
+        match shortcut {
+            Some(s) => s.put_into(m),
+            None => Ok(m),
+        }
+    };
     if on == On::Graphics {
         #[cfg(not(feature = "voice-gpu"))]
         return Err(anyhow!("built without the graphics for it")).with_context(loading);
@@ -99,17 +107,21 @@ fn big_session(env: &ort::environment::Environment, model: &Path, on: On) -> Res
             .map_err(|e| anyhow!("{e}"))?
             .with_execution_providers([ort::ep::WebGPU::default().build().error_on_failure()])
             .map_err(|e| anyhow!("{e}"))?
-            .commit_from_file(model)
+            .commit_from_memory(&read()?)
             .with_context(loading);
     }
-    let quick = std::fs::read(model).map_err(Into::into).and_then(|m| quick::for_every_core(&m)).and_then(|m| {
+    let quick = read().and_then(|m| quick::for_every_core(&m)).and_then(|m| {
         // Threads that wait without spinning: as quick on an idle PC, and on
         // one with a build running it goes on at 2.8 times as fast as it's
         // said where it came nearly to a stop (2026-12-26, 4 cores).
         let quiet = for_cpu(env)?.with_config_entry("session.intra_op.allow_spinning", "0").map_err(|e| anyhow!("{e}"))?;
         Ok({ quiet }.commit_from_memory(&m)?)
     });
+    // Without what it was taught it would need other steps.
     quick.or_else(|e| {
+        if shortcut.is_some() {
+            return Err(e);
+        }
         eprintln!("fsc: {} as it is, which is slower: {e:#}", model.display());
         session(env, model)
     })
@@ -146,7 +158,7 @@ impl Tts {
         let (lang, style) = fsc_core::voices::parts(name).with_context(|| format!("no voice {name:?}"))?;
         let load = |on| {
             let env = env.clone();
-            let one = move |m: &Path, on| big_session(&env, m, on);
+            let one = move |m: &Path, on, shortcut: Option<&Shortcut>| big_session(&env, m, on, shortcut);
             Supertonic::load(Box::new(one), on, give_back()?, lang, style)
         };
         let graphics = if !gpu {
@@ -247,7 +259,7 @@ impl Tts {
 
     /// Seconds of speech made in a second.
     pub fn speed(&self) -> f32 {
-        self.pace.speech / (self.pace.work * supertonic::ALL_STEPS_TAKE).max(f32::EPSILON)
+        self.pace.speech / (self.pace.work * self.engine.all_steps_take()).max(f32::EPSILON)
     }
 
     /// Synthesize `text`. Returns mono f32 at `supertonic::SAMPLE_RATE`.
@@ -280,13 +292,13 @@ impl Tts {
                     None => {
                         // 0.7, as in `cut`.
                         let letters = part.chars().count();
-                        let whole = self.pace.work * supertonic::ALL_STEPS_TAKE * letters as f32;
+                        let whole = self.pace.work * self.engine.all_steps_take() * letters as f32;
                         let hurry = whole > (buffered * 0.7).max(SOON);
                         let pcm = self.engine.say(part, self.rate, hurry)?;
                         if pcm.is_empty() {
                             continue;
                         }
-                        let work = t.elapsed().as_secs_f32() / if hurry { 1.0 } else { supertonic::ALL_STEPS_TAKE };
+                        let work = t.elapsed().as_secs_f32() / if hurry { 1.0 } else { self.engine.all_steps_take() };
                         self.pace = self.pace.after(letters, work, pcm.len() as f32 / rate);
                         self.keep(part, &pcm);
                         pcm

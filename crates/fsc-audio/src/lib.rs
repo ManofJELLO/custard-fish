@@ -31,6 +31,7 @@ mod near;
 mod numbers;
 mod quick;
 mod report;
+mod shortcut;
 mod speaker;
 mod spectrum;
 mod speaking;

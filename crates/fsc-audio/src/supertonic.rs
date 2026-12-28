@@ -9,6 +9,7 @@
 //! into what the third goes by. That one starts from noise and makes it more
 //! like speech with each step, and the last turns the result into sound.
 
+use crate::shortcut::Shortcut;
 use anyhow::{Context, Result};
 use fsc_core::models;
 use ort::session::{RunOptions, Session};
@@ -29,9 +30,6 @@ const STEPS: usize = 8;
 /// More than any part of a text takes, even said slowly.
 const LONGEST_SECS: f32 = 120.0;
 const FEWER_STEPS: usize = 5;
-/// The work of all the steps, for each bit of the work of the fewer: the rest
-/// of it takes about as long as one step.
-pub const ALL_STEPS_TAKE: f32 = (STEPS + 1) as f32 / (FEWER_STEPS + 1) as f32;
 /// How much faster than it was taught to its makers have it talk.
 const USUAL_SPEED: f32 = 1.05;
 /// It's quieter than FSC used to speak by about this.
@@ -95,8 +93,18 @@ struct Big {
     sound: Session,
 }
 
-/// Loads a model, for the CPU or the graphics.
-pub type Loader = Box<dyn Fn(&Path, On) -> Result<Session> + Send>;
+/// Loads a model, for the CPU or the graphics, with what it was taught.
+pub type Loader = Box<dyn Fn(&Path, On, Option<&Shortcut>) -> Result<Session> + Send>;
+
+/// What the model that takes the steps was taught, for it to take fewer.
+fn taught() -> Result<Option<Shortcut<'static>>> {
+    // A test may have it go the makers' way ("none"), or try another file.
+    #[cfg(test)]
+    if let Ok(file) = std::env::var("FSC_TEST_SHORTCUT") {
+        return (file != "none").then(|| Shortcut::read(std::fs::read(file).unwrap().leak())).transpose();
+    }
+    Shortcut::read(include_bytes!("../voices/shortcut.bin")).map(Some)
+}
 
 pub struct Supertonic {
     duration: Session,
@@ -105,6 +113,7 @@ pub struct Supertonic {
     big: Option<Big>,
     pub on: On,
     session: Loader,
+    shortcut: Option<Shortcut<'static>>,
     pub options: RunOptions,
     /// Its number for each letter, by the letter's own; -1 for none.
     letters: Vec<i64>,
@@ -113,9 +122,9 @@ pub struct Supertonic {
     pub lang: &'static str,
 }
 
-fn big(session: &Loader, on: On) -> Result<Big> {
-    let load = |file| session(&models::supertonic_path(file), on);
-    Ok(Big { steps_on: load("vector_estimator.onnx")?, sound: load("vocoder.onnx")? })
+fn big(session: &Loader, on: On, shortcut: Option<&Shortcut>) -> Result<Big> {
+    let load = |file, shortcut| session(&models::supertonic_path(file), on, shortcut);
+    Ok(Big { steps_on: load("vector_estimator.onnx", shortcut)?, sound: load("vocoder.onnx", None)? })
 }
 
 impl Supertonic {
@@ -134,13 +143,15 @@ impl Supertonic {
                 (style.style_ttl.tensor()?, style.style_dp.tensor()?)
             }
         };
+        let shortcut = taught()?;
         Ok(Self {
             // Next to no work: quickest where the text is.
-            duration: session(&models::supertonic_path("duration_predictor.onnx"), On::Cpu)?,
-            text: session(&models::supertonic_path("text_encoder.onnx"), On::Cpu)?,
-            big: Some(big(&session, on)?),
+            duration: session(&models::supertonic_path("duration_predictor.onnx"), On::Cpu, None)?,
+            text: session(&models::supertonic_path("text_encoder.onnx"), On::Cpu, None)?,
+            big: Some(big(&session, on, shortcut.as_ref())?),
             on,
             session,
+            shortcut,
             options,
             letters: serde_json::from_str(&read("unicode_indexer.json")?)?,
             manner,
@@ -149,12 +160,19 @@ impl Supertonic {
         })
     }
 
+    /// The work of all the steps, for each bit of the work of the fewer: the
+    /// rest of it takes about as long as one step. With what it was taught
+    /// it always takes the same few.
+    pub fn all_steps_take(&self) -> f32 {
+        if self.shortcut.is_some() { 1.0 } else { (STEPS + 1) as f32 / (FEWER_STEPS + 1) as f32 }
+    }
+
     /// Have the other do the work from now on.
     pub fn change(&mut self, on: On) -> Result<()> {
         // Those in use go first, for their memory.
         self.big = None;
         self.on = on;
-        self.big = Some(big(&self.session, on)?);
+        self.big = Some(big(&self.session, on, self.shortcut.as_ref())?);
         Ok(())
     }
 
@@ -217,13 +235,18 @@ impl Supertonic {
     fn make(&mut self, part: &Part) -> Result<Vec<f32>> {
         let big = match &mut self.big {
             Some(big) => big,
-            none => none.insert(big(&self.session, self.on)?),
+            none => none.insert(big(&self.session, self.on, self.shortcut.as_ref())?),
         };
         let shape = [1usize, CHANNELS, part.columns];
         let mask = Tensor::from_array(([1usize, 1, part.columns], vec![1f32; part.columns]))?;
-        let total = Tensor::from_array(([1usize], vec![part.steps as f32]))?;
+        let at = match &self.shortcut {
+            Some(shortcut) => shortcut.at.clone(),
+            None => (0..=part.steps).map(|step| step as f32 / part.steps as f32).collect(),
+        };
         let mut speech = part.start.clone();
-        for step in 0..part.steps {
+        for (from, to) in at.iter().zip(&at[1..]) {
+            // It takes a step of 1 / total, from current / total.
+            let total = 1.0 / (to - from);
             let out = big.steps_on.run_with_options(
                 ort::inputs![
                     "noisy_latent" => Tensor::from_array((shape, speech))?,
@@ -231,8 +254,8 @@ impl Supertonic {
                     "style_ttl" => &self.manner,
                     "latent_mask" => &mask,
                     "text_mask" => &part.ids_mask,
-                    "current_step" => Tensor::from_array(([1usize], vec![step as f32]))?,
-                    "total_step" => &total,
+                    "current_step" => Tensor::from_array(([1usize], vec![from * total]))?,
+                    "total_step" => Tensor::from_array(([1usize], vec![total]))?,
                 ],
                 &self.options,
             )?;
