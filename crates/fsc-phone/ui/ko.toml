@@ -13,6 +13,7 @@
 "Acrylic" = "아크릴"
 "Language" = "언어"
 "Voice" = "음성"
+"Version {v}" = "버전 {v}"
 
 # Only here
 "HELLO" = "안녕하세요"
@@ -106,3 +107,7 @@
 "Allow the camera" = "카메라 허용"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "컴퓨터에서 Custard Fish 아이콘을 마우스 오른쪽 버튼으로 클릭하고 “{item}”을(를) 선택하세요. 그런 다음 휴대폰을 코드에 대세요."
 "That's another kind of code: it isn't Custard Fish's." = "다른 종류의 코드입니다. Custard Fish의 코드가 아닙니다."
+"About" = "정보"
+"Privacy" = "개인정보 보호"
+"Source code" = "소스 코드"
+"Licences" = "라이선스"

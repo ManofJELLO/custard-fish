@@ -13,6 +13,7 @@
 "Acrylic" = "Acryl"
 "Language" = "Sprache"
 "Voice" = "Stimme"
+"Version {v}" = "Version {v}"
 
 # Only here
 "HELLO" = "HALLO"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Kamera erlauben"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Klicke am Computer mit rechts auf das Symbol von Custard Fish und wähle „{item}“. Halte dann dieses Telefon auf den Code."
 "That's another kind of code: it isn't Custard Fish's." = "Das ist ein anderer Code: Er ist nicht von Custard Fish."
+"About" = "Über"
+"Privacy" = "Datenschutz"
+"Source code" = "Quellcode"
+"Licences" = "Lizenzen"

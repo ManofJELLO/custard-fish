@@ -1,5 +1,5 @@
 # Build and test on Linux, macOS (Apple Silicon) and Windows, and build the
-# macOS and Windows apps (kept 14 days as run artifacts). Linux also gets
+# macOS, Windows and Android apps (kept 14 days as run artifacts). Linux also gets
 # clippy, and the dependencies' advisories and licences are checked. Linux is
 # packaged by package.yml and deb.yml for each tag. Nothing here is
 # published: macos-app.yml and windows-app.yml put the apps on a tag's release.
@@ -107,6 +107,33 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+
+  # The phone app, as it's released but not signed.
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          ndk=$(sed -n 's/.*ndkVersion = "\(.*\)"/\1/p' android/app/build.gradle.kts)
+          "$sdk" --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;$ndk" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: android
+      - run: command -v cargo-ndk || cargo install cargo-ndk --locked
+      - name: Build and test
+        run: android/build.sh -q assembleRelease testDebugUnitTest
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: CustardFish-android-unsigned
+          path: android/app/build/outputs/apk/release/*.apk
+          retention-days: 14
 
   # The service that takes performance reports (server/reports).
   reports:

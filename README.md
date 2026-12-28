@@ -42,6 +42,7 @@ you spoke, reads the reply aloud.
 - [The wake phrase](#the-wake-phrase)
 - [Recognising your voice](#recognising-your-voice)
 - [Conversations and memory](#conversations-and-memory)
+- [Your phone](#your-phone)
 - [Bluetooth headsets](#bluetooth-headsets)
 - [Privacy](#privacy)
 - [Settings](#settings) and [where things are kept](#where-things-are-kept)
@@ -545,7 +546,7 @@ The menu:
 | **Style** | How the popup is drawn: original, neumorphic, neubrutalism or acrylic (see [Settings](#settings)). |
 | **Colours** | Linux: takes the popup's colours from your Qt theme, your GTK theme, or its own black and white. |
 | **Settings…** | Opens your settings (see [Settings](#settings)). |
-| **Connect a phone…** | Shows a code for the phone app to scan, so that you can talk to this computer's assistant from there. The app isn't out yet (see [its notes](docs/PHONE.md)). |
+| **Connect a phone…** | Shows a code for the phone app to scan, so that you can talk to this computer's assistant from there. See [Your phone](#your-phone). |
 | **Send performance report…** | Shows how quick FSC is on your computer, and sends that to its developer if you click **SEND** (see [Privacy](#privacy)). Up to 3 a day. |
 | **Analyze PC** | Finds out again which speech models your PC is fast enough for, and uses those. It does this by itself the first time it starts; do it yourself after changing hardware or a driver, or if it chose while the PC was busy. It can't hear you meanwhile (up to half a minute on a slow PC). |
 | **Restart** | Closes the assistant and starts it again, for changes to the settings file to take effect. It remembers what it would when you quit. If the file has a mistake in it, it says so and carries on instead. |
@@ -825,6 +826,30 @@ Before you choose a folder, two things to know:
 - **The sync service can read the files.** They're no longer only on your computer.
 - **Whoever can change the folder can steer the assistant.** Both files become part of the
   agent's instructions, so don't use a folder that other people can write to.
+
+## Your phone
+
+With the app for Android you can ask from your phone, wherever you are: your computer does the thinking,
+with the same assistant, conversation and permissions. The computer has to be on, and awake.
+
+1. On the phone, download `CustardFish-android.apk` from the
+   [newest release](https://github.com/ManofJELLO/custard-fish/releases/latest) and open it. Android asks
+   whether your browser may install apps: allow it. It needs Android 12, and Android 13 to hear you by itself.
+2. On the computer, right-click the tray icon and choose **Connect a phone…**.
+3. In the app, tap **Scan the code**.
+
+To talk by holding the power button, make Custard Fish the phone's assistant: Android's settings ▸ Apps ▸
+Default apps ▸ Digital assistant app.
+
+- **On a locked phone** you can ask, but anything that changes something on your computer waits until
+  you unlock it. **Talk while locked** in the app's settings turns even asking off.
+- **Pause** holds a question or an answer; **Stop** drops it. By default it listens only when you ask it to.
+- **Voices:** the phone's own, or your computer's.
+- **A lost phone:** remove it on the computer, in **Settings › Phone**.
+- **Updates:** download the new version and open it; your settings stay. App and computer needn't be
+  updated together.
+
+What goes where is in [its privacy page](docs/PRIVACY.md), how it works in [its notes](docs/PHONE.md).
 
 ## Bluetooth headsets
 

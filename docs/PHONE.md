@@ -1,6 +1,7 @@
 # The phone app
 
-Your phone as a remote for Custard Fish on your computer. Being built on the `android-app`
+Your phone as a remote for Custard Fish on your computer. (How to use it is in the
+[README](../README.md#your-phone).) Being built on the `android-app`
 branch: the computer's end is in fscd, the app's in `android/`.
 
 - `crates/fsc-phone`: the link. `message.rs` is what the two say to each other, `code.rs`
@@ -155,7 +156,9 @@ whatever it was doing. The agent is told that its user isn't at the computer.
 
 ## Building and trying it
 
-`android/build.sh` builds it. It needs JDK 21, the Android SDK (platform 37.0, build
+`android/build.sh` builds it (`assembleRelease` for the one that's released: a third of the
+size, and signed if `CUSTARD_FISH_SIGNING` names the file that says with what). Its version is the
+project's. It needs JDK 21, Python 3, the Android SDK (platform 37.0, build
 tools 37.0.0, NDK 30.0.16248370), `cargo-ndk`, and Rust's `aarch64-linux-android` target,
 which Arch's `rust` package doesn't have (rustup does).
 

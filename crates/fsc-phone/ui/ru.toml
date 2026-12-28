@@ -13,6 +13,7 @@
 "Acrylic" = "Акрил"
 "Language" = "Язык"
 "Voice" = "Голос"
+"Version {v}" = "Версия {v}"
 
 # Only here
 "HELLO" = "ПРИВЕТ"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Разрешить камеру"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "На компьютере щёлкните правой кнопкой по значку Custard Fish и выберите «{item}». Затем наведите телефон на код."
 "That's another kind of code: it isn't Custard Fish's." = "Это другой код: он не от Custard Fish."
+"About" = "О приложении"
+"Privacy" = "Конфиденциальность"
+"Source code" = "Исходный код"
+"Licences" = "Лицензии"

@@ -18,6 +18,7 @@ object Trial {
     /** Times only, never what was said. */
     fun note(app: Context, what: String) {
         Log.i(Talk.TAG, what)
+        if (!BuildConfig.TRIAL) return
         val file = File(app.filesDir, "times.txt")
         runCatching {
             if (file.length() > 200_000) file.delete()

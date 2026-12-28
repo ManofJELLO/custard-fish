@@ -13,6 +13,7 @@
 "Acrylic" = "ऐक्रेलिक"
 "Language" = "भाषा"
 "Voice" = "आवाज़"
+"Version {v}" = "संस्करण {v}"
 
 # Only here
 "HELLO" = "नमस्ते"
@@ -106,3 +107,7 @@
 "Allow the camera" = "कैमरे की अनुमति दें"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "कंप्यूटर पर Custard Fish के आइकन पर राइट-क्लिक करें और “{item}” चुनें। फिर इस फ़ोन को कोड की ओर करें।"
 "That's another kind of code: it isn't Custard Fish's." = "यह दूसरी तरह का कोड है: यह Custard Fish का नहीं है।"
+"About" = "परिचय"
+"Privacy" = "गोपनीयता"
+"Source code" = "सोर्स कोड"
+"Licences" = "लाइसेंस"

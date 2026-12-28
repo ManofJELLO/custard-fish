@@ -13,6 +13,7 @@
 "Acrylic" = "Acrilic"
 "Language" = "Limbă"
 "Voice" = "Voce"
+"Version {v}" = "Versiunea {v}"
 
 # Only here
 "HELLO" = "SALUT"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Permite camera"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Pe calculator, dă clic dreapta pe pictograma Custard Fish și alege „{item}”. Apoi îndreaptă telefonul spre cod."
 "That's another kind of code: it isn't Custard Fish's." = "E alt fel de cod: nu este al lui Custard Fish."
+"About" = "Despre"
+"Privacy" = "Confidențialitate"
+"Source code" = "Cod sursă"
+"Licences" = "Licențe"

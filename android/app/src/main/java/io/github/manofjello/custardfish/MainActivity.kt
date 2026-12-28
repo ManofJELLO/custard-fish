@@ -35,7 +35,7 @@ import java.util.function.Consumer
 import uniffi.fsc_phone.Style
 
 /** What fills the screen. */
-enum class Page { Talk, Settings, Scan }
+enum class Page { Talk, Settings, Scan, Licences }
 
 class MainActivity : ComponentActivity() {
     private val talk get() = (application as App).talk
@@ -92,7 +92,11 @@ class MainActivity : ComponentActivity() {
                         Page.Talk -> TalkPage(talk, locked, ::button, ::unlock, ::allow, scan = { page = Page.Scan }) { page = Page.Settings }
                         Page.Settings -> {
                             BackHandler { page = Page.Talk }
-                            SettingsPage(talk, looks, scan = { page = Page.Scan }) { page = Page.Talk }
+                            SettingsPage(talk, looks, scan = { page = Page.Scan }, licences = { page = Page.Licences }) { page = Page.Talk }
+                        }
+                        Page.Licences -> {
+                            BackHandler { page = Page.Settings }
+                            LicencesPage { page = Page.Settings }
                         }
                         Page.Scan -> {
                             val back = { page = if (talk.paired) Page.Settings else Page.Talk }
@@ -121,7 +125,7 @@ class MainActivity : ComponentActivity() {
 
     /** From `adb` only (src/debug): compare recordings, hear some at the next questions, or show a page, locked or not. */
     private fun trial(intent: Intent) {
-        if (intent.component?.className?.endsWith(".Trial") != true) return
+        if (!BuildConfig.TRIAL || intent.component?.className?.endsWith(".Trial") != true) return
         Trial.unlocked = intent.getBooleanExtra("unlocked", false)
         intent.getStringExtra("type")?.let(talk::type)
         intent.getStringExtra("pair")?.let(talk::pair)

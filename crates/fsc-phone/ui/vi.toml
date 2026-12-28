@@ -13,6 +13,7 @@
 "Acrylic" = "Acrylic"
 "Language" = "Ngôn ngữ"
 "Voice" = "Giọng"
+"Version {v}" = "Phiên bản {v}"
 
 # Only here
 "HELLO" = "XIN CHÀO"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Cho phép máy ảnh"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Trên máy tính, nhấp chuột phải vào biểu tượng Custard Fish và chọn “{item}”. Sau đó hướng điện thoại vào mã."
 "That's another kind of code: it isn't Custard Fish's." = "Đó là một loại mã khác: không phải của Custard Fish."
+"About" = "Giới thiệu"
+"Privacy" = "Quyền riêng tư"
+"Source code" = "Mã nguồn"
+"Licences" = "Giấy phép"

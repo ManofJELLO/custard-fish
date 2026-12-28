@@ -13,6 +13,7 @@
 "Acrylic" = "Akrüül"
 "Language" = "Keel"
 "Voice" = "Hääl"
+"Version {v}" = "Versioon {v}"
 
 # Only here
 "HELLO" = "TERE"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Luba kaamera"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Tee arvutis Custard Fishi ikoonil paremklõps ja vali „{item}“. Seejärel suuna see telefon koodile."
 "That's another kind of code: it isn't Custard Fish's." = "See on teistsugune kood: see pole Custard Fishi oma."
+"About" = "Teave"
+"Privacy" = "Privaatsus"
+"Source code" = "Lähtekood"
+"Licences" = "Litsentsid"

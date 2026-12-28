@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -139,7 +141,9 @@ fun Words(
     most: Int = Int.MAX_VALUE,
     /** Room for so many lines, whatever it says: nothing moves for it. */
     least: Int = 1,
-) = BasicText(text, modifier, style(size, color, bold, align), overflow = TextOverflow.Ellipsis, maxLines = most, minLines = least)
+    /** As the page goes, or, for what isn't the app's own, `Content`: as its own letters go. */
+    direction: TextDirection = TextDirection.Unspecified,
+) = BasicText(text, modifier, style(size, color, bold, align).copy(textDirection = direction), overflow = TextOverflow.Ellipsis, maxLines = most, minLines = least)
 
 @Composable
 fun style(size: TextUnit, color: UInt, bold: Boolean = false, align: TextAlign = TextAlign.Start) = TextStyle(
@@ -190,7 +194,7 @@ fun Push(
         modifier.clickable(source, null, on, says, Role.Button, onClick = act).drawn(shape, look),
         Alignment.Center,
     ) {
-        val at = Modifier.offset(shape.shift.dp, shape.shift.dp)
+        val at = Modifier.absoluteOffset(shape.shift.dp, shape.shift.dp)
         if (icon != null) BasicText(icon, at.clearAndSetSemantics { contentDescription = says }, style(24.sp, shape.text))
         else Label(text, shape.text, size, at.padding(horizontal = 8.dp), lines)
     }
@@ -319,7 +323,7 @@ fun Choice(name: String, note: String, on: Boolean, change: (Boolean) -> Unit, a
 
 /** One of several to pick from. */
 @Composable
-fun Pick(name: String, picked: Boolean, modifier: Modifier = Modifier, height: Dp = 44.dp, pick: () -> Unit) {
+fun Pick(name: String, picked: Boolean, modifier: Modifier = Modifier, height: Dp = 44.dp, lines: Int = 1, pick: () -> Unit) {
     val look = LocalLook.current
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
@@ -327,5 +331,5 @@ fun Pick(name: String, picked: Boolean, modifier: Modifier = Modifier, height: D
     Box(
         modifier.height(height).toggleable(picked, source, null, true, Role.RadioButton) { pick() }.drawn(shape, look),
         Alignment.Center,
-    ) { Words(name, Modifier.offset(shape.shift.dp, shape.shift.dp).padding(horizontal = 14.dp), 13.sp, shape.text, look.bold, TextAlign.Center, 1) }
+    ) { Words(name, Modifier.absoluteOffset(shape.shift.dp, shape.shift.dp).padding(horizontal = 14.dp), 13.sp, shape.text, look.bold, TextAlign.Center, lines) }
 }

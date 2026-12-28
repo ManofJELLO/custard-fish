@@ -13,6 +13,7 @@
 "Acrylic" = "Acryl"
 "Language" = "Taal"
 "Voice" = "Stem"
+"Version {v}" = "Versie {v}"
 
 # Only here
 "HELLO" = "HALLO"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Camera toestaan"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Klik op de computer met rechts op het pictogram van Custard Fish en kies “{item}”. Richt deze telefoon dan op de code."
 "That's another kind of code: it isn't Custard Fish's." = "Dat is een ander soort code: niet van Custard Fish."
+"About" = "Over"
+"Privacy" = "Privacy"
+"Source code" = "Broncode"
+"Licences" = "Licenties"

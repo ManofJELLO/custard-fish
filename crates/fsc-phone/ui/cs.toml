@@ -13,6 +13,7 @@
 "Acrylic" = "Akryl"
 "Language" = "Jazyk"
 "Voice" = "Hlas"
+"Version {v}" = "Verze {v}"
 
 # Only here
 "HELLO" = "AHOJ"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Povolit fotoaparát"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Na počítači klikněte pravým tlačítkem na ikonu Custard Fish a zvolte „{item}“. Pak namiřte telefon na kód."
 "That's another kind of code: it isn't Custard Fish's." = "To je jiný druh kódu: není od Custard Fish."
+"About" = "O aplikaci"
+"Privacy" = "Soukromí"
+"Source code" = "Zdrojový kód"
+"Licences" = "Licence"

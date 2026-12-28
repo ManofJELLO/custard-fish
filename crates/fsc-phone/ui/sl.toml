@@ -13,6 +13,7 @@
 "Acrylic" = "Akril"
 "Language" = "Jezik"
 "Voice" = "Glas"
+"Version {v}" = "Različica {v}"
 
 # Only here
 "HELLO" = "ŽIVJO"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Dovoli kamero"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Na računalniku z desno tipko klikni ikono Custard Fish in izberi »{item}«. Nato usmeri ta telefon v kodo."
 "That's another kind of code: it isn't Custard Fish's." = "To je druga vrsta kode: ni od Custard Fish."
+"About" = "O aplikaciji"
+"Privacy" = "Zasebnost"
+"Source code" = "Izvorna koda"
+"Licences" = "Licence"

@@ -13,6 +13,7 @@
 "Acrylic" = "Akrilas"
 "Language" = "Kalba"
 "Voice" = "Balsas"
+"Version {v}" = "Versija {v}"
 
 # Only here
 "HELLO" = "LABAS"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Leisti kamerą"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Kompiuteryje dešiniuoju mygtuku spustelėk Custard Fish piktogramą ir pasirink „{item}“. Tada nukreipk šį telefoną į kodą."
 "That's another kind of code: it isn't Custard Fish's." = "Tai kitokios rūšies kodas: jis ne Custard Fish."
+"About" = "Apie"
+"Privacy" = "Privatumas"
+"Source code" = "Pirminis kodas"
+"Licences" = "Licencijos"

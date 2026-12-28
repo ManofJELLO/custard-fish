@@ -13,6 +13,7 @@
 "Acrylic" = "Akryl"
 "Language" = "Språk"
 "Voice" = "Röst"
+"Version {v}" = "Version {v}"
 
 # Only here
 "HELLO" = "HEJ"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Tillåt kameran"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Högerklicka på Custard Fish-ikonen på datorn och välj ”{item}”. Rikta sedan telefonen mot koden."
 "That's another kind of code: it isn't Custard Fish's." = "Det är en annan sorts kod: den är inte från Custard Fish."
+"About" = "Om"
+"Privacy" = "Integritet"
+"Source code" = "Källkod"
+"Licences" = "Licenser"

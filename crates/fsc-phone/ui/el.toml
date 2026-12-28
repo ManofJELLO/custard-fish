@@ -13,6 +13,7 @@
 "Acrylic" = "Ακρυλικό"
 "Language" = "Γλώσσα"
 "Voice" = "Φωνή"
+"Version {v}" = "Έκδοση {v}"
 
 # Only here
 "HELLO" = "ΓΕΙΑ"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Να επιτραπεί η κάμερα"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Στον υπολογιστή, κάνε δεξί κλικ στο εικονίδιο του Custard Fish και διάλεξε «{item}». Μετά στρέψε αυτό το τηλέφωνο προς τον κωδικό."
 "That's another kind of code: it isn't Custard Fish's." = "Αυτός είναι άλλου είδους κωδικός: δεν είναι του Custard Fish."
+"About" = "Σχετικά"
+"Privacy" = "Απόρρητο"
+"Source code" = "Πηγαίος κώδικας"
+"Licences" = "Άδειες"

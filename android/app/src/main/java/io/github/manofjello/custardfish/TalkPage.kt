@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -225,8 +226,8 @@ private fun Conversation(turns: List<Turn>, modifier: Modifier) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             items(turns) {
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-                    Words("› ${it.question}", size = 14.sp, color = look.dim)
-                    Words(it.answer.trim().ifEmpty { if (it.over) "—" else "…" }, size = 16.sp)
+                    Words("› ${it.question}", Modifier.fillMaxWidth(), 14.sp, look.dim, direction = TextDirection.Content)
+                    Words(it.answer.trim().ifEmpty { if (it.over) "—" else "…" }, Modifier.fillMaxWidth(), 16.sp, direction = TextDirection.Content)
                 }
             }
         }
@@ -258,7 +259,7 @@ private fun Field(said: String?, typed: String, modifier: Modifier, change: (Str
                 // The newest words, when there are more than fit.
                 val scroll = remember { ScrollState(Int.MAX_VALUE) }
                 LaunchedEffect(said, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
-                Words(said.orEmpty(), Modifier.fillMaxWidth().verticalScroll(scroll, enabled = false))
+                Words(said.orEmpty(), Modifier.fillMaxWidth().verticalScroll(scroll, enabled = false), direction = TextDirection.Content)
             } else if (typed.isEmpty()) {
                 Words(tr("Ask anything…"), color = look.faint)
             }
@@ -281,7 +282,7 @@ private fun Permission(ask: Ask, allow: (Ask) -> Unit, deny: () -> Unit) {
         // What's below the edge may be the part that matters. (Before it's laid out, its length is unknown.)
         var read by remember(ask) { mutableStateOf(false) }
         if (scroll.maxValue != Int.MAX_VALUE && !scroll.canScrollForward) SideEffect { read = true }
-        Words(ask.detail, Modifier.weight(1f).fillMaxWidth().fading(scroll).verticalScroll(scroll), 14.sp)
+        Words(ask.detail, Modifier.weight(1f).fillMaxWidth().fading(scroll).verticalScroll(scroll), 14.sp, direction = TextDirection.Ltr)
         val more = if (!ask.whole) tr("That isn't all of it. You can allow it on your computer.") else if (!read) tr("There's more: scroll down to allow it.") else ""
         Words(more, Modifier.fillMaxWidth(), 12.sp, look.accentText, most = 1)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(LocalLook.current.gap.dp)) {

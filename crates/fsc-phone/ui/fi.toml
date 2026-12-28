@@ -13,6 +13,7 @@
 "Acrylic" = "Akryyli"
 "Language" = "Kieli"
 "Voice" = "Ääni"
+"Version {v}" = "Versio {v}"
 
 # Only here
 "HELLO" = "HEI"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Salli kamera"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Napsauta tietokoneella Custard Fishin kuvaketta hiiren oikealla ja valitse ”{item}”. Osoita sitten puhelimella koodia."
 "That's another kind of code: it isn't Custard Fish's." = "Tuo on toisenlainen koodi: se ei ole Custard Fishin."
+"About" = "Tietoja"
+"Privacy" = "Tietosuoja"
+"Source code" = "Lähdekoodi"
+"Licences" = "Lisenssit"

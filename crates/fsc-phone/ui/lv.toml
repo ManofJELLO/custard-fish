@@ -13,6 +13,7 @@
 "Acrylic" = "Akrils"
 "Language" = "Valoda"
 "Voice" = "Balss"
+"Version {v}" = "Versija {v}"
 
 # Only here
 "HELLO" = "SVEIKI"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Atļaut kameru"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Datorā ar peles labo pogu noklikšķini uz Custard Fish ikonas un izvēlies “{item}”. Tad pavērs šo tālruni pret kodu."
 "That's another kind of code: it isn't Custard Fish's." = "Tas ir cita veida kods: tas nav Custard Fish."
+"About" = "Par lietotni"
+"Privacy" = "Privātums"
+"Source code" = "Pirmkods"
+"Licences" = "Licences"

@@ -1,30 +1,76 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// The project's version, one for the computer's end and the phone's.
+val numbers = rootDir.resolve("../Cargo.toml").readLines().firstNotNullOf { Regex("^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"").find(it) }
+val (major, minor, patch) = numbers.destructured.toList().map(String::toInt)
+
+// Who signs what's released: a file outside the repository, with storeFile,
+// storePassword, keyAlias and keyPassword. Without it a release isn't signed.
+val signer = System.getenv("CUSTARD_FISH_SIGNING")?.let { file -> Properties().apply { File(file).inputStream().use(::load) } }
+val beside = hasProperty("beside")
+
 android {
     namespace = "io.github.manofjello.custardfish"
     compileSdk { version = release(37) }
     ndkVersion = "30.0.16248370"
-    // `-Pbeside`: another app beside the one on the phone, with pairing and
-    // settings of its own, for tests.
-    buildTypes {
-        debug { if (project.hasProperty("beside")) applicationIdSuffix = ".beside" }
+    signingConfigs {
+        signer?.let {
+            create("ours") {
+                storeFile = File(it.getProperty("storeFile"))
+                storePassword = it.getProperty("storePassword")
+                keyAlias = it.getProperty("keyAlias")
+                keyPassword = it.getProperty("keyPassword")
+            }
+        }
     }
+    // `-Pbeside`: another app beside the one on the phone, with pairing and
+    // settings of its own, for tests; the released one has no `.Trial` else.
+    buildTypes {
+        debug {
+            buildConfigField("boolean", "TRIAL", "true")
+            if (beside) applicationIdSuffix = ".beside"
+        }
+        release {
+            buildConfigField("boolean", "TRIAL", "$beside")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "keep.pro")
+            signingConfig = signingConfigs.findByName("ours")
+            if (beside) {
+                applicationIdSuffix = ".beside"
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
+    }
+    if (beside) sourceSets["release"].manifest.srcFile("src/debug/AndroidManifest.xml")
 
     defaultConfig {
         applicationId = "io.github.manofjello.custardfish"
         // The on-device recognizer came with Android 12.
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "trial"
+        versionCode = major * 1_000_000 + minor * 1_000 + patch
+        versionName = "$major.$minor.$patch"
         ndk { abiFilters += "arm64-v8a" }
     }
-    buildFeatures { compose = true }
-    // The popup's font, and its licence.
-    sourceSets["main"].assets.srcDir("../../crates/fsc-app/fonts")
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    // The popup's font, and everybody's licences (`licences.py`).
+    sourceSets["main"].assets.srcDirs("../../crates/fsc-app/fonts", "src/main/licences")
+    // cargo-ndk brings every library cargo made; ours has them in it.
+    packaging { jniLibs.excludes += "**/libiroh*.so" }
+    // (What Google can read of the libraries used, encrypted: not for others to check.)
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
 }
 
 dependencies {

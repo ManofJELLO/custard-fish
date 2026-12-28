@@ -13,6 +13,7 @@
 "Acrylic" = "أكريليك"
 "Language" = "اللغة"
 "Voice" = "الصوت"
+"Version {v}" = "الإصدار {v}"
 
 # Only here
 "HELLO" = "مرحبا"
@@ -106,3 +107,7 @@
 "Allow the camera" = "السماح بالكاميرا"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "على الحاسوب، انقر بالزر الأيمن على أيقونة Custard Fish واختر «{item}». ثم وجه هذا الهاتف نحو الرمز."
 "That's another kind of code: it isn't Custard Fish's." = "هذا نوع آخر من الرموز: ليس من Custard Fish."
+"About" = "حول التطبيق"
+"Privacy" = "الخصوصية"
+"Source code" = "الشفرة المصدرية"
+"Licences" = "التراخيص"

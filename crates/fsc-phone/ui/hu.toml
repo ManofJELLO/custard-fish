@@ -13,6 +13,7 @@
 "Acrylic" = "Akril"
 "Language" = "Nyelv"
 "Voice" = "Hang"
+"Version {v}" = "{v} verzió"
 
 # Only here
 "HELLO" = "SZIA"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Kamera engedélyezése"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "A számítógépen kattints jobb gombbal a Custard Fish ikonjára, és válaszd ezt: „{item}”. Aztán irányítsd a telefont a kódra."
 "That's another kind of code: it isn't Custard Fish's." = "Ez másféle kód: nem a Custard Fishé."
+"About" = "Névjegy"
+"Privacy" = "Adatvédelem"
+"Source code" = "Forráskód"
+"Licences" = "Licencek"

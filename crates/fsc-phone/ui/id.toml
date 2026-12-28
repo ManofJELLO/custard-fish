@@ -13,6 +13,7 @@
 "Acrylic" = "Akrilik"
 "Language" = "Bahasa"
 "Voice" = "Suara"
+"Version {v}" = "Versi {v}"
 
 # Only here
 "HELLO" = "HALO"
@@ -106,3 +107,7 @@
 "Allow the camera" = "Izinkan kamera"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "Di komputer, klik kanan ikon Custard Fish dan pilih “{item}”. Lalu arahkan ponsel ini ke kodenya."
 "That's another kind of code: it isn't Custard Fish's." = "Itu jenis kode lain: bukan milik Custard Fish."
+"About" = "Tentang"
+"Privacy" = "Privasi"
+"Source code" = "Kode sumber"
+"Licences" = "Lisensi"

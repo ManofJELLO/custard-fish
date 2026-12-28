@@ -13,6 +13,7 @@
 "Acrylic" = "亚克力"
 "Language" = "语言"
 "Voice" = "声音"
+"Version {v}" = "版本 {v}"
 
 # Only here
 "HELLO" = "你好"
@@ -106,3 +107,7 @@
 "Allow the camera" = "允许使用相机"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "在电脑上右键点击 Custard Fish 图标，选择“{item}”。然后把手机对准二维码。"
 "That's another kind of code: it isn't Custard Fish's." = "这是另一种二维码：不是 Custard Fish 的。"
+"About" = "关于"
+"Privacy" = "隐私"
+"Source code" = "源代码"
+"Licences" = "许可证"

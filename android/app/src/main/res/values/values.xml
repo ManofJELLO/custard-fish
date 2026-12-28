@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Custard Fish</string>
+    <color name="icon_ground">#141414</color>
     <style name="App" parent="android:Theme.Material.NoActionBar" />
 </resources>

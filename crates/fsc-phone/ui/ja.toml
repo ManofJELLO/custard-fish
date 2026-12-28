@@ -13,6 +13,7 @@
 "Acrylic" = "アクリル"
 "Language" = "言語"
 "Voice" = "声"
+"Version {v}" = "バージョン {v}"
 
 # Only here
 "HELLO" = "こんにちは"
@@ -106,3 +107,7 @@
 "Allow the camera" = "カメラを許可する"
 "On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code." = "パソコンで Custard Fish のアイコンを右クリックし、「{item}」を選びます。次に、このスマートフォンをコードに向けてください。"
 "That's another kind of code: it isn't Custard Fish's." = "これは別の種類のコードです。Custard Fish のものではありません。"
+"About" = "このアプリについて"
+"Privacy" = "プライバシー"
+"Source code" = "ソースコード"
+"Licences" = "ライセンス"

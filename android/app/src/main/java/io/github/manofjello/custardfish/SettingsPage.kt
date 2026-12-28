@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -26,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.fsc_phone.Style
@@ -49,7 +54,7 @@ private fun Card(title: String, inside: @Composable () -> Unit) {
 
 /** Everything they can choose. It counts at once. */
 @Composable
-fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, back: () -> Unit) {
+fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, licences: () -> Unit, back: () -> Unit) {
     val look = LocalLook.current
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 12.dp)) {
         Box(Modifier.padding(horizontal = 20.dp)) { Header(tr("SETTINGS"), back) }
@@ -128,11 +133,47 @@ fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, back: () -> Unit) {
                 }
                 Words(theirs, size = 12.sp, color = look.dim)
                 Spacer(Modifier.height(12.dp))
-                for (v in talk.computerVoices) {
-                    val picked = talk.voice == v.id
-                    Pick(v.name + if (picked && talk.sampling) "  …" else "", picked, Modifier.fillMaxWidth().padding(bottom = look.gap.dp), 58.dp) { talk.pick(v) }
+                for (two in talk.computerVoices.chunked(2)) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = look.gap.dp), Arrangement.spacedBy(look.gap.dp)) {
+                        for (v in two) {
+                            val picked = talk.voice == v.id
+                            Pick(v.name + if (picked && talk.sampling) "  …" else "", picked, Modifier.weight(1f), 58.dp, 2) { talk.pick(v) }
+                        }
+                        if (two.size == 1) Spacer(Modifier.weight(1f))
+                    }
                 }
             }
+            Card(tr("About")) {
+                val context = LocalContext.current
+                // (There may be no browser.)
+                fun open(page: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PROJECT + page))) }
+                Words(tr("Version {v}", "v" to BuildConfig.VERSION_NAME))
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(look.gap.dp)) {
+                    Push(tr("Privacy"), Modifier.weight(1f).height(48.dp), size = 12.sp) { open("/blob/main/docs/PRIVACY.md") }
+                    Push(tr("Source code"), Modifier.weight(1f).height(48.dp), size = 12.sp) { open("") }
+                }
+                Spacer(Modifier.height(look.gap.dp))
+                Push(tr("Licences"), Modifier.fillMaxWidth().height(48.dp), size = 12.sp, act = licences)
+            }
+        }
+    }
+}
+
+private const val PROJECT = "https://github.com/ManofJELLO/custard-fish"
+
+/** Whose work is in the app, and on what terms. */
+@Composable
+fun LicencesPage(back: () -> Unit) {
+    val context = LocalContext.current
+    val parts = remember { context.assets.open("licences.txt").bufferedReader().readText().split("\n\n\n") }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 12.dp)) {
+        Box(Modifier.padding(horizontal = 20.dp)) { Header(tr("Licences").uppercase(Texts.locale), back) }
+        Spacer(Modifier.height(8.dp))
+        val list = rememberLazyListState()
+        val far = { on: Boolean -> if (on) 1000f else 0f }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().fading({ far(list.canScrollBackward) }, { far(list.canScrollForward) }), list, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            items(parts) { Words(it, Modifier.fillMaxWidth(), 11.sp, direction = TextDirection.Ltr) }
         }
     }
 }
