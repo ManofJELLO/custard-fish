@@ -58,6 +58,23 @@ answer. Voices speak a sentence once something follows it, and nothing does whil
 is at work: so fscd sends the break between the two parts as the tool starts
 (`Question::works`). Meanwhile the app says "Thinking" again.
 
+## When the computer hears
+
+With the setting "Let my computer hear me", or by itself when the phone can't hear its
+language (`Hearing.knows`), the phone sends its sound instead (`Afar.kt`; Opus, 24 kbit/s) and
+the computer writes it: `fsc-audio/src/afar.rs`, with the speech detector, end-of-turn model and
+Whisper that its own microphone has, and beside that. Nothing is recorded or asked there: the words
+come back (`Hearing`, `Quiet`, `Said`), and what's done with them is up to the app, as with its own.
+
+- Its end is counted in sound, not by the clock, as that comes in lumps over a weak network.
+- The phone keeps what was said until it's written. If the line breaks, all of it goes again, and the
+  computer takes the packets it hasn't had.
+- The words show while they're said if Whisper takes less than 0.4 s for them, else at each pause.
+- It knows any language Whisper does, whatever the computer's own is set to. (`….en` models only
+  know English, and it says so.)
+- On a desktop with a graphics card that was busy with something else, the question was written 0.6 to
+  0.7 s after its last word.
+
 ## Connecting
 
 The app reads the code with the camera (`ScanPage.kt`: CameraX and ZXing, on the phone). It
@@ -105,6 +122,7 @@ which Arch's `rust` package doesn't have (rustup does).
 
     fsc connect-phone > code
     cargo run -p fsc-phone --example ask -- code "a question"   # a pretend phone
+    cargo run -p fsc-phone --example ask -- code @FILE.pcm      # the same, spoken
 
     android/build.sh testDebugUnitTest                          # reading the code in a picture
 
@@ -166,7 +184,7 @@ when it's asked to, by itself after an answer only if they chose that, and anyth
 
 - **Tap to talk**, which is **Send** during a question: no need to wait for quiet.
 - The switch "Send when I go quiet" (on at first): off, a question goes only by "Send", and
-  nothing leaves the phone before that, no early question either. After a minute's silence
+  no early one before that. (If the computer hears it, its sound does leave the phone.) After a minute's silence
   it's paused, not sent. (Android's recognizer gives up after some 10 s; it's started again
   on the same microphone.)
 - The switch "Keep listening" (off at first) keeps a conversation going.

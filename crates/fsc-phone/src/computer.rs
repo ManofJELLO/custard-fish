@@ -73,6 +73,11 @@ pub enum Heard {
     /// Only say this, with that voice.
     Say { id: Id, text: String, voice: String },
     Answer { phone: EndpointId, ask: String, allow: bool },
+    /// See `FromPhone::Hear`: `Spoken` and `Over` follow, or `Stop`.
+    Hear { id: Id, language: String, ends: bool, patient: bool },
+    /// Opus packets (`sound::Spoken`), each once and in order.
+    Spoken { id: Id, packets: Vec<Vec<u8>> },
+    Over(Id),
     /// Begin a new conversation.
     New,
 }
@@ -131,6 +136,12 @@ struct Given {
     /// Opus packets, in base64.
     sound: Vec<String>,
     asks: Vec<Asking>,
+    /// Hearing them: how many packets have come, what that says so far,
+    /// whether they've stopped talking, and all they said.
+    spoken: usize,
+    so_far: String,
+    quiet: bool,
+    said: Option<String>,
     /// `Some(error)` when that was all.
     done: Option<Option<String>>,
 }
@@ -239,6 +250,21 @@ impl Computer {
         self.0.give(id, |g| g.sound.extend(packets));
     }
 
+    /// What a phone's user said so far.
+    pub fn hearing(&self, id: Id, so_far: String) {
+        self.0.give(id, |g| g.so_far = so_far);
+    }
+
+    /// They've stopped talking.
+    pub fn quiet(&self, id: Id) {
+        self.0.give(id, |g| g.quiet = true);
+    }
+
+    /// All they said. `done` follows.
+    pub fn said(&self, id: Id, text: String) {
+        self.0.give(id, |g| g.said = Some(text));
+    }
+
     /// Have the user allow something, or not: `Heard::Answer` says which.
     /// `ask` names it.
     pub fn permission(&self, id: Id, ask: &str, action: &str, detail: &str) {
@@ -284,6 +310,23 @@ impl Inner {
             g.insert(id, Given::default());
             true
         })
+    }
+
+    /// Of these packets, `from` of which came before them, the ones that are
+    /// new. None if some are missing in between, or nobody hears them.
+    fn new_packets(&self, id: Id, from: usize, packets: &[String]) -> Vec<Vec<u8>> {
+        use base64::Engine;
+        let mut new = Vec::new();
+        // (Nothing in it for the phone.)
+        self.given.send_if_modified(|g| {
+            if let Some(g) = g.get_mut(&id).filter(|g| g.done.is_none() && from <= g.spoken) {
+                let unpacked = packets.iter().skip(g.spoken - from).map_while(|p| base64::engine::general_purpose::STANDARD.decode(p).ok());
+                new = unpacked.collect();
+                g.spoken += new.len();
+            }
+            false
+        });
+        new
     }
 
     fn knows(&self, phone: EndpointId) -> bool {
@@ -484,6 +527,8 @@ struct Telling {
     have: usize,
     heard: usize,
     asks: Vec<String>,
+    so_far: String,
+    quiet: bool,
 }
 
 /// Talk to `phone` until it goes. `false`: it isn't one of ours.
@@ -503,7 +548,7 @@ async fn serve<T>(
     }
     let mut changed = inner.changed.subscribe();
     let mut given = inner.given.subscribe();
-    message::write(to, &FromComputer::Welcome { name: inner.name.clone(), voices: inner.host.voices() }).await?;
+    message::write(to, &FromComputer::Welcome { name: inner.name.clone(), voices: inner.host.voices(), hears: true }).await?;
     // Read apart: a read given up halfway would lose half a line.
     let (heard, mut hearing) = mpsc::channel(16);
     let _reading = Abort(tokio::spawn(async move {
@@ -576,6 +621,10 @@ fn turns(phone: EndpointId, told: &[Said], now: &[Said]) -> Vec<FromComputer> {
 }
 
 impl Telling {
+    fn new(id: Id, have: usize, heard: usize) -> Self {
+        Self { id, have, heard, asks: Vec::new(), so_far: String::new(), quiet: false }
+    }
+
     /// What the phone doesn't have yet, and whether that's the end.
     fn news(&mut self, g: &Given) -> (Vec<FromComputer>, bool) {
         let number = self.id.number;
@@ -602,7 +651,15 @@ impl Telling {
                 news.push(FromComputer::Permission { id: number, ask, action, detail, whole });
             }
         }
+        if g.said.is_none() && g.so_far != self.so_far {
+            self.so_far.clone_from(&g.so_far);
+            news.push(FromComputer::Hearing { id: number, text: g.so_far.clone() });
+        }
+        if g.quiet && !std::mem::replace(&mut self.quiet, true) {
+            news.push(FromComputer::Quiet { id: number });
+        }
         if let Some(error) = &g.done {
+            news.extend(g.said.clone().map(|text| FromComputer::Said { id: number, text }));
             news.push(FromComputer::Done { id: number, error: error.clone() });
         }
         (news, g.done.is_some())
@@ -615,7 +672,7 @@ fn hear(inner: &Inner, phone: EndpointId, m: FromPhone, telling: &mut Option<Tel
     match m {
         FromPhone::Ask { id: number, text, have, voice, heard, early, typed, unlocked } => {
             let id = Id { phone, number };
-            *telling = Some(Telling { id, have, heard, asks: Vec::new() });
+            *telling = Some(Telling::new(id, have, heard));
             if inner.is_new(id) {
                 let text = text.chars().take(LONGEST_QUESTION).collect();
                 host.heard(Heard::Ask { id, text, voice, early, typed, unlocked });
@@ -631,12 +688,32 @@ fn hear(inner: &Inner, phone: EndpointId, m: FromPhone, telling: &mut Option<Tel
         }
         FromPhone::Say { id: number, text, voice, heard } => {
             let id = Id { phone, number };
-            *telling = Some(Telling { id, have: 0, heard, asks: Vec::new() });
+            *telling = Some(Telling::new(id, 0, heard));
             if inner.is_new(id) {
                 let text = text.chars().take(LONGEST_QUESTION).collect();
                 host.heard(Heard::Say { id, text, voice });
             }
             Some(FromComputer::Got { id: number })
+        }
+        FromPhone::Hear { id: number, language, ends, patient } => {
+            let id = Id { phone, number };
+            *telling = Some(Telling::new(id, 0, 0));
+            if inner.is_new(id) {
+                host.heard(Heard::Hear { id, language: language.chars().take(20).collect(), ends, patient });
+            }
+            Some(FromComputer::Got { id: number })
+        }
+        FromPhone::Spoken { id: number, from, packets } => {
+            let id = Id { phone, number };
+            let packets = inner.new_packets(id, from, &packets);
+            if !packets.is_empty() {
+                host.heard(Heard::Spoken { id, packets });
+            }
+            None
+        }
+        FromPhone::Over { id: number } => {
+            host.heard(Heard::Over(Id { phone, number }));
+            None
         }
         FromPhone::Stop => {
             if let Some(t) = telling.take() {
@@ -790,7 +867,7 @@ mod tests {
         let phones = r.computer.phones();
         assert_eq!((phones.len(), phones[0].name.as_str()), (1, "Nothing Phone"));
         // Known from now on, whatever code it sends.
-        assert!(matches!(r.call(phone, None).await.1, FromComputer::Welcome { name, voices } if name == "desk" && voices.len() == 1));
+        assert!(matches!(r.call(phone, None).await.1, FromComputer::Welcome { name, voices, .. } if name == "desk" && voices.len() == 1));
         let code = r.computer.pair().unwrap();
         assert!(matches!(r.call(phone, Some(code.secret_text())).await.1, FromComputer::Welcome { .. }));
         // Which used that one up.
@@ -906,6 +983,39 @@ mod tests {
         ];
         assert_eq!(all, rest);
         assert_eq!(r.fscd.took(), [Heard::Stands(id)], "it isn't asked twice");
+    }
+
+    #[tokio::test]
+    async fn what_they_say_comes_once() {
+        let r = Rig::new("spoken");
+        let (phone, mut line) = r.paired().await;
+        let id = Id { phone, number: 3 };
+        let hear = FromPhone::Hear { id: 3, language: "de-DE".into(), ends: true, patient: false };
+        let spoken = |from, n: u8| FromPhone::Spoken { id: 3, from, packets: (0..n).map(|i| ["AQ==", "Ag==", "Aw=="][from + i as usize].into()).collect() };
+        line.say(spoken(0, 1)).await;
+        line.say(hear.clone()).await;
+        line.say(spoken(0, 2)).await;
+        assert_eq!(line.all().await, [FromComputer::Got { id: 3 }]);
+        let heard = Heard::Hear { id, language: "de-DE".into(), ends: true, patient: false };
+        assert_eq!(r.fscd.took(), [heard, Heard::Spoken { id, packets: vec![vec![1], vec![2]] }], "none before it's to be heard");
+        r.computer.hearing(id, "Wie".into());
+        assert_eq!(line.all().await, [FromComputer::Hearing { id: 3, text: "Wie".into() }]);
+        // Over the next connection from the beginning, and then the end.
+        drop(line);
+        let (mut line, _) = r.call(phone, None).await;
+        line.say(hear).await;
+        line.say(spoken(0, 3)).await;
+        line.say(FromPhone::Over { id: 3 }).await;
+        line.all().await;
+        assert_eq!(r.fscd.took(), [Heard::Spoken { id, packets: vec![vec![3]] }, Heard::Over(id)]);
+        r.computer.quiet(id);
+        r.computer.said(id, "Wie spät ist es?".into());
+        r.computer.done(id, None);
+        let rest = line.all().await;
+        assert_eq!(rest[rest.len() - 3..], [FromComputer::Quiet { id: 3 }, FromComputer::Said { id: 3, text: "Wie spät ist es?".into() }, FromComputer::Done { id: 3, error: None }]);
+        line.say(spoken(3, 0)).await;
+        line.all().await;
+        assert!(r.fscd.took().is_empty());
     }
 
     #[tokio::test]

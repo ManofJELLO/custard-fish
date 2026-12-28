@@ -17,7 +17,7 @@ use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
 use crate::code::Code;
-use crate::link::{self, Do, Question, Wire};
+use crate::link::{self, Do, Question, What, Wire};
 use crate::message::{self, FromComputer, FromPhone, Turn, Voice};
 
 /// Called from one of `Phone`'s own threads.
@@ -30,13 +30,20 @@ pub trait Listener: Send + Sync {
 pub enum Event {
     Connecting,
     /// `took_ms`: from beginning to connect until it was ready.
-    /// `voices`: the computer's, which it can answer with.
-    Connected { computer: String, took_ms: u64, voices: Vec<Voice> },
+    /// `voices`: the computer's, which it can answer with. `hears`: it can
+    /// `hear` for this phone.
+    Connected { computer: String, took_ms: u64, voices: Vec<Voice>, hears: bool },
     /// The connection now goes `directly`, or through a relay.
     Way { directly: bool, round_trip_ms: u64 },
     Text { id: u64, text: String },
     /// More of the answer in the computer's voice: 48 kHz, mono, 16 bits.
     Sound { id: u64, pcm: Vec<u8> },
+    /// What was said so far, as the computer heard it.
+    Hearing { id: u64, text: String },
+    /// They've stopped talking: off with the microphone.
+    Quiet { id: u64 },
+    /// All they said, empty if that's nothing. `Done` follows.
+    Said { id: u64, text: String },
     /// The computer's agent may only go on with `id` if they allow this:
     /// `answer` it. `action`: what it wants to do; `detail`: exactly what.
     /// Not `whole`: too long for a phone, so it can only be refused here.
@@ -138,7 +145,7 @@ impl Phone {
     /// `typed`: they'll read the answer. `unlocked`: the phone is. If not,
     /// the computer changes nothing without a `Permission`.
     pub fn ask(&self, text: String, voice: Option<String>, early: bool, typed: bool, unlocked: bool) -> u64 {
-        self.send(Question { id: 0, text, voice, only_say: false, early, typed, unlocked })
+        self.send(What::Ask { text, voice, early, typed, unlocked })
     }
 
     /// The early question `id` was all of it.
@@ -154,7 +161,27 @@ impl Phone {
     /// Have the computer say `text`, to hear what `voice` is like. Goes as
     /// `ask` does.
     pub fn say(&self, text: String, voice: String) -> u64 {
-        self.send(Question { id: 0, text, voice: Some(voice), only_say: true, early: false, typed: false, unlocked: false })
+        self.send(What::Say { text, voice })
+    }
+
+    /// Have the computer hear what they say, in place of this phone. Its
+    /// sound follows (`spoken`), and `Done` comes as for `ask`, with what was
+    /// said before it. `language`: a tag ("en-US"). `ends`: going quiet is
+    /// the end of it, else only `over` is. `patient`: they may take a while
+    /// to begin.
+    pub fn hear(&self, language: String, ends: bool, patient: bool) -> u64 {
+        self.send(What::Hear { language, ends, patient })
+    }
+
+    /// More of what they say to `hear`'s `id`: 16 kHz, mono, 16 bits.
+    pub fn spoken(&self, id: u64, pcm: Vec<u8>) {
+        let pcm = pcm.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as f32 / 32768.0).collect();
+        let _ = self.link.send(Do::Spoken(id, pcm));
+    }
+
+    /// That was all they say.
+    pub fn over(&self, id: u64) {
+        let _ = self.link.send(Do::Over(id));
     }
 
     pub fn stop(&self) {
@@ -179,9 +206,9 @@ impl Phone {
 
 impl Phone {
     /// Gives it its number.
-    fn send(&self, q: Question) -> u64 {
+    fn send(&self, what: What) -> u64 {
         let id = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
-        let _ = self.link.send(Do::Ask(Question { id, ..q }));
+        let _ = self.link.send(Do::Ask(Question { id, what }));
         id
     }
 }
@@ -207,12 +234,12 @@ impl link::Dial for Dial {
         let (mut to, from) = connection.open_bi().await?;
         let mut from = BufReader::new(from);
         message::write(&mut to, &FromPhone::Hello { secret: Some(code.secret_text()), name: self.name.clone() }).await?;
-        let (computer, voices) = match message::read(&mut from).await? {
-            Some(FromComputer::Welcome { name, voices }) => (name, voices),
+        let (computer, voices, hears) = match message::read(&mut from).await? {
+            Some(FromComputer::Welcome { name, voices, hears }) => (name, voices, hears),
             Some(FromComputer::Refused) => return Err(link::Refused.into()),
             _ => bail!("the computer didn't answer"),
         };
-        self.listener.heard(Event::Connected { computer, took_ms: began.elapsed().as_millis() as u64, voices });
+        self.listener.heard(Event::Connected { computer, took_ms: began.elapsed().as_millis() as u64, voices, hears });
         let way = tokio::spawn(watch_way(connection.clone(), self.listener.clone()));
         Ok(Wire::new(to, from, Closing(connection, way)))
     }

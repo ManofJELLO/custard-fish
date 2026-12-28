@@ -1,48 +1,64 @@
-//! The computer's voice on its way to the phone: Opus, about 4 KB a second,
-//! in packets of 20 ms.
+//! The computer's voice on its way to the phone, and the user's on its way to
+//! the computer: Opus, 4 and 3 KB a second, in packets of 20 ms.
 
 use anyhow::{Result, anyhow};
 use opusic_c::{Application, Bitrate, Channels, Decoder, Encoder, SampleRate, Signal};
 
 /// What the phone plays: 16 bits, mono.
 pub const RATE: u32 = 48000;
-const PACKET: usize = RATE as usize / 50;
+/// What the phone hears, and a recognizer wants: mono.
+pub const SPOKEN: u32 = 16000;
 
 pub struct Packer {
     encoder: Encoder,
     rate: Resampler,
+    /// Samples in one.
+    packet: usize,
     rest: Vec<f32>,
+}
+
+fn wrong(e: opusic_c::ErrorCode) -> anyhow::Error {
+    anyhow!("Opus: {e:?}")
 }
 
 impl Packer {
     /// `rate`: of the sound that comes in.
     pub fn new(rate: u32) -> Result<Self> {
-        let wrong = |e| anyhow!("Opus: {e:?}");
-        let mut encoder = Encoder::new(Channels::Mono, SampleRate::Hz48000, Application::Audio).map_err(wrong)?;
-        encoder.set_bitrate(Bitrate::Value(32000)).map_err(wrong)?;
+        let encoder = Encoder::new(Channels::Mono, SampleRate::Hz48000, Application::Audio).map_err(wrong)?;
+        Self::with(encoder, 32000, Resampler::new(rate, RATE), RATE)
+    }
+
+    /// For the user's voice, at `SPOKEN`.
+    pub fn spoken() -> Result<Self> {
+        let encoder = Encoder::new(Channels::Mono, SampleRate::Hz16000, Application::Voip).map_err(wrong)?;
+        Self::with(encoder, 24000, Resampler::new(SPOKEN, SPOKEN), SPOKEN)
+    }
+
+    fn with(mut encoder: Encoder, bits: u32, rate: Resampler, out: u32) -> Result<Self> {
+        encoder.set_bitrate(Bitrate::Value(bits)).map_err(wrong)?;
         encoder.set_signal(Signal::Voice).map_err(wrong)?;
-        Ok(Self { encoder, rate: Resampler::new(rate, RATE), rest: Vec::new() })
+        Ok(Self { encoder, rate, packet: out as usize / 50, rest: Vec::new() })
     }
 
     /// The packets that are full with this.
     pub fn push(&mut self, pcm: &[f32]) -> Result<Vec<Vec<u8>>> {
         self.rate.push(pcm, &mut self.rest);
-        let full = self.rest.len() / PACKET * PACKET;
-        let packets = self.rest[..full].as_chunks::<PACKET>().0.iter().map(|c| pack(&mut self.encoder, c)).collect();
+        let full = self.rest.len() / self.packet * self.packet;
+        let packets = self.rest[..full].chunks_exact(self.packet).map(|c| pack(&mut self.encoder, c)).collect();
         self.rest.drain(..full);
         packets
     }
 
     /// The rest.
     pub fn finish(&mut self) -> Result<Vec<Vec<u8>>> {
-        let more = vec![0.0; PACKET + 2 * Resampler::REACH];
+        let more = vec![0.0; self.packet + 2 * Resampler::REACH];
         self.push(&more)
     }
 }
 
 fn pack(encoder: &mut Encoder, pcm: &[f32]) -> Result<Vec<u8>> {
     let mut packet = vec![0; 1500];
-    let n = encoder.encode_float_to_slice(pcm, &mut packet).map_err(|e| anyhow!("Opus: {e:?}"))?;
+    let n = encoder.encode_float_to_slice(pcm, &mut packet).map_err(wrong)?;
     packet.truncate(n);
     Ok(packet)
 }
@@ -51,18 +67,37 @@ pub struct Unpacker(Decoder);
 
 impl Unpacker {
     pub fn new() -> Result<Self> {
-        Ok(Self(Decoder::new(Channels::Mono, SampleRate::Hz48000).map_err(|e| anyhow!("Opus: {e:?}"))?))
+        Ok(Self(Decoder::new(Channels::Mono, SampleRate::Hz48000).map_err(wrong)?))
     }
 
     /// Adds the packet's sound to `out`, as Android's `AudioTrack` takes it.
     pub fn unpack(&mut self, packet: &[u8], out: &mut Vec<u8>) -> Result<()> {
         // The longest packet there is: 120 ms.
-        let mut pcm = [0f32; PACKET * 6];
-        let n = self.0.decode_float_to_slice(packet, &mut pcm, false).map_err(|e| anyhow!("Opus: {e:?}"))?;
+        let mut pcm = [0f32; LONGEST];
+        let n = self.0.decode_float_to_slice(packet, &mut pcm, false).map_err(wrong)?;
         out.extend(pcm[..n].iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
         Ok(())
     }
 }
+
+/// `Packer::spoken`'s way back.
+pub struct Spoken(Decoder);
+
+impl Spoken {
+    pub fn new() -> Result<Self> {
+        Ok(Self(Decoder::new(Channels::Mono, SampleRate::Hz16000).map_err(wrong)?))
+    }
+
+    pub fn unpack(&mut self, packet: &[u8], out: &mut Vec<f32>) -> Result<()> {
+        let mut pcm = [0f32; LONGEST];
+        let n = self.0.decode_float_to_slice(packet, &mut pcm, false).map_err(wrong)?;
+        out.extend(&pcm[..n]);
+        Ok(())
+    }
+}
+
+/// What a packet can hold: 120 ms at 48 kHz.
+const LONGEST: usize = RATE as usize / 50 * 6;
 
 /// Windowed sinc: a linear one is heard with a good voice.
 struct Resampler {
@@ -121,6 +156,22 @@ impl Resampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_voice_arrives() {
+        let tone: Vec<f32> = (0..32000).map(|i| (i as f32 * 300.0 * std::f32::consts::TAU / 16000.0).sin() * 0.5).collect();
+        let mut packer = Packer::spoken().unwrap();
+        let mut packets: Vec<_> = tone.chunks(777).flat_map(|c| packer.push(c).unwrap()).collect();
+        packets.extend(packer.finish().unwrap());
+        assert!((100..=102).contains(&packets.len()));
+        assert!(packets.iter().map(Vec::len).sum::<usize>() < 8000);
+        let (mut back, mut pcm) = (Spoken::new().unwrap(), Vec::new());
+        packets.iter().for_each(|p| back.unpack(p, &mut pcm).unwrap());
+        let middle = &pcm[8000..24000];
+        let loud = (middle.iter().map(|s| s * s).sum::<f32>() / middle.len() as f32).sqrt();
+        assert!((loud - 0.3535).abs() < 0.03, "{loud}");
+        assert!(back.unpack(&[0xff; 40], &mut pcm).is_err(), "no sound at all");
+    }
 
     /// A tone, handed over in uneven parts, comes out as long, as loud and as
     /// high as it went in, and small.

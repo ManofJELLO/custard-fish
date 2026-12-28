@@ -753,6 +753,18 @@ impl Stt {
         }
     }
 
+    /// `Listen::Said`, in another language than the one that's set.
+    pub fn hear_in(&self, language: &str, pcm: &[f32], stop: &AtomicBool) -> Result<String> {
+        let _heed = self.heed();
+        let (_, phrase) = self.languages();
+        self.main.run(pcm, language, &prompt_for(language, &phrase), stop)
+    }
+
+    /// How long the main model took last.
+    pub fn takes(&self) -> Duration {
+        Duration::from_millis(self.main.took.load(Ordering::Relaxed).into())
+    }
+
     /// How long a pause, in samples, is worth transcribing what came before
     /// it, though the user may carry on: then that was for nothing, and it
     /// holds up the real one until whisper can stop.

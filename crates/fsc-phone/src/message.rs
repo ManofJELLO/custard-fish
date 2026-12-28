@@ -43,7 +43,17 @@ pub enum FromPhone {
     Stands { id: u64 },
     /// Only say this, to hear what the voice is like. Answered as `Ask` is.
     Say { id: u64, text: String, voice: String, heard: usize },
-    /// Stop answering.
+    /// Hear what they say, which follows as `Spoken`: answered with `Hearing`,
+    /// `Quiet` and `Said`, then `Done`. `language`: a tag ("de-DE"). `ends`:
+    /// going quiet is the end of it, else only `Over` is. `patient`: they may
+    /// take a while to begin. After the connection broke it's all said again.
+    Hear { id: u64, language: String, ends: bool, patient: bool },
+    /// More of their voice: Opus packets (`sound`), in base64, of which
+    /// `from` came before these.
+    Spoken { id: u64, from: usize, packets: Vec<String> },
+    /// That was all of it.
+    Over { id: u64 },
+    /// Stop answering, or hearing.
     Stop,
     /// Begin a new conversation, there and here.
     New,
@@ -62,6 +72,9 @@ pub enum FromComputer {
         name: String,
         #[serde(default)]
         voices: Vec<Voice>,
+        /// It can `Hear`.
+        #[serde(default)]
+        hears: bool,
     },
     /// Not a phone it knows.
     Refused,
@@ -79,6 +92,12 @@ pub enum FromComputer {
     Permission { id: u64, ask: String, action: String, detail: String, whole: bool },
     /// It isn't asked any more: answered, here or there, or given up on.
     PermissionClosed { ask: String },
+    /// What was said so far, as far as it's written.
+    Hearing { id: u64, text: String },
+    /// They've stopped talking: no more sound is needed.
+    Quiet { id: u64 },
+    /// All that was said; empty if that's nothing.
+    Said { id: u64, text: String },
     /// That was all of it. `error`: why there's no (more) answer.
     Done { id: u64, error: Option<String> },
     /// One question of the conversation, asked here or there, and its answer

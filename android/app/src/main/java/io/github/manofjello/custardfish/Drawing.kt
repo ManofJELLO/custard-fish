@@ -290,19 +290,19 @@ private const val BLOCKS = 10
 
 /** Something with a switch. All of the row is the switch. */
 @Composable
-fun Choice(name: String, note: String, on: Boolean, change: (Boolean) -> Unit) {
+fun Choice(name: String, note: String, on: Boolean, change: (Boolean) -> Unit, able: Boolean = true, lines: Int = 1) {
     val look = LocalLook.current
     Row(
-        Modifier.fillMaxWidth().toggleable(on, remember { MutableInteractionSource() }, null, true, Role.Switch, change).padding(vertical = 10.dp),
+        Modifier.fillMaxWidth().toggleable(on, remember { MutableInteractionSource() }, null, able, Role.Switch, change).padding(vertical = 10.dp),
         Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,
     ) {
         androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-            Words(name)
-            if (note.isNotEmpty()) Words(note, size = 12.sp, color = look.dim)
+            Words(name, color = if (able) look.text else look.dim)
+            if (note.isNotEmpty()) Words(note, size = 12.sp, color = look.dim, least = lines)
         }
-        Box(Modifier.size(50.dp, 28.dp).drawn(if (on) look.trackOn else look.trackOff, look)) {
-            Box(Modifier.offset(if (on) 26.dp else 4.dp, 4.dp).size(20.dp).drawn(if (on) look.knobOn else look.knobOff, look))
+        Box(Modifier.size(50.dp, 28.dp).drawn(if (on && able) look.trackOn else look.trackOff, look)) {
+            Box(Modifier.offset(if (on) 26.dp else 4.dp, 4.dp).size(20.dp).drawn(if (on && able) look.knobOn else look.knobOff, look))
         }
     }
 }

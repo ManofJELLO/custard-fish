@@ -37,7 +37,7 @@ pub(super) struct Page {
 impl Controller {
     /// Let phones in, if there are any. Without them nothing listens.
     pub fn start_phones(&mut self) {
-        match Phones::start(self.speech(), self.events.clone()) {
+        match Phones::start(self.speech(), self.audio.clone(), self.events.clone()) {
             Ok(p) => {
                 self.line = Some(p.clone());
                 self.phones = Some(p);
@@ -154,6 +154,8 @@ impl Controller {
                     p.say(id, text, voice);
                 }
             }
+            // (Heard in `crate::phones`, without this.)
+            Heard::Hear { .. } | Heard::Spoken { .. } | Heard::Over(_) => {}
             Heard::Stands(id) => self.phone_stands(id),
             Heard::Stop(id) => self.phone_stops(id),
             Heard::New => {

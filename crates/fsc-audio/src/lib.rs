@@ -16,6 +16,7 @@
 //! listens for the wake phrase, so you can talk over a reply).
 //! `take_mic` and `park_mic` move it between them.
 
+mod afar;
 mod alphabets;
 mod aloud;
 mod barge;
@@ -79,6 +80,7 @@ fn environment() -> ort::Result<ort::environment::Environment> {
     Ok(env.clone().expect("just made"))
 }
 
+pub use afar::{Afar, HeardAfar, Piece};
 pub use aloud::Aloud;
 pub use report::report;
 pub use fsc_look::spectrum::BANDS;
@@ -217,6 +219,8 @@ enum Cmd {
     Who { mine: OnlyMyVoice, quieter: f32, interrupt: bool },
     /// Find out afresh what this PC is fast enough for.
     Analyze,
+    /// Hear what comes from a phone.
+    HearAfar(Afar, mpsc::Receiver<Piece>, afar::Say),
 }
 
 #[derive(Clone)]
@@ -350,6 +354,12 @@ impl AudioHandle {
     /// `Analyzed`.
     pub fn analyze(&self) {
         let _ = self.tx.send(Cmd::Analyze);
+    }
+
+    /// Hear what comes in on `from`: said elsewhere than at this PC, whose
+    /// microphone goes on as it was. `say` is called on a thread of its own.
+    pub fn hear_afar(&self, how: Afar, from: mpsc::Receiver<Piece>, say: impl Fn(HeardAfar) + Send + 'static) {
+        let _ = self.tx.send(Cmd::HearAfar(how, from, Box::new(say)));
     }
 
     /// Show what's being said as it's said, where the language's model is
@@ -966,6 +976,21 @@ impl<F: Fn(AudioEvent)> Engine<F> {
 
     fn command(&mut self, cmd: Cmd) {
         match cmd {
+            Cmd::HearAfar(how, from, say) => match (&self.stt, &self.env) {
+                (Some(stt), Some(env)) => {
+                    let samples = |ms: usize| ms * MIC_RATE as usize / 1000;
+                    let ears = afar::Ears {
+                        stt: stt.clone(),
+                        turn: self.turn.clone(),
+                        env: env.clone(),
+                        pause: samples(self.cfg.end_silence_ms as usize),
+                        longest: samples(self.cfg.max_utterance_secs as usize * 1000),
+                        nobody: samples(self.cfg.no_speech_timeout_ms as usize),
+                    };
+                    ears.start(&models::vad_path(), how, from, say);
+                }
+                _ => say(HeardAfar::Failed("its speech recognition isn't ready.".into())),
+            },
             Cmd::Conversation(on) => {
                 self.conversation = on;
                 if on {

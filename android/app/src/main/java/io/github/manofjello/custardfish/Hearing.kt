@@ -11,6 +11,9 @@ import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import java.util.Locale
 import uniffi.fsc_phone.Bars
@@ -29,7 +32,7 @@ class Hearing(
     private val ends: () -> Boolean,
     private val patient: () -> Boolean = { false },
     private val heard: (Heard) -> Unit,
-) {
+) : Ears {
     sealed interface Heard {
         data object Ready : Heard
         data object Began : Heard
@@ -54,8 +57,7 @@ class Hearing(
     // When there were new words last.
     private var worded = 0L
     private val looking = Handler(context.mainLooper)
-    // The microphone is off, and the last words are on their way.
-    var finishing = false
+    override var finishing by mutableStateOf(false)
         private set
     // How often in a row the recognizer was started again for nothing.
     private var again = 0
@@ -63,9 +65,6 @@ class Hearing(
     private var piece = ""
 
     private fun all() = (pieces + piece).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
-
-    /** As it is when more follows. */
-    private fun open(said: String) = said.trim().trimEnd('?', '!', '.', '。', '？')
 
     private fun make(): SpeechRecognizer {
         val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
@@ -204,8 +203,7 @@ class Hearing(
         heard(Heard.Said(said))
     }
 
-    /** They're about to press the button: hear from here on. `listen` or `stop` follows. */
-    fun open(file: File? = null) {
+    override fun open(file: File?) {
         if (file != null) close() else if (microphone != null) return
         var it: Microphone? = null
         quiet = Quiet()
@@ -219,8 +217,7 @@ class Hearing(
         microphone = null
     }
 
-    /** That was all: off with the microphone. `Said` follows once the last words are written. */
-    fun finish() {
+    override fun finish() {
         if (!listening) return
         finishing = true
         close()
@@ -228,11 +225,7 @@ class Hearing(
         main.postDelayed(::enough, LAST)
     }
 
-    /**
-     * `file`: a recording to hear in place of the microphone (16 kHz, mono, 16 bits, no header).
-     * `before`: what they've said already, which this goes on from.
-     */
-    fun listen(file: File? = null, before: String = "") {
+    override fun listen(file: File?, before: String) {
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
             heard(Heard.Failed("this phone has no speech recognition of its own"))
             return
@@ -254,12 +247,30 @@ class Hearing(
         start(microphone!!)
     }
 
-    fun stop() {
+    override fun stop() {
         close()
         if (listening) recognizer?.cancel()
         listening = false
         finishing = false
         main.removeCallbacksAndMessages(null)
+    }
+
+    /** Whether this phone can hear their language by itself. If it can't say, it's tried. */
+    fun knows(told: (Boolean) -> Unit) {
+        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return told(false)
+        val ours = Locale.forLanguageTag(language()).language
+        val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        r.checkRecognitionSupport(intent(), context.mainExecutor, object : RecognitionSupportCallback {
+            override fun onSupportResult(s: RecognitionSupport) {
+                told(s.installedOnDeviceLanguages.any { Locale.forLanguageTag(it).language == ours })
+                r.destroy()
+            }
+
+            override fun onError(error: Int) {
+                told(true)
+                r.destroy()
+            }
+        })
     }
 
     /** Which languages it can do, and which it has. */
@@ -293,20 +304,23 @@ class Hearing(
     private fun words(results: Bundle?) =
         results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
 
-    private companion object {
+    companion object {
+        /** As it is when more follows. */
+        fun open(said: String) = said.trim().trimEnd('?', '!', '.', '。', '？')
+
         // In milliseconds.
-        const val NOBODY = 8_000L
-        const val PATIENT = 30_000L
+        private const val NOBODY = 8_000L
+        private const val PATIENT = 30_000L
         // From a sound to the word it may be the start of.
-        const val SOUND = 1_500L
-        const val SILENT = 3_000L
-        const val LONGEST = 5_000L
-        const val LAST = 1_200L
-        const val THINKING = 60_000L
-        const val SETTLED = 150L
-        const val STOPPED = 350L
+        private const val SOUND = 1_500L
+        private const val SILENT = 3_000L
+        private const val LONGEST = 5_000L
+        private const val LAST = 1_200L
+        private const val THINKING = 60_000L
+        private const val SETTLED = 150L
+        private const val STOPPED = 350L
         // It's never quiet: go by the words alone.
-        const val NOISY = 700L
-        val LIKELY = 600UL
+        private const val NOISY = 700L
+        private val LIKELY = 600UL
     }
 }

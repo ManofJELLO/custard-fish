@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.File
+import java.util.Locale
 import uniffi.fsc_phone.Bars
 import uniffi.fsc_phone.Doing
 import uniffi.fsc_phone.Event
@@ -78,7 +79,7 @@ class Talk(private val app: Context) {
         asks.isNotEmpty() -> "ALLOW?"
         hushed || state == State.Held -> "PAUSED"
         state == State.Opening -> "OPENING"
-        state == State.Listening -> "LISTENING"
+        state == State.Listening -> if (hearing.finishing) "THINKING" else "LISTENING"
         state == State.Thinking -> if (line == Line.Connecting) "REACHING" else "THINKING"
         state == State.Speaking && working -> "THINKING"
         state == State.Speaking -> "SPEAKING"
@@ -89,14 +90,14 @@ class Talk(private val app: Context) {
         problem.isNotEmpty() -> problem
         state == State.Listening && !sendsItself -> "I'm listening until you tap Send."
         state == State.Held && soFar.isEmpty() -> "The microphone is off."
-        state == State.Held -> "The microphone is off. Nothing is sent yet."
+        state == State.Held -> "The microphone is off. Nothing is asked yet."
         hushed -> "Tap Continue to hear the rest."
         else -> ""
     }
     /** For the visualiser. */
     val doing get() = when {
         asks.isNotEmpty() -> Doing.ASKING
-        hears -> Doing.LISTENING
+        hears -> if (hearing.finishing) Doing.THINKING else Doing.LISTENING
         hushed -> Doing.HELD
         state == State.Thinking || state == State.Speaking && working -> Doing.THINKING
         state == State.Speaking -> Doing.SPEAKING
@@ -140,7 +141,7 @@ class Talk(private val app: Context) {
     private var early: Early? = null
 
     private val settings = app.getSharedPreferences("app", Context.MODE_PRIVATE)
-    /** A question goes when they go quiet; else only by "Send", and until then nothing leaves the phone. */
+    /** A question goes when they go quiet; else only by "Send". */
     var sendsItself by mutableStateOf(settings.getBoolean("sends itself", true))
         private set
 
@@ -170,7 +171,27 @@ class Talk(private val app: Context) {
     }
 
     val headset = Headset(app)
-    val hearing = Hearing(app, headset, bars, { sendsItself }, { keepsGoing }, ::heard)
+    private val ours = Hearing(app, headset, bars, { sendsItself }, { keepsGoing }, ::heard)
+    private val theirs = Afar(app, headset, bars, { phone }, { Locale.getDefault().toLanguageTag() }, { sendsItself }, { keepsGoing }, ::why, ::heard)
+    /** They'd rather have the computer hear them. */
+    private var rather by mutableStateOf(settings.getBoolean("computer hears", false))
+    /** This phone can hear their language; the computer can hear for it. */
+    var phoneCan by mutableStateOf(true)
+        private set
+    var computerCan by mutableStateOf(true)
+        private set
+    val computerHears get() = rather || !phoneCan
+    private val hearing: Ears get() = if (computerHears) theirs else ours
+
+    fun letComputerHear(on: Boolean) {
+        if (hears || hearing.finishing) stop()
+        rather = on
+        settings.edit().putBoolean("computer hears", on).apply()
+    }
+
+    /** The app came into sight: a language may have been added, or changed. */
+    fun look() = ours.knows { if (it != phoneCan && !hears && !hearing.finishing) phoneCan = it }
+
     private val speaking = Speaking(app, bars, began = ::voiceBegan, lull = { working = it }, done = ::answered)
     private val playing = Playing(app, bars, began = ::voiceBegan, lull = { working = it }, done = ::answered)
     /** What the computer calls itself. */
@@ -491,7 +512,8 @@ class Talk(private val app: Context) {
             else -> null
         }
         early?.let { if (it.id == about) return it.came.add(e).let {} }
-        if (e !is Event.Text && e !is Event.Sound && e !is Event.Permission) Log.i(TAG, "link: $e")
+        // (Not a word of what's said.)
+        if (e !is Event.Text && e !is Event.Sound && e !is Event.Permission && e !is Event.Hearing && e !is Event.Said && e !is Event.Conversation) Log.i(TAG, "link: $e")
         when (e) {
             Event.Connecting -> line = Line.Connecting
             is Event.Connected -> {
@@ -499,12 +521,15 @@ class Talk(private val app: Context) {
                 line = Line.Relayed
                 computer = e.computer
                 computerVoices = e.voices
+                computerCan = e.hears
+                if (!e.hears) theirs.failed("Your computer needs a newer Custard Fish to hear you.")
                 settings.edit().putString("computer", e.computer).apply()
                 mark("connected")
                 // It's back: what couldn't be sent can be now.
                 if (unreached) problem = ""
                 unreached = false
             }
+            is Event.Hearing, is Event.Quiet, is Event.Said -> theirs.linkHeard(e)
             is Event.Way -> line = if (e.directly) Line.Directly else Line.Relayed
             is Event.Conversation -> show(e.turns)
             is Event.Text -> if (e.id == asking) {
@@ -523,7 +548,7 @@ class Talk(private val app: Context) {
                 if (!hushed && !silent) speaking.add("I need your OK to ${e.action}. ")
             }
             is Event.PermissionClosed -> asks.removeAll { it.ask == e.ask }
-            is Event.Done -> if (e.id == asking) {
+            is Event.Done -> if (e.id != asking) theirs.linkHeard(e) else {
                 asks.clear()
                 mark("all of it")
                 // To be read, and answered when they're ready.
@@ -576,18 +601,18 @@ class Talk(private val app: Context) {
     /** `problem` says that the computer couldn't be reached. */
     private var unreached = false
 
+    private fun why(why: Why) = when {
+        !online -> "This phone has no internet connection."
+        why == Why.REFUSED -> "$computer doesn't know this phone. Connect it again in the settings."
+        why == Why.NOT_PAIRED -> "No computer is connected yet."
+        else -> "I can't reach $computer: it's asleep or off."
+    }
+
     /** The computer never answered. What was asked is still theirs to send. */
     private fun unanswered(why: Why) {
         val asked = turn
         val again = asked != null && asked.answer.isEmpty()
-        failed(
-            when {
-                !online -> "This phone has no internet connection."
-                why == Why.REFUSED -> "$computer doesn't know this phone. Connect it again in the settings."
-                why == Why.NOT_PAIRED -> "No computer is connected yet."
-                else -> "I can't reach $computer: it's asleep or off."
-            } + if (again) " Tap Send to ask again." else "",
-        )
+        failed(why(why) + if (again) " Tap Send to ask again." else "")
         unreached = true
         if (!again) return
         turns.remove(asked)

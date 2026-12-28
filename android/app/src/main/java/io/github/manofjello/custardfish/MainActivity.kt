@@ -140,6 +140,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         talk.windows += 1
+        talk.look()
     }
 
     override fun onStop() {

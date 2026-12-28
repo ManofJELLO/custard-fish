@@ -1989,3 +1989,74 @@ fn a_question_is_transcribed_once() {
     }
     assert_eq!(more, 0, "transcribed again");
 }
+
+/// Said into a phone, as its sound comes in: heard to the end and no
+/// further, a pause to think isn't that, and "only when I tap Send" is kept.
+/// `cargo test -p fsc-audio --release -- --ignored --nocapture from_afar`
+#[test]
+#[ignore]
+fn heard_from_afar() {
+    let cfg = test_cfg();
+    let env = test_env();
+    let stt = Arc::new(load_stt(&cfg));
+    let turn: turn::Shared = Arc::new(Mutex::new(turn::Turn::load(env).unwrap()));
+    // (voice, language, what's said with the seconds of quiet after each, ends itself, what's to be in it)
+    type Case = (&'static str, &'static str, &'static [(&'static str, f32)], bool, &'static [&'static str]);
+    let cases: [Case; 7] = [
+        ("en-M1-supertonic", "en-US", &[("What's the capital of France?", 5.0)], true, &["capital of france"]),
+        ("en-F1-supertonic", "en-GB", &[("What was the, um,", 1.0), ("cause of the First World War?", 5.0)], true, &["cause of the first world war"]),
+        ("en-M1-supertonic", "en", &[("Tell me about Berlin.", 3.0), ("And about Paris.", 3.0)], false, &["berlin", "paris"]),
+        ("en-M3-supertonic", "en", &[("Explain how a refrigerator works, and why the back of it gets warm while the inside stays cold.", 5.0)], true, &["refrigerator", "stays cold"]),
+        ("de-F2-supertonic", "de-DE", &[("Wie wird das Wetter morgen in Hamburg?", 5.0)], true, &["wetter morgen in hamburg"]),
+        ("de-F2-supertonic", "no such language", &[("Wie wird das Wetter morgen in Hamburg?", 5.0)], true, &["wetter morgen in hamburg"]),
+        ("", "en", &[("", 12.0)], true, &[]),
+    ];
+    for (voice, language, parts, ends, want) in cases {
+        let mut pcm = vec![0.0; MIC_RATE as usize / 2];
+        if !voice.is_empty() {
+            let mut tts = Tts::load(env, voice, 1.0, true).unwrap();
+            for (text, quiet) in parts {
+                let mut rs = io::Resampler::new(tts.sample_rate(), MIC_RATE);
+                rs.push(&tts.synth(text).unwrap(), &mut pcm);
+                pcm.extend(std::iter::repeat_n(0.0, (quiet * MIC_RATE as f32) as usize));
+            }
+        } else {
+            pcm.resize((parts[0].1 * MIC_RATE as f32) as usize, 0.0);
+        }
+        let (sound, from) = mpsc::channel();
+        let (tell, told) = mpsc::channel();
+        let ears = afar::Ears { stt: stt.clone(), turn: Some(turn.clone()), env: env.clone(), pause: 24_000, longest: 60 * 16_000, nobody: 8 * 16_000 };
+        ears.start(&models::vad_path(), Afar { language: language.into(), ends, patient: false }, from, Box::new(move |h| drop(tell.send(h))));
+        let began = Instant::now();
+        // As fast as it's said, a tenth of a second at a time.
+        let mut news = Vec::new();
+        let mut all = None;
+        for some in pcm.chunks(1600) {
+            let _ = sound.send(Piece::Sound(some.to_vec()));
+            std::thread::sleep(Duration::from_millis(100));
+            while let Ok(h) = told.try_recv() {
+                news.push(format!("{:.1}s {h:?}", began.elapsed().as_secs_f32()));
+                if let HeardAfar::Said(text) = h {
+                    all = Some(text);
+                }
+            }
+            if all.is_some() {
+                break;
+            }
+        }
+        assert!(ends || all.is_none(), "it ended by itself");
+        let _ = sound.send(Piece::End);
+        while all.is_none() {
+            let h = told.recv_timeout(Duration::from_secs(30)).expect("no end to it");
+            news.push(format!("{:.1}s {h:?}", began.elapsed().as_secs_f32()));
+            if let HeardAfar::Said(text) = h {
+                all = Some(text);
+            }
+        }
+        println!("{voice} ({language}), {:.1}s of sound:", pcm.len() as f32 / 16000.0);
+        news.iter().for_each(|n| println!("    {n}"));
+        let all = all.unwrap().to_lowercase();
+        assert!(want.iter().all(|w| all.contains(w)), "{all:?}");
+        assert!(!want.is_empty() || all.is_empty(), "{all:?}");
+    }
+}

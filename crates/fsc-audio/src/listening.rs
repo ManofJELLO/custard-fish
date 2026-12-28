@@ -106,11 +106,15 @@ impl Listening {
 
 impl Ahead {
     pub(crate) fn start(stt: &Arc<Stt>, pcm: &[f32], of: (usize, usize)) -> Option<Self> {
+        Self::start_in(stt, &stt.language(), pcm, of)
+    }
+
+    pub(crate) fn start_in(stt: &Arc<Stt>, language: &str, pcm: &[f32], of: (usize, usize)) -> Option<Self> {
         let wanted = Wanted::default();
-        let (stt, stop, audio) = (stt.clone(), wanted.stop(), pcm[of.0..of.1].to_vec());
+        let (stt, stop, audio, language) = (stt.clone(), wanted.stop(), pcm[of.0..of.1].to_vec(), language.to_string());
         let run = move || {
             let t = Instant::now();
-            let heard = stt.hear(Listen::Said, &audio, &stop);
+            let heard = stt.hear_in(&language, &audio, &stop);
             (heard, t.elapsed())
         };
         // Without the thread, it's transcribed at the end as ever.

@@ -6,6 +6,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
@@ -94,6 +95,24 @@ class Microphone(private val file: File?, private val headset: Headset?, private
             }
         }
         return from
+    }
+
+    /** The same, to `into`, a tenth of a second at a time; `end` once it's closed and all of it has gone. */
+    fun pour(into: (ByteArray) -> Unit, end: () -> Unit) {
+        poured += 1
+        val mine = poured
+        thread(name = "microphone to computer") {
+            val some = ByteArrayOutputStream()
+            while (poured == mine) {
+                val more = sound.take()
+                some.write(more)
+                if (more.isEmpty() || some.size() >= RATE * 2 / 10) {
+                    if (some.size() > 0) into(some.toByteArray())
+                    some.reset()
+                }
+                if (more.isEmpty()) return@thread end()
+            }
+        }
     }
 
     fun close() {

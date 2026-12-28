@@ -1,18 +1,20 @@
 //! The user's phones, for the controller: what they ask comes in as
 //! `AppEvent::Phone`, and each question carries its own way back
 //! (`Question`). The connection is `fsc_phone::computer`'s; here is what
-//! fscd adds: the voices it lends, made into sound on a thread of its own.
+//! fscd adds: the voices it lends, made into sound on a thread of its own,
+//! and its hearing, for a phone that can't.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use fsc_audio::{Afar, AudioHandle, HeardAfar, Piece};
 use fsc_core::permission::{AskKind, PermissionAsk};
-use fsc_phone::computer::{Computer, Heard, Host, Id, Phone, Said};
+use fsc_phone::computer::{Computer, Heard, Host, Id, Phone, PhoneId, Said};
 use fsc_phone::message::Voice;
-use fsc_phone::sound::Packer;
+use fsc_phone::sound::{Packer, Spoken};
 
 use crate::AppEvent;
 use crate::speech_text::SentenceBuffer;
@@ -134,6 +136,17 @@ impl Speech {
 struct Fscd {
     events: async_channel::Sender<AppEvent>,
     speech: Arc<Mutex<Speech>>,
+    audio: AudioHandle,
+    /// The way back, once it's there.
+    computer: OnceLock<Computer>,
+    /// What's being heard, one for each phone.
+    hearing: Mutex<HashMap<PhoneId, Hearing>>,
+}
+
+struct Hearing {
+    id: Id,
+    spoken: Spoken,
+    to: mpsc::Sender<Piece>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -145,8 +158,67 @@ impl Host for Fscd {
         lock(&self.speech).voices()
     }
 
+    /// What's said into a phone is only heard here: it's the phone that asks
+    /// it then, or doesn't.
     fn heard(&self, what: Heard) {
-        let _ = self.events.try_send(AppEvent::Phone(what));
+        match what {
+            Heard::Hear { id, language, ends, patient } => self.hear(id, Afar { language, ends, patient }),
+            Heard::Spoken { id, packets } => {
+                let mut all = lock(&self.hearing);
+                let Some(h) = all.get_mut(&id.phone).filter(|h| h.id == id) else { return };
+                let mut pcm = Vec::new();
+                for p in &packets {
+                    if let Err(e) = h.spoken.unpack(p, &mut pcm) {
+                        eprintln!("fsc: a phone's sound: {e:#}");
+                    }
+                }
+                let _ = h.to.send(Piece::Sound(pcm));
+            }
+            Heard::Over(id) => {
+                if let Some(h) = lock(&self.hearing).get(&id.phone).filter(|h| h.id == id) {
+                    let _ = h.to.send(Piece::End);
+                }
+            }
+            what => {
+                if let Heard::Stop(id) = what {
+                    lock(&self.hearing).retain(|_, h| h.id != id);
+                }
+                let _ = self.events.try_send(AppEvent::Phone(what));
+            }
+        }
+    }
+}
+
+impl Fscd {
+    fn hear(&self, id: Id, how: Afar) {
+        let Some(computer) = self.computer.get().cloned() else { return };
+        let spoken = match Spoken::new() {
+            Ok(s) => s,
+            Err(e) => return computer.done(id, Some(format!("{e:#}"))),
+        };
+        let (to, from) = mpsc::channel();
+        // (Whatever it had said before isn't wanted any more.)
+        lock(&self.hearing).insert(id.phone, Hearing { id, spoken, to });
+        let unheard = Unheard(computer, id);
+        self.audio.hear_afar(how, from, move |h| match h {
+            HeardAfar::SoFar(text) => unheard.0.hearing(id, text),
+            HeardAfar::Quiet => unheard.0.quiet(id),
+            HeardAfar::Said(text) => {
+                unheard.0.said(id, text);
+                unheard.0.done(id, None);
+            }
+            HeardAfar::Failed(why) => unheard.0.done(id, Some(why)),
+        });
+    }
+}
+
+/// Whatever became of it, the phone isn't left waiting. (Told that it's done
+/// a second time, it hears nothing.)
+struct Unheard(Computer, Id);
+
+impl Drop for Unheard {
+    fn drop(&mut self) {
+        self.0.done(self.1, Some("nothing could be heard.".into()));
     }
 }
 
@@ -167,12 +239,13 @@ pub struct Phones {
 
 impl Phones {
     /// Inside a tokio runtime.
-    pub fn start(speech: Speech, events: async_channel::Sender<AppEvent>) -> Result<Arc<Self>> {
+    pub fn start(speech: Speech, audio: AudioHandle, events: async_channel::Sender<AppEvent>) -> Result<Arc<Self>> {
         let file = fsc_core::paths::phones().context("no folder to keep the phones in")?;
         let speech = Arc::new(Mutex::new(speech));
         let today = || crate::log::now("%Y-%m-%d");
-        let host = Arc::new(Fscd { events, speech: speech.clone() });
-        let computer = Computer::start(file, fsc_core::system::computer_name(), today, host)?;
+        let host = Arc::new(Fscd { events, speech: speech.clone(), audio, computer: OnceLock::new(), hearing: Mutex::default() });
+        let computer = Computer::start(file, fsc_core::system::computer_name(), today, host.clone())?;
+        let _ = host.computer.set(computer.clone());
         let (say, todo) = mpsc::channel();
         let (to, how) = (computer.clone(), speech.clone());
         std::thread::Builder::new().name("phone-voice".into()).spawn(move || speak(&todo, &to, &how))?;

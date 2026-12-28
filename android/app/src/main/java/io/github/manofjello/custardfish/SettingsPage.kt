@@ -68,6 +68,15 @@ fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, back: () -> Unit) {
                 Choice("Send when I go quiet", "Off: only when you tap Send.", talk.sendsItself, talk::sendItself)
                 Choice("Keep listening", "After each answer it listens again, until you pause.", talk.keepsGoing, talk::keepGoing)
                 Choice("Read out typed questions' answers", "", talk.saysTyped, talk::sayTyped)
+                Choice(
+                    "Let my computer hear me",
+                    when {
+                        !talk.phoneCan -> "This phone can't hear your language by itself, so your computer does."
+                        !talk.computerCan -> "Your computer needs a newer Custard Fish for this."
+                        else -> "Better with names and in noise. Your voice is sent to it then, and nowhere else."
+                    },
+                    talk.computerHears, talk::letComputerHear, talk.phoneCan && (talk.computerCan || talk.computerHears), lines = 2,
+                )
                 Choice("Listen with my headset", "Off: this phone's microphone, unless you begin with the headset's button.", talk.headset.always, talk.headset::use)
             }
             Card("Looks") {
