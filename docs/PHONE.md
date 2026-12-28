@@ -111,7 +111,8 @@ phone's own hears, so no word is lost.
 ## Which phones, and what they may do
 
 - Nothing listens until **Connect a phone…** is chosen, and then only for as long as there's
-  a code or a phone. The code works once, for ten minutes, and while its window is open.
+  a code or a phone. The code works once, for ten minutes, and while its window is open. While
+  none is out, a stranger is turned away without a word of its being read.
 - A phone is known by its key. `phones.json` has theirs and this computer's own, readable by
   the user only. **Settings ▸ Phone** removes one: what it had asked stops, and its line is cut.
 - It can ask, stop, have a voice say something, and answer the permission questions its own
@@ -124,10 +125,15 @@ phone's own hears, so no word is lost.
 - Anybody can ask a locked phone something, and an agent in a mode such as **Auto** acts
   without a question. So `Ask` says whether the phone was `unlocked`. If it wasn't, or an older
   app doesn't say, the agent is put in its mode that asks first until the next question that
-  needn't be (`Conn::careful`); the **Mode** menu goes on showing the user's. If it can't be,
+  needn't be (`Conn::careful`); the **Mode** menu goes on showing the user's. It has to ask to see
+  the screen even where that's always allowed (`for_locked_phone`), and "/" doesn't begin a command:
+  one of the user's own can allow itself things. If it can't be,
   the question isn't asked. What is always allowed still is, such as reading and web searches,
   and the agents' own folder can be written to. An agent of one's own (`[acp]`) is put in the
   mode it starts in, which may not ask: its owner has to know.
+
+- Other apps can't draw over this one (`setHideOverlayWindows`), so none can hide what "Allow once"
+  is about. The phone's key is left out of backups and of what's copied to a new phone.
 
 ## In the conversation
 

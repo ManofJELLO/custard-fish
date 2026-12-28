@@ -42,6 +42,8 @@ const KEPT_ANSWERS: usize = 8;
 /// than this of an answer.
 const TURNS: usize = 20;
 const LONGEST_ANSWER: usize = 30_000;
+/// Of what's said into a phone, so many packets are heard: ten minutes.
+const LONGEST_SPOKEN: usize = 30_000;
 /// About a second of sound: no line gets too long.
 const PACKETS: usize = 50;
 
@@ -322,7 +324,8 @@ impl Inner {
         // (Nothing in it for the phone.)
         self.given.send_if_modified(|g| {
             if let Some(g) = g.get_mut(&id).filter(|g| g.done.is_none() && from <= g.spoken) {
-                let unpacked = packets.iter().skip(g.spoken - from).map_while(|p| base64::engine::general_purpose::STANDARD.decode(p).ok());
+                let room = LONGEST_SPOKEN.saturating_sub(g.spoken);
+                let unpacked = packets.iter().skip(g.spoken - from).take(room).map_while(|p| base64::engine::general_purpose::STANDARD.decode(p).ok());
                 new = unpacked.collect();
                 g.spoken += new.len();
             }
@@ -541,16 +544,22 @@ async fn serve<T>(
     to: &mut (impl AsyncWrite + Unpin),
     waiting: T,
 ) -> Result<bool> {
-    let hello = tokio::time::timeout(HELLO, message::read(&mut from)).await.context("it said nothing")??;
+    // A stranger, and no code is out: whatever it says, it isn't read.
+    let hello = if inner.knows(phone) || inner.pairing_until().is_some() {
+        tokio::time::timeout(HELLO, message::read(&mut from)).await.context("it said nothing")??
+    } else {
+        None
+    };
     let admitted = match hello {
         Some(FromPhone::Hello { secret, name, language }) if inner.admit(phone, &name, secret.as_deref()) => Some(language),
         _ => None,
     };
-    drop(waiting);
     let Some(language) = admitted.map(|l| l.chars().take(20).collect::<String>()) else {
-        message::write(to, &FromComputer::Refused).await?;
+        // (Still one of the `CALLERS`: it may not take this, either.)
+        tokio::time::timeout(HELLO, message::write(to, &FromComputer::Refused)).await.context("it wouldn't hear that it isn't known")??;
         return Ok(false);
     };
+    drop(waiting);
     let mut changed = inner.changed.subscribe();
     let mut given = inner.given.subscribe();
     message::write(to, &FromComputer::Welcome { name: inner.name.clone(), voices: inner.host.voices(&language), hears: true }).await?;
@@ -928,6 +937,33 @@ mod tests {
         r.computer.stop_pairing();
         assert_eq!(r.call(other, Some(closed.secret_text())).await.1, FromComputer::Refused);
         assert!(r.fscd.took().is_empty() && r.computer.phones().is_empty());
+    }
+
+    /// With no code out, one that isn't known is turned away at once: what it
+    /// says isn't waited for, let alone read.
+    #[tokio::test(start_paused = true)]
+    async fn a_stranger_isnt_heard() {
+        let r = Rig::new("stranger");
+        let (_theirs, mine) = tokio::io::duplex(1000);
+        let (from, mut to) = tokio::io::split(mine);
+        let began = Instant::now();
+        assert!(!serve(&r.computer.0, SecretKey::generate().public(), BufReader::new(from), &mut to, ()).await.unwrap());
+        assert_eq!(began.elapsed(), Duration::ZERO);
+        // Nor does one that won't take the answer keep its place.
+        let (_theirs, mine) = tokio::io::duplex(1);
+        let (from, mut to) = tokio::io::split(mine);
+        assert!(serve(&r.computer.0, SecretKey::generate().public(), BufReader::new(from), &mut to, ()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn nobody_speaks_for_good() {
+        let r = Rig::new("long");
+        let id = Id { phone: r.paired().await.0, number: 1 };
+        assert!(r.computer.0.is_new(id));
+        let some = vec!["AA==".to_string(); LONGEST_SPOKEN - 10];
+        assert_eq!(r.computer.0.new_packets(id, 0, &some).len(), some.len());
+        assert_eq!(r.computer.0.new_packets(id, some.len(), &some).len(), 10);
+        assert!(r.computer.0.new_packets(id, LONGEST_SPOKEN, &some).is_empty());
     }
 
     #[tokio::test]

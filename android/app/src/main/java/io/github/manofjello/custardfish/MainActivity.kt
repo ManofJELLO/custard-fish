@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
         // From the start: one that's opaque at first stays so, and then acrylic
         // shows what was drawn before.
         window.setFormat(PixelFormat.TRANSLUCENT)
+        window.setHideOverlayWindows(true)
         val font = FontFamily(Font("0xProtoNerdFont-Regular.ttf", assets), Font("0xProtoNerdFont-Bold.ttf", assets, FontWeight.Bold))
         setContent {
             val dark = isSystemInDarkTheme()

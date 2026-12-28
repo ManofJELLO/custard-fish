@@ -177,7 +177,9 @@ impl Controller {
     /// For the agent, with a question asked on a phone: the time, and that
     /// its user isn't here.
     pub(super) fn phone_note(&self, question: &str, phone: &Question) -> String {
-        if question.starts_with('/') {
+        // One of the agent's commands. Not from a locked phone: it may be one
+        // of the user's own, which can allow itself things.
+        if question.starts_with('/') && !phone.locked() {
             return String::new();
         }
         let typed = phone.typed();
@@ -368,6 +370,12 @@ impl Controller {
             Some(n) => self.st.asides.iter().find(|a| a.id() == n).and_then(|a| a.w.phone.clone()),
             None => self.st.current.as_ref().and_then(|c| c.phone.clone()),
         }
+    }
+
+    /// Something asked on a locked phone is being answered.
+    pub(super) fn for_locked_phone(&self) -> bool {
+        let beside = self.st.asides.iter().filter(|a| a.runs()).filter_map(|a| a.w.phone.as_ref());
+        self.st.current.iter().filter_map(|c| c.phone.as_ref()).chain(beside).any(Question::locked)
     }
 
     /// Nobody answered on the phone: that's a no, or the agent would wait

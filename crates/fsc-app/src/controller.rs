@@ -2115,8 +2115,9 @@ impl Controller {
                     }
                 }
                 let from = if ask { self.looking() } else { None };
+                // ("Always" isn't for whoever holds a locked phone.)
                 let allowed = !ask
-                    || self.cfg.context.screen_tool == ScreenTool::Always
+                    || self.cfg.context.screen_tool == ScreenTool::Always && !self.for_locked_phone()
                     || self.st.screen_allowed_at.is_some_and(|t| t.elapsed() < Duration::from_secs(60));
                 if allowed {
                     self.st.screen_allowed_at = None;
@@ -4064,7 +4065,7 @@ impl Controller {
     fn on_permission(&mut self, ask: PermissionAsk) {
         // Already answered: Claude was started before that was chosen, and
         // it's only told then.
-        if ask.screen && self.cfg.context.screen_tool == fsc_core::config::ScreenTool::Always {
+        if ask.screen && self.cfg.context.screen_tool == fsc_core::config::ScreenTool::Always && !self.for_locked_phone() {
             if !self.answer_aside(&ask.id, Answer::Once) {
                 self.claude.answer(&ask.id, Answer::Once);
             }

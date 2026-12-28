@@ -1780,6 +1780,26 @@ fn a_locked_phones_question_is_asked_carefully() {
     assert!(agent[0].starts_with("ask ") && !agent[0].contains("carefully"), "{agent:?}");
 }
 
+/// What the user allowed for good, at this computer, isn't for whoever holds
+/// their locked phone; nor are commands of theirs, which can allow themselves things.
+#[test]
+fn a_locked_phone_has_to_ask_for_the_screen() {
+    let (mut r, line) = with_phone(|c| c.context.screen_tool = config::ScreenTool::Always);
+    let mut look = |n, unlocked| {
+        r.phone(Heard::Ask { id: number(n), text: "/look".into(), language: "de-DE".into(), voice: None, early: false, typed: true, unlocked });
+        let told = r.told().0;
+        let (reply, mut seen) = tokio::sync::oneshot::channel();
+        r.with(|c| c.capture_event(crate::Capture::Begin { ask: true, reply }));
+        let seen = seen.try_recv().is_ok();
+        r.agent(done(false));
+        (told[0].contains("from their phone"), seen, line.took())
+    };
+    let (noted, seen, told) = look(1, false);
+    assert!(noted && !seen && told[0].ends_with("Darf ich auf deinen Bildschirm schauen?"), "{told:?}");
+    let (noted, seen, _) = look(2, true);
+    assert!(!noted && seen);
+}
+
 #[test]
 fn what_goes_on_here_isnt_disturbed_by_a_phone() {
     let (mut r, _line) = with_phone(|_| {});

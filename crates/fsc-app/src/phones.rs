@@ -19,6 +19,7 @@ use fsc_phone::sound::{Packer, Spoken};
 
 use crate::AppEvent;
 use fsc_core::speech_text::SentenceBuffer;
+use fsc_core::ui_text;
 
 /// A voice lent to a phone is let go of after this long unused: some take
 /// 400 MB.
@@ -107,6 +108,7 @@ impl Question {
     pub fn permission(&self, ask: &PermissionAsk) {
         // (In others than English the question goes by the kind of thing it is.)
         let question = match self.language().1 {
+            Some(l) if !l.is_english() && ask.tool == "Screen" => ui_text::tr_in(l.code, "May I look at your screen?").into(),
             Some(l) if !l.is_english() => l.question(ask.kind, &ask.tool),
             _ => format!("May I {}?", ask.action.trim_end_matches(['.', '?'])),
         };
