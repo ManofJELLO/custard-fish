@@ -172,6 +172,8 @@ enum Cmd {
     /// While on, the mic stays open between utterances (headset stays in
     /// its two-way profile), like a phone call.
     Conversation(bool),
+    /// It was the wake phrase that began it, or what's listened for now.
+    Woken,
     /// End the utterance now (push-to-talk released) and transcribe it.
     Finish,
     /// Abandon the utterance.
@@ -266,6 +268,11 @@ impl AudioHandle {
     /// `Transcript`. `finish` ends it.
     pub fn dictate(&self) {
         let _ = self.tx.send(Cmd::Listen { follow_up: false, dictate: true, working: false });
+    }
+    /// The wake phrase was heard and taken: after `set_conversation`, and
+    /// after `listen` if there was nothing but the phrase.
+    pub fn woken(&self) {
+        let _ = self.tx.send(Cmd::Woken);
     }
     pub fn set_conversation(&self, on: bool) {
         let _ = self.tx.send(Cmd::Conversation(on));
@@ -506,7 +513,7 @@ struct Engine<F> {
     live: LiveModel,
     /// The user's voice, once learned.
     known: Option<Arc<speaker::Known>>,
-    /// Or someone else, who began this conversation.
+    /// Whether this conversation is theirs, or someone else's.
     caller: Caller,
     learning: Option<Learning>,
     speaking: Option<Speaking>,
@@ -982,6 +989,15 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                     self.idle_player();
                 }
             }
+            Cmd::Woken => {
+                if !self.conversation {
+                    self.caller = Caller::default();
+                }
+                self.caller.woke();
+                if let Some(l) = self.listening.as_mut() {
+                    l.pressed = false;
+                }
+            }
             Cmd::Listen { follow_up, dictate, working } => {
                 if follow_up && let Some(l) = self.listening.as_mut() {
                     // Already: only how long it waits changes.
@@ -1012,7 +1028,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                     // The talk key, while it waits for a follow-up: whoever
                     // pressed it is who to listen to, however quiet.
                     l.gate.open();
-                    l.anyone = true;
+                    (l.anyone, l.pressed) = (true, true);
                     // Not for long, though: a reply waits for it.
                     (l.working, l.follow_up) = (false, false);
                     l.live = l.live.map(|_| Instant::now());
@@ -1419,7 +1435,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
 
     fn hear_out(&mut self, l: Listening) {
         let ours = l.speech_start.and_then(|s| l.over_ours(s)).map(|(ours, until)| (ours.to_string(), until));
-        let Listening { mic, mut pcm, speech_start, last_speech, follow_up, gate, ahead, dictate, working, unsure, .. } = l;
+        let Listening { mic, mut pcm, speech_start, last_speech, follow_up, pressed, gate, ahead, dictate, working, unsure, .. } = l;
         pcm.extend(mic.drain());
         if dictate {
             // Nothing to answer: the mic goes back to the wake phrase.
@@ -1464,8 +1480,9 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                     eprintln!("fsc: begun in the pause, so that held it up for {:.2}s", w.as_secs_f32());
                 }
                 // Asked with the talk key: by the user? Found out while the
-                // agent answers, so nothing waits for it.
-                if !follow_up && !dictate && !text.trim().is_empty() && let Some(known) = self.known.clone() {
+                // agent answers, so nothing waits for it. If that was too
+                // short to tell, what's said next may.
+                if !dictate && !text.trim().is_empty() && (pressed || self.caller.unsure()) && let Some(known) = self.known.clone() {
                     if !self.conversation {
                         self.caller = Caller::default();
                     }
@@ -1574,6 +1591,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             gate: Gate::new(self.cfg.ignore_quieter_by, if follow_up { self.user } else { near::Voice::default() }),
             working: false,
             anyone: !follow_up,
+            pressed: !follow_up && !dictate,
             going_on: 0,
             pause: 0,
             told_quiet: false,
@@ -1831,9 +1849,6 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             return false;
         }
         eprintln!("fsc: wake phrase heard: {heard:?}");
-        if !self.conversation {
-            self.caller = Caller::default();
-        }
         let language = self.stt.as_ref().map(|s| s.language()).unwrap_or_default();
         let rest = turn_words::without_thinking(&rest, &language);
         (self.emit)(AudioEvent::Wake { command: (!rest.is_empty()).then_some(rest) });

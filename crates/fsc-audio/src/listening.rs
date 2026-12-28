@@ -21,6 +21,8 @@ pub(crate) struct Listening {
     /// Anyone's voice counts: the user asked to be heard (the talk key),
     /// rather than it listening for a follow-up by itself.
     pub(crate) anyone: bool,
+    /// With the talk key, not the wake phrase.
+    pub(crate) pressed: bool,
     /// Chunks since the speech being heard now began, if it has.
     pub(crate) going_on: usize,
     /// Chunks since there was any.
@@ -45,40 +47,61 @@ pub(crate) struct Listening {
     pub(crate) unsure: Option<Vec<String>>,
 }
 
-/// Whether someone else than the user began this conversation. The talk key
-/// works for anyone, so then anyone's voice goes on with it too: with only
-/// the first question taken, most of a guest's others were ignored
-/// (2026-12-27).
+/// Whose conversation this is. The talk key works for anyone, so if it was
+/// someone else's question, anyone's voice goes on with it too: with only
+/// that one taken, most of a guest's others were ignored (2026-12-27).
 #[derive(Default)]
 pub(crate) struct Caller {
-    /// How like the user's voice the talk key's question was, on its way.
-    asked: Option<Later<Option<f32>>>,
+    /// How like the user's voice the talk key's questions were, on their way.
+    asked: Vec<Later<Option<f32>>>,
+    /// The user woke it, or was heard.
+    user: bool,
+    /// Someone else was. It stays so if the user speaks as well.
     guest: bool,
+    /// What was heard was too short to tell.
+    unsure: bool,
 }
 
 impl Caller {
-    /// The talk key's question, being compared with the user's voice.
+    /// A question being compared with the user's voice.
     pub(crate) fn asks(&mut self, like: Later<Option<f32>>) {
-        self.guest(); // the one before it, if that's in
-        self.asked = Some(like);
+        self.asked.push(like);
     }
 
-    /// Anyone's voice goes: it was a guest's, or too short to tell, or that
-    /// isn't known yet. It stays so if the user speaks as well.
+    /// The user woke it.
+    pub(crate) fn woke(&mut self) {
+        self.user = true;
+    }
+
+    /// Anyone's voice goes: a guest asked, or nobody knows yet who did.
     pub(crate) fn guest(&mut self) -> bool {
-        let Some(like) = self.asked.as_mut().map(Later::try_recv) else { return self.guest };
-        let like = match like {
-            Err(mpsc::TryRecvError::Empty) => return true,
-            Err(mpsc::TryRecvError::Disconnected) => None,
-            Ok(like) => like,
-        };
-        self.asked = None;
-        if like.is_none_or(|v| v < speaker::SAME) && !self.guest {
-            self.guest = true;
-            let how = like.map_or("too short to tell whose voice".into(), |v| format!("not the user's voice, {v:.2} like theirs"));
-            eprintln!("fsc: asked with the talk key ({how}): anyone's voice goes until this conversation ends");
-        }
-        self.guest
+        self.settle();
+        self.guest || (!self.user && (self.unsure || !self.asked.is_empty()))
+    }
+
+    /// The next thing said may tell whose it is.
+    pub(crate) fn unsure(&mut self) -> bool {
+        self.settle();
+        self.unsure && !self.user && !self.guest
+    }
+
+    fn settle(&mut self) {
+        let mut asked = std::mem::take(&mut self.asked);
+        asked.retain_mut(|like| {
+            match like.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Ok(Some(v)) if v >= speaker::SAME => self.user = true,
+                Ok(Some(v)) => {
+                    if !self.guest {
+                        eprintln!("fsc: that wasn't the user's voice ({v:.2} like theirs), but the talk key was used: anyone's goes until this conversation ends");
+                    }
+                    self.guest = true;
+                }
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.unsure = true,
+            }
+            false
+        });
+        self.asked = asked;
     }
 }
 

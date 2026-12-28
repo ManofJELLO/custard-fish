@@ -1934,19 +1934,34 @@ fn a_question_is_transcribed_once() {
 
 #[test]
 fn who_began_it_goes_on_with_it() {
-    let by = |likes: &[Option<f32>]| {
+    let by = |woken: bool, likes: &[Option<f32>]| {
         let mut c = Caller::default();
-        for like in likes {
-            c.asks(Later::ready(*like));
+        if woken {
+            c.woke();
         }
+        likes.iter().for_each(|like| c.asks(Later::ready(*like)));
         c.guest()
     };
-    // Begun with the wake phrase, or by the user: only they go on with it.
-    assert!(!by(&[]) && !by(&[Some(0.6)]));
-    // By someone else, or too briefly to tell.
-    assert!(by(&[Some(0.1)]) && by(&[None]));
+    // Begun by the user: only they go on with it, however short what they
+    // then say with the talk key.
+    assert!(!by(false, &[]) && !by(false, &[Some(0.6)]) && !by(false, &[Some(0.6), None]) && !by(true, &[None]));
+    // By someone else, or too briefly to tell, until the user is heard.
+    assert!(by(false, &[Some(0.1)]) && by(false, &[None]) && !by(false, &[None, Some(0.6)]));
     // A guest who joins in with the talk key, and the user speaking after one.
-    assert!(by(&[Some(0.6), Some(0.1)]) && by(&[Some(0.1), Some(0.6)]));
+    assert!(by(false, &[Some(0.6), Some(0.1)]) && by(true, &[Some(0.1)]) && by(false, &[Some(0.1), Some(0.6)]));
+
+    // A second question while the first is still being compared.
+    let (tell, slow) = mpsc::channel();
+    let mut c = Caller::default();
+    c.asks(Later::spawn("test", move || slow.recv().unwrap()).unwrap());
+    c.asks(Later::ready(Some(0.6)));
+    assert!(!c.guest(), "the user was heard");
+    tell.send(Some(0.1)).unwrap();
+    let t = Instant::now();
+    while !c.guest() {
+        assert!(t.elapsed() < Duration::from_secs(5), "the guest was forgotten");
+        std::thread::yield_now();
+    }
 
     let mut e = Engine::new(VoiceConfig::default(), |_| {});
     e.conversation = true;
@@ -1958,6 +1973,17 @@ fn who_began_it_goes_on_with_it() {
     e.caller.asks(Later::ready(Some(0.1)));
     e.command(Cmd::Conversation(true));
     assert!(!e.caller.guest());
+
+    // What's listened for after the phrase alone wasn't asked with the talk
+    // key; a press while it waits for a follow-up is.
+    e.begin_listening(Mic::heard(&[]), false, Vec::new(), true, false);
+    assert!(e.listening.as_ref().unwrap().pressed);
+    e.command(Cmd::Woken);
+    assert!(!e.listening.as_ref().unwrap().pressed);
+    e.begin_listening(Mic::heard(&[]), true, Vec::new(), true, false);
+    assert!(!e.listening.as_ref().unwrap().pressed);
+    e.command(Cmd::Listen { follow_up: false, dictate: false, working: false });
+    assert!(e.listening.as_ref().unwrap().pressed);
 }
 
 /// Someone else than the user asks with the talk key, and goes on. Needs
