@@ -135,7 +135,7 @@ enum Cmd {
     },
     /// List the language's voices, or speak with another (downloaded if need be; saved)
     Voice {
-        /// A name from the list (de_DE-thorsten-medium); `default` for the language's usual one
+        /// A name from the list (en-F1-supertonic); `default` for the language's usual one
         name: Option<String>,
     },
     /// Say how fast it talks, or change it (saved in config.toml)
@@ -236,7 +236,7 @@ enum Cmd {
         #[arg(last = true)]
         command: Vec<String>,
     },
-    /// Download any missing speech models (whisper, silero VAD, piper voice)
+    /// Download any missing speech models (whisper, silero VAD, the voices)
     FetchModels {
         /// Print the default models' URLs instead (for the release check)
         #[arg(long, hide = true)]

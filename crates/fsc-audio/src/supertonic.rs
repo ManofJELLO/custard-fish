@@ -1,14 +1,16 @@
 //! Supertonic 3 (Supertone; the model OpenRAIL-M), a voice that reads letters:
-//! no espeak-ng, and the same ten voices in every language it speaks. Its
-//! makers stopped working on it in 2026, so this is FSC's own way of running
-//! it, and only the model comes from them.
+//! no list of how words are said, and the same ten voices in every language
+//! it speaks. Its makers stopped working on it in 2026, so this is FSC's own
+//! way of running it, and only the model comes from them.
 //!
 //! text --its number for each letter--> ids --four models--> PCM
 //!
 //! The first model says how long the text takes to say, the second turns it
 //! into what the third goes by. That one starts from noise and makes it more
-//! like speech with each step, and the last turns the result into sound.
+//! like speech with each step (`shortcut.rs`), and the last turns the result
+//! into sound.
 
+use crate::shortcut::Shortcut;
 use anyhow::{Context, Result};
 use fsc_core::models;
 use ort::session::{RunOptions, Session};
@@ -22,23 +24,15 @@ pub const SAMPLE_RATE: u32 = 44_100;
 /// many numbers.
 const COLUMN: usize = 3072;
 const CHANNELS: usize = 144;
-/// Steps from noise to speech: as its makers have it, and for when there's no
-/// time for that. No fewer: whisper heard 1.5% of the letters wrong with 8,
-/// 1.6% with 5 and 38% with 3 (`supertonic_round_trip`, 2026-12-26).
-const STEPS: usize = 8;
 /// More than any part of a text takes, even said slowly.
 const LONGEST_SECS: f32 = 120.0;
-const FEWER_STEPS: usize = 5;
-/// The work of all the steps, for each bit of the work of the fewer: the rest
-/// of it takes about as long as one step.
-pub const ALL_STEPS_TAKE: f32 = (STEPS + 1) as f32 / (FEWER_STEPS + 1) as f32;
 /// How much faster than it was taught to its makers have it talk.
 const USUAL_SPEED: f32 = 1.05;
-/// It's quieter than Piper's voices by about this.
+/// It's quieter than FSC used to speak by about this.
 const GAIN: f32 = 2.2;
 /// It was taught on no more than this at once. Korean says more with each.
 const LONGEST: usize = 300;
-const LONGEST_KOREAN: usize = 120;
+const LONGEST_DENSE: usize = 120;
 
 /// How a voice sounds, and how it takes its time.
 #[derive(Deserialize)]
@@ -60,6 +54,28 @@ impl Numbers {
     }
 }
 
+/// FSC's own voices (`fsc_core::voices::OWN`), as in a voice's file but
+/// packed: its sound's numbers, then its timing's, each a little-endian f32.
+fn own(style: &str) -> Option<&'static [u8]> {
+    Some(match style {
+        "BritishWoman" => include_bytes!("../voices/BritishWoman.f32"),
+        "BritishMan" => include_bytes!("../voices/BritishMan.f32"),
+        "NewYorkWoman" => include_bytes!("../voices/NewYorkWoman.f32"),
+        "NewYorkMan" => include_bytes!("../voices/NewYorkMan.f32"),
+        _ => return None,
+    })
+}
+
+const SOUND_DIMS: [usize; 3] = [1, 50, 256];
+const TIMING_DIMS: [usize; 3] = [1, 8, 16];
+
+/// A packed voice's sound and timing.
+fn unpacked(voice: &[u8]) -> (Vec<f32>, Vec<f32>) {
+    let mut sound: Vec<f32> = voice.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let timing = sound.split_off(SOUND_DIMS.iter().product());
+    (sound, timing)
+}
+
 /// What does the two big models' work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum On {
@@ -73,8 +89,25 @@ struct Big {
     sound: Session,
 }
 
-/// Loads a model, for the CPU or the graphics.
-pub type Loader = Box<dyn Fn(&Path, On) -> Result<Session> + Send>;
+/// Loads a model, for the CPU or the graphics, with what it was taught.
+pub type Loader = Box<dyn Fn(&Path, On, Option<&Shortcut>) -> Result<Session> + Send>;
+
+/// What the model that takes the steps was taught, and where each begins.
+/// `None`: the makers' own 8, to compare with.
+fn taught() -> Result<(Option<Shortcut<'static>>, Vec<f32>)> {
+    #[cfg(test)]
+    if let Ok(file) = std::env::var("FSC_TEST_SHORTCUT") {
+        if file == "none" {
+            return Ok((None, (0..=8).map(|step| step as f32 / 8.0).collect()));
+        }
+        let shortcut = Shortcut::read(std::fs::read(file)?.leak())?;
+        let at = shortcut.at.clone();
+        return Ok((Some(shortcut), at));
+    }
+    let shortcut = Shortcut::read(include_bytes!("../voices/shortcut.bin"))?;
+    let at = shortcut.at.clone();
+    Ok((Some(shortcut), at))
+}
 
 pub struct Supertonic {
     duration: Session,
@@ -83,6 +116,9 @@ pub struct Supertonic {
     big: Option<Big>,
     pub on: On,
     session: Loader,
+    shortcut: Option<Shortcut<'static>>,
+    /// Where each step from noise (0) to speech (1) begins, and the last ends.
+    steps: Vec<f32>,
     pub options: RunOptions,
     /// Its number for each letter, by the letter's own; -1 for none.
     letters: Vec<i64>,
@@ -91,9 +127,9 @@ pub struct Supertonic {
     pub lang: &'static str,
 }
 
-fn big(session: &Loader, on: On) -> Result<Big> {
-    let load = |file| session(&models::supertonic_path(file), on);
-    Ok(Big { steps_on: load("vector_estimator.onnx")?, sound: load("vocoder.onnx")? })
+fn big(session: &Loader, on: On, shortcut: Option<&Shortcut>) -> Result<Big> {
+    let load = |file, shortcut| session(&models::supertonic_path(file), on, shortcut);
+    Ok(Big { steps_on: load("vector_estimator.onnx", shortcut)?, sound: load("vocoder.onnx", None)? })
 }
 
 impl Supertonic {
@@ -102,18 +138,30 @@ impl Supertonic {
             let path = models::supertonic_path(f);
             std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
         };
-        let style: Style = serde_json::from_str(&read(&format!("{style}.json"))?)?;
+        let (manner, timing) = match own(style) {
+            Some(voice) => {
+                let (sound, timing) = unpacked(voice);
+                (Tensor::from_array((SOUND_DIMS, sound))?, Tensor::from_array((TIMING_DIMS, timing))?)
+            }
+            None => {
+                let style: Style = serde_json::from_str(&read(&format!("{style}.json"))?)?;
+                (style.style_ttl.tensor()?, style.style_dp.tensor()?)
+            }
+        };
+        let (shortcut, steps) = taught()?;
         Ok(Self {
             // Next to no work: quickest where the text is.
-            duration: session(&models::supertonic_path("duration_predictor.onnx"), On::Cpu)?,
-            text: session(&models::supertonic_path("text_encoder.onnx"), On::Cpu)?,
-            big: Some(big(&session, on)?),
+            duration: session(&models::supertonic_path("duration_predictor.onnx"), On::Cpu, None)?,
+            text: session(&models::supertonic_path("text_encoder.onnx"), On::Cpu, None)?,
+            big: Some(big(&session, on, shortcut.as_ref())?),
             on,
             session,
+            shortcut,
+            steps,
             options,
             letters: serde_json::from_str(&read("unicode_indexer.json")?)?,
-            manner: style.style_ttl.tensor()?,
-            timing: style.style_dp.tensor()?,
+            manner,
+            timing,
             lang,
         })
     }
@@ -123,19 +171,18 @@ impl Supertonic {
         // Those in use go first, for their memory.
         self.big = None;
         self.on = on;
-        self.big = Some(big(&self.session, on)?);
+        self.big = Some(big(&self.session, on, self.shortcut.as_ref())?);
         Ok(())
     }
 
-    /// `text` as mono f32 at `SAMPLE_RATE`, `rate` times as fast as usual, in
-    /// fewer steps if there's a `hurry`. Nothing when there's nothing to say
-    /// in it.
-    pub fn say(&mut self, text: &str, rate: f32, hurry: bool) -> Result<Vec<f32>> {
+    /// `text` as mono f32 at `SAMPLE_RATE`, `rate` times as fast as usual.
+    /// Nothing when there's nothing to say in it.
+    pub fn say(&mut self, text: &str, rate: f32) -> Result<Vec<f32>> {
         let text = readable(text, self.lang);
-        self.say_readable(&text, rate, if hurry { FEWER_STEPS } else { STEPS })
+        self.say_readable(&text, rate)
     }
 
-    fn say_readable(&mut self, text: &str, rate: f32, steps: usize) -> Result<Vec<f32>> {
+    fn say_readable(&mut self, text: &str, rate: f32) -> Result<Vec<f32>> {
         if !text.chars().any(char::is_alphanumeric) {
             return Ok(Vec::new());
         }
@@ -152,8 +199,8 @@ impl Supertonic {
         // a very long number: in halves, then.
         if secs > LONGEST_SECS && text.chars().count() > 1 {
             let (first, second) = halves(text);
-            let mut pcm = self.say_readable(first, rate, steps)?;
-            pcm.extend(self.say_readable(second, rate, steps)?);
+            let mut pcm = self.say_readable(first, rate)?;
+            pcm.extend(self.say_readable(second, rate)?);
             return Ok(pcm);
         }
         if !(secs > 0.0 && secs <= LONGEST_SECS) {
@@ -167,7 +214,7 @@ impl Supertonic {
             let (shape, data) = out[0].try_extract_tensor::<f32>()?;
             Tensor::from_array((shape.to_vec(), data.to_vec()))?
         };
-        let part = Part { ids_mask, words, columns, start: noise(text, CHANNELS * columns), steps };
+        let part = Part { ids_mask, words, columns, start: noise(text, CHANNELS * columns) };
         let pcm = match self.make(&part) {
             // The graphics can go at any time: a driver that restarts, a
             // laptop that wakes up, a game that takes all of its memory.
@@ -186,13 +233,14 @@ impl Supertonic {
     fn make(&mut self, part: &Part) -> Result<Vec<f32>> {
         let big = match &mut self.big {
             Some(big) => big,
-            none => none.insert(big(&self.session, self.on)?),
+            none => none.insert(big(&self.session, self.on, self.shortcut.as_ref())?),
         };
         let shape = [1usize, CHANNELS, part.columns];
         let mask = Tensor::from_array(([1usize, 1, part.columns], vec![1f32; part.columns]))?;
-        let total = Tensor::from_array(([1usize], vec![part.steps as f32]))?;
         let mut speech = part.start.clone();
-        for step in 0..part.steps {
+        for (from, to) in self.steps.iter().zip(&self.steps[1..]) {
+            // It takes a step of 1 / total, from current / total.
+            let total = 1.0 / (to - from);
             let out = big.steps_on.run_with_options(
                 ort::inputs![
                     "noisy_latent" => Tensor::from_array((shape, speech))?,
@@ -200,8 +248,8 @@ impl Supertonic {
                     "style_ttl" => &self.manner,
                     "latent_mask" => &mask,
                     "text_mask" => &part.ids_mask,
-                    "current_step" => Tensor::from_array(([1usize], vec![step as f32]))?,
-                    "total_step" => &total,
+                    "current_step" => Tensor::from_array(([1usize], vec![from * total]))?,
+                    "total_step" => Tensor::from_array(([1usize], vec![total]))?,
                 ],
                 &self.options,
             )?;
@@ -219,7 +267,6 @@ struct Part {
     /// How long the speech is to be.
     columns: usize,
     start: Vec<f32>,
-    steps: usize,
 }
 
 /// `text` in two, at a space near the middle if there's one.
@@ -284,6 +331,7 @@ fn readable(text: &str, lang: &str) -> String {
             '–' | '—' | '‑' | '−' => out.push('-'),
             '“' | '”' | '„' => out.push('"'),
             '‘' | '’' | '´' | '`' => out.push('\''),
+            '؛' => out.push(';'),
             '_' | '[' | ']' | '|' | '/' | '⁄' | '#' | '→' | '←' | '\\' => out.push(' '),
             '@' if lang == "en" => out.push_str(" at "),
             c if c.is_whitespace() => out.push(' '),
@@ -294,7 +342,7 @@ fn readable(text: &str, lang: &str) -> String {
     for mark in [",", ".", "!", "?", ";", ":"] {
         out = out.replace(&format!(" {mark}"), mark);
     }
-    if !out.ends_with(|c: char| ".!?;:,'\")}»。」』".contains(c)) {
+    if !out.ends_with(|c: char| ".!?;:,'\")}»。」』؟،".contains(c)) {
         out.push('.');
     }
     out
@@ -356,14 +404,17 @@ fn decimals(fraction: char) -> Option<&'static str> {
 
 /// `text` a sentence at a time, none longer than it can say at once.
 pub fn sentences(text: &str, lang: &str) -> Vec<String> {
-    let longest = if lang == "ko" { LONGEST_KOREAN } else { LONGEST };
+    let longest = if matches!(lang, "ko" | "ja") { LONGEST_DENSE } else { LONGEST };
     let mut out = Vec::new();
     for line in text.lines() {
         let line = if lang == "en" { &crate::numbers::in_words(line) } else { line };
         let mut start = 0;
         for (i, c) in line.char_indices() {
             let end = i + c.len_utf8();
-            if !matches!(c, '.' | '?' | '!' | '…' | '।') || !line[end..].starts_with(char::is_whitespace) {
+            let spaced = matches!(c, '.' | '!' | '…' | '।') || fsc_core::lang::asks(c, lang);
+            // Chinese and Japanese leave no space after a sentence.
+            let close = matches!(c, '。' | '！' | '？') && !line[end..].starts_with(['。', '！', '？', '」', '』', '）']);
+            if !(close || spaced && line[end..].starts_with(char::is_whitespace)) {
                 continue;
             }
             let (so_far, before) = (line[start..end].trim(), &line[start..i]);
@@ -384,7 +435,9 @@ pub fn sentences(text: &str, lang: &str) -> Vec<String> {
 fn split_long(mut text: &str, longest: usize, out: &mut Vec<String>) {
     while let Some((most, _)) = text.char_indices().nth(longest) {
         let head = &text[..most];
-        let at = head.rfind([',', ';', ':']).map(|i| i + 1).filter(|i| *i >= most / 3 && text[*i..].starts_with(' '));
+        let at = head.rfind([',', ';', ':', '،']).map(|i| i + 1).filter(|i| *i >= most / 3);
+        let at = at.map(|i| text.ceil_char_boundary(i)).filter(|i| text[*i..].starts_with(' '));
+        let at = at.or_else(|| head.rfind('、').map(|i| i + '、'.len_utf8()).filter(|i| *i >= most / 3));
         let at = at.or_else(|| head.rfind(' ')).filter(|i| *i > 0).unwrap_or(most);
         out.push(text[..at].trim().to_string());
         text = text[at..].trim();
@@ -397,6 +450,21 @@ fn split_long(mut text: &str, longest: usize, out: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_voices_are_whole() {
+        for v in fsc_core::voices::OWN {
+            let (_, style) = fsc_core::voices::parts(v.key).unwrap();
+            let (sound, timing) = unpacked(own(style).unwrap_or_else(|| panic!("{style} isn't built in")));
+            assert_eq!((sound.len(), timing.len()), (50 * 256, 8 * 16), "{style}");
+            // As in Supertonic's own voices, every row's length is 1.
+            for row in sound.chunks(256).chain(timing.chunks(16)) {
+                let length = row.iter().map(|x| x * x).sum::<f32>().sqrt();
+                assert!((length - 1.0).abs() < 1e-3, "{style}: {length}");
+            }
+        }
+        assert!(own("F1").is_none());
+    }
 
     #[test]
     fn text_is_made_readable() {
@@ -424,6 +492,11 @@ mod tests {
         assert_eq!(all("The vitamin you need is C. It is in oranges.").len(), 2);
         assert_eq!(all("Does the U.S. ever start one? It meets at 9 a.m. on Friday.").len(), 2);
         assert_eq!(sentences("Das Treffen ist am 14. März um 15:30 Uhr.", "de").len(), 1);
+        // No space after a sentence, nor any before its quote ends.
+        let ja = sentences("明日の東京は朝から晴れるでしょう。彼は「ありがとうございました。」と言って帰りました。", "ja");
+        assert_eq!(ja, ["明日の東京は朝から晴れるでしょう。", "彼は「ありがとうございました。」と言って帰りました。"]);
+        assert_eq!(sentences("كيف سيكون الطقس غدا؟ سيكون مشمسا.", "ar").len(), 2);
+        assert_eq!(sentences("Τι καιρό θα κάνει αύριο; Θα έχει ήλιο.", "el").len(), 2);
         assert_eq!(all("Version 3.5 is out now"), ["Version three point five is out now"]);
         assert_eq!(all("one line\nand another\n\n"), ["one line", "and another"]);
         assert!(all(" ").is_empty());
@@ -436,6 +509,8 @@ mod tests {
         assert!(parts.iter().all(|p| p.chars().count() <= LONGEST), "{parts:?}");
         assert!(parts[0].ends_with(','));
         assert_eq!(parts.join(" "), text);
+        let parts = sentences(&format!("{}、{}", "あ".repeat(80), "い".repeat(90)), "ja");
+        assert_eq!(parts.iter().map(|p| p.chars().count()).collect::<Vec<_>>(), [81, 90]);
         // Nowhere to cut, and letters longer than a byte.
         let parts = sentences(&"é".repeat(700), "en");
         assert_eq!(parts.iter().map(|p| p.chars().count()).collect::<Vec<_>>(), [300, 300, 100]);

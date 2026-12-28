@@ -4,7 +4,7 @@
 #   packaging/macos/build-app.sh <version> <out dir>
 #
 # Needs (as the CI macOS job has them): `cargo build --release` done,
-# Qt's bin on PATH (macdeployqt), and Homebrew's espeak-ng and librsvg.
+# Qt's bin on PATH (macdeployqt), and Homebrew's librsvg.
 set -euo pipefail
 
 version="$1"
@@ -36,10 +36,7 @@ done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 rm -rf "$iconset"
 
-# espeak-ng's phoneme data, which the voices need (fsc-audio looks in
-# Resources first).
-cp -R "$(brew --prefix espeak-ng)/share/espeak-ng-data" "$app/Contents/Resources/"
-# The licence, and the parts' licences (espeak-ng's GPL asks for them).
+# The licence, and the parts' licences.
 cp "$root/LICENSE" "$root/THIRD-PARTY.md" "$app/Contents/Resources/"
 
 # Qt's frameworks and the QML modules the popup and menu bar import.

@@ -58,12 +58,11 @@ shlibs=$(cd "$work" && dpkg-shlibdeps -O "${own[@]}" "${linked[@]}" | sed -n 's/
 rm -r "$work/debian"
 
 # What Qt loads at run time rather than linking: the Wayland platform plugin,
-# the QML modules the popup and tray import (qml/*.qml), layer-shell-qt's for
-# the popup on Hyprland, Sway, niri, KDE and COSMIC, and espeak-ng's phoneme
-# data for the voices.
+# the QML modules the popup and tray import (qml/*.qml), and layer-shell-qt's
+# for the popup on Hyprland, Sway, niri, KDE and COSMIC.
 runtime="qt6-wayland, qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-controls,
  qml6-module-qtquick-layouts, qml6-module-qtquick-effects, qml6-module-qt-labs-platform,
- qml6-module-org-kde-layershell, espeak-ng-data"
+ qml6-module-org-kde-layershell"
 
 mkdir -p "$stage/DEBIAN"
 cat > "$stage/DEBIAN/control" <<EOF

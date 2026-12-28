@@ -191,10 +191,10 @@ pub fn parse_answer(text: &str, lang: &Language) -> Option<Answer> {
     );
     // A question isn't a yes, but it can be a no ("Nie?", as whisper
     // sometimes hears a flat "nie").
-    let asked = text.contains(['?', '¿', '？']);
+    let asked = text.contains(|c| c == '¿' || crate::lang::asks(c, lang.code));
     let words = words_of(text);
-    // Chinese counts each character, so it may run longer.
-    let max_words = if text.chars().any(crate::lang::is_han) { 16 } else { 8 };
+    // Chinese and Japanese count each character, so they may run longer.
+    let max_words = if text.chars().any(crate::lang::is_unspaced) { 16 } else { 8 };
     if words.is_empty() || words.len() > max_words {
         return None;
     }
@@ -292,6 +292,33 @@ mod tests {
     fn asian_answers() {
         let l = |c| crate::lang::find(c).unwrap();
         let cases: &[(&str, &str, Option<Answer>)] = &[
+            ("ja", "はい。", Some(Answer::Once)),
+            ("ja", "はい、やって。", Some(Answer::Once)), // "いや" in the middle of it
+            ("ja", "いい、やって", Some(Answer::Once)),
+            ("ja", "はい、お願いします。", Some(Answer::Once)),
+            ("ja", "いいですよ", Some(Answer::Once)),
+            ("ja", "オーケー", Some(Answer::Once)),
+            ("ja", "はい、もう聞かないで。", Some(Answer::Always)),
+            ("ja", "いいえ。", Some(Answer::Deny)),
+            ("ja", "いや、だめ。", Some(Answer::Deny)),
+            ("ja", "やめて！", Some(Answer::Deny)),
+            ("ja", "キャンセルして", Some(Answer::Deny)),
+            ("ja", "大丈夫です。", None),
+            ("ja", "はい？", None),
+            ("ja", "何をするの？", None),
+            ("ja", "ちょっと待って", None),
+            ("ar", "نعم.", Some(Answer::Once)),
+            ("ar", "نعم، تفضل.", Some(Answer::Once)),
+            ("ar", "لا مشكلة", Some(Answer::Once)),
+            ("ar", "حسناً، من فضلك.", Some(Answer::Once)), // with its vowel mark
+            ("ar", "نعم، لا تسأل مرة أخرى.", Some(Answer::Always)),
+            ("ar", "نعم دائماً", Some(Answer::Always)),
+            ("ar", "لا.", Some(Answer::Deny)),
+            ("ar", "لا، شكراً", Some(Answer::Deny)),
+            ("ar", "الغاء", Some(Answer::Deny)), // "إلغاء" without its hamza
+            ("ar", "نعم؟", None),
+            ("ar", "لا أعرف", None),
+            ("ar", "ماذا سيفعل؟", None),
             ("zh", "好的。", Some(Answer::Once)),
             ("zh", "可以，没问题。", Some(Answer::Once)),
             ("zh", "好，以后不用问。", Some(Answer::Always)),

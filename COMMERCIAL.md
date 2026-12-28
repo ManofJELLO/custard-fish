@@ -6,9 +6,7 @@ it and share it, at home or at work, without paying, as long as what they share 
 offer to others over a network) stays under the same licence, with its source.
 
 If that doesn't suit you, for example because you want to build FSC into a product
-whose source you won't publish, a separate commercial licence is planned. It will be
-offered for a build without eSpeak NG, whose own GPL licence a commercial licence from
-us couldn't lift.
+whose source you won't publish, a separate commercial licence is planned.
 
 **To ask about it,** open an issue on
 [GitHub](https://github.com/ManofJELLO/custard-fish/issues) titled

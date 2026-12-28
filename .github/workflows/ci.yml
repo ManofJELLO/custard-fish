@@ -51,7 +51,7 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates curl git build-essential \
             pkg-config clang libclang-dev cmake libssl-dev \
             qt6-base-dev qt6-base-private-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools libwayland-dev \
-            libvulkan-dev glslc libpipewire-0.3-dev libspa-0.2-dev libasound2-dev libpcaudio-dev libsonic-dev \
+            libvulkan-dev glslc libpipewire-0.3-dev libspa-0.2-dev libasound2-dev \
             qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts \
             qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-effects \
             qml6-module-qtqml-workerscript qml6-module-qtqml-models qml6-module-qt-labs-platform fonts-dejavu-core
@@ -142,10 +142,10 @@ jobs:
           version: ${{ env.QT_VERSION }}
           cache: true
 
-      # espeak-rs builds espeak-ng from source with CMake; whisper.cpp too
+      # whisper.cpp is built from source with CMake
       # (Metal on macOS, so no shader compiler is needed).
       - name: Build tools
-        run: brew install cmake pkg-config espeak-ng librsvg
+        run: brew install cmake pkg-config librsvg
 
       - uses: Swatinem/rust-cache@v2.9.3
         with:
@@ -281,7 +281,8 @@ jobs:
           Write-Output "vulkan-1.dll: $($dll.FullName)"
           $dll.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
-      # The compiler of Visual Studio 2022: 2026's fails on espeak-ng's headers.
+      # The compiler of Visual Studio 2022: 2026's failed on
+      # espeak-ng's headers, which are gone since; untried without them.
       - name: MSVC developer shell
         uses: ilammy/msvc-dev-cmd@v1.13.0
         with:

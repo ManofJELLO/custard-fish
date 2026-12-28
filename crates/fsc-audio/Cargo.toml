@@ -1,6 +1,6 @@
 [package]
 name = "fsc-audio"
-description = "Custard Fish voice pipeline: mic, VAD, whisper STT, piper TTS, spectrum"
+description = "Custard Fish voice pipeline: mic, VAD, whisper STT, Supertonic TTS, spectrum"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,10 +20,6 @@ serde_json.workspace = true
 cpal = "0.18"
 ort = "=2.0.0-rc.15"
 whisper-rs = { version = "0.16", features = ["raw-api"] }
-# No default features: skip compiling espeak's phoneme data (we use the
-# system espeak-ng-data), which also fails in clean release builds.
-espeak-rs = { version = "0.2", default-features = false }
-espeak-rs-sys = { version = "0.2", default-features = false }
 rustfft = "6"
 sonora = "0.3"
 unicode-normalization = "0.1"

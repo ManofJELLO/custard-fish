@@ -156,12 +156,65 @@ struct Weights {
     raw: Range<usize>,
 }
 
+/// A model's file, as far as it's needed here.
+pub struct Model<'a> {
+    file: &'a [u8],
+    top: Vec<Field>,
+    /// What the graph is made of.
+    parts: Vec<Field>,
+}
+
+impl<'a> Model<'a> {
+    pub fn read(file: &'a [u8]) -> Result<Self> {
+        let top = fields(file, 0..file.len())?;
+        let graph = top.iter().find(|f| f.number == MODEL_GRAPH).context("a model file with no model")?;
+        let parts = fields(file, graph.inside.clone())?;
+        Ok(Self { file, top, parts })
+    }
+
+    /// Where in the file each weight's numbers are.
+    pub fn places(&self) -> Result<HashMap<String, Range<usize>>> {
+        let mut places = HashMap::new();
+        for part in self.parts.iter().filter(|p| p.number == GRAPH_WEIGHTS) {
+            let f = fields(self.file, part.inside.clone())?;
+            let find = |n| f.iter().find(|f| f.number == n).map(|f| f.inside.clone());
+            if let (Some(name), Some(raw)) = (find(TENSOR_NAME), find(TENSOR_RAW)) {
+                places.insert(std::str::from_utf8(&self.file[name])?.to_string(), raw);
+            }
+        }
+        Ok(places)
+    }
+}
+
+/// The model with what makes each of `outputs` only passing on the first
+/// thing it's given.
+pub fn passing_on_the_first(file: &[u8], outputs: &[&str]) -> Result<Vec<u8>> {
+    let Model { top, parts, .. } = Model::read(file)?;
+    let (mut pieces, mut found) = (Vec::with_capacity(parts.len()), 0);
+    for part in &parts {
+        let mut piece = Piece::Same(part.whole.clone());
+        if part.number == GRAPH_NODE {
+            let f = fields(file, part.inside.clone())?;
+            let first = |n: u64| f.iter().find(|f| f.number == n).map(|f| std::str::from_utf8(&file[f.inside.clone()])).transpose();
+            if let (Some(input), Some(output)) = (first(NODE_INPUT)?, first(NODE_OUTPUT)?)
+                && outputs.contains(&output)
+            {
+                piece = Piece::New(node("Identity", &[input], output, &[]));
+                found += 1;
+            }
+        }
+        pieces.push(piece);
+    }
+    if found != outputs.len() {
+        bail!("the model isn't the one this was made for");
+    }
+    Ok(together(file, &top, &pieces))
+}
+
 /// The model with each convolution one sample wide as a matrix product.
 pub fn for_every_core(model: &[u8]) -> Result<Vec<u8>> {
     let text = |r: &Range<usize>| std::str::from_utf8(&model[r.clone()]).context("not a model file");
-    let top = fields(model, 0..model.len())?;
-    let graph = top.iter().find(|f| f.number == MODEL_GRAPH).context("a model file with no model")?;
-    let parts = fields(model, graph.inside.clone())?;
+    let Model { top, parts, .. } = Model::read(model)?;
 
     let mut weights = HashMap::new();
     for part in parts.iter().filter(|p| p.number == GRAPH_WEIGHTS) {
@@ -236,16 +289,20 @@ pub fn for_every_core(model: &[u8]) -> Result<Vec<u8>> {
         head.extend(tensor);
         *piece = Piece::Turned { head, raw: raw.clone(), rows, columns };
     }
+    Ok(together(model, &top, &pieces))
+}
 
+/// The file again, with `pieces` for its graph.
+fn together(model: &[u8], top: &[Field], pieces: &[Piece]) -> Vec<u8> {
     let mut out = Vec::with_capacity(model.len() + model.len() / 64 + 4096);
-    for f in &top {
+    for f in top {
         if f.number != MODEL_GRAPH {
             out.extend_from_slice(&model[f.whole.clone()]);
             continue;
         }
         put_number(&mut out, MODEL_GRAPH << 3 | 2);
         put_number(&mut out, pieces.iter().map(Piece::len).sum::<usize>() as u64);
-        for piece in &pieces {
+        for piece in pieces {
             match piece {
                 Piece::Same(r) => out.extend_from_slice(&model[r.clone()]),
                 Piece::New(b) => out.extend_from_slice(b),
@@ -268,7 +325,7 @@ pub fn for_every_core(model: &[u8]) -> Result<Vec<u8>> {
             }
         }
     }
-    Ok(out)
+    out
 }
 
 /// A convolution that works on its channels in groups, or that isn't as plain

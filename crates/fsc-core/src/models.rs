@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use crate::config::VoiceConfig;
-use crate::model_hashes::{MOONSHINE_REV, PIPER_REV, SHA256, SILERO_REV, SPEAKER_REV, SUPERTONIC_REV, WHISPER_REV};
+use crate::model_hashes::{MOONSHINE_REV, SHA256, SILERO_REV, SPEAKER_REV, SUPERTONIC_REV, WHISPER_REV};
 
 pub struct ModelFile {
     /// What it's for, shown while downloading.
@@ -27,7 +27,7 @@ pub struct ModelFile {
 
 impl ModelFile {
     /// The SHA-256 this version expects, for any file it offers. `None` for a
-    /// voice or whisper model named in the config but not known here.
+    /// whisper model named in the config but not known here.
     pub fn sha256(&self) -> Option<&'static str> {
         let name = self.path.file_name()?.to_str()?;
         // A live-text model's files are named alike in each language's folder,
@@ -144,14 +144,6 @@ pub fn speaker_file() -> ModelFile {
     }
 }
 
-pub fn piper_path(voice: &str) -> PathBuf {
-    models_dir().join(format!("{voice}.onnx"))
-}
-
-pub fn piper_config_path(voice: &str) -> PathBuf {
-    models_dir().join(format!("{voice}.onnx.json"))
-}
-
 /// The folder its files are in.
 const SUPERTONIC: &str = "supertonic-3";
 
@@ -176,32 +168,21 @@ fn supertonic_files() -> Vec<ModelFile> {
         .collect()
 }
 
-/// Two voices that come in the same download.
-pub fn same_download(a: &str, b: &str) -> bool {
-    let shared = |v| crate::voices::supertonic(v).is_some();
-    a == b || (shared(a) && shared(b))
-}
-
-/// A voice's files: a Piper voice's two, or all of Supertonic.
+/// A voice's files: all of Supertonic's, which any of its voices needs. None
+/// if there's no such voice.
 pub fn voice_files(voice: &str) -> Vec<ModelFile> {
-    if crate::voices::supertonic(voice).is_some() {
-        return supertonic_files();
-    }
-    let base = piper_base_url(voice);
-    vec![
-        ModelFile { label: "voice (piper)", url: base.as_ref().map(|b| format!("{b}.onnx")), path: piper_path(voice) , optional: false },
-        ModelFile { label: "voice config (piper)", url: base.map(|b| format!("{b}.onnx.json")), path: piper_config_path(voice) , optional: false },
-    ]
+    if crate::voices::find(voice).is_some() { supertonic_files() } else { Vec::new() }
 }
 
 /// The voice is downloaded. Cheap (no hashing), for menus.
 pub fn has_voice(voice: &str) -> bool {
-    voice_files(voice).iter().all(|m| m.path.exists())
+    let files = voice_files(voice);
+    !files.is_empty() && files.iter().all(|m| m.path.exists())
 }
 
 /// The voice is downloaded and its files check out (see `verified`).
 pub fn voice_ready(voice: &str) -> bool {
-    voice_files(voice).iter().all(|m| m.path.exists() && verified(m))
+    has_voice(voice) && voice_files(voice).iter().all(verified)
 }
 
 /// `m`'s file on disk matches its recorded SHA-256, or has none recorded.
@@ -300,16 +281,6 @@ pub fn has_live(code: &str) -> bool {
     !files.is_empty() && files.iter().all(|m| m.path.exists())
 }
 
-/// "en_GB-alan-medium" -> ".../en/en_GB/alan/medium/en_GB-alan-medium"
-fn piper_base_url(voice: &str) -> Option<String> {
-    let mut parts = voice.splitn(3, '-');
-    let (locale, name, quality) = (parts.next()?, parts.next()?, parts.next()?);
-    let lang = locale.split('_').next()?;
-    Some(format!(
-        "https://huggingface.co/rhasspy/piper-voices/resolve/{PIPER_REV}/{lang}/{locale}/{name}/{quality}/{voice}"
-    ))
-}
-
 pub fn required(v: &VoiceConfig) -> Vec<ModelFile> {
     let mut out = vec![
         ModelFile {
@@ -363,8 +334,6 @@ pub fn required(v: &VoiceConfig) -> Vec<ModelFile> {
             optional: true,
         });
     }
-    // Always listed, so a malformed name shows up as missing (with a clear
-    // error from fetch-models) instead of silently disabling speech.
     out.extend(voice_files(&v.voice()));
     // Once the user's voice is learned, it's recognised with this.
     if crate::paths::voice_print().is_some_and(|p| p.exists()) {
@@ -407,10 +376,7 @@ pub fn download(m: &ModelFile, mut progress: impl FnMut(u64, Option<u64>)) -> an
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
     let Some(url) = m.url.as_deref() else {
-        bail!(
-            "can't download the {}: `voice.piper_voice` must look like locale-name-quality, e.g. \"en_GB-alan-medium\"",
-            m.label
-        );
+        bail!("there's no download for the {}", m.label);
     };
     // Gives up when the connection stalls, so a dropped line doesn't leave
     // a voice "downloading" for good.
@@ -515,7 +481,6 @@ pub fn to_fetch(v: &VoiceConfig) -> Vec<ModelFile> {
 #[cfg(test)]
 mod tests {
     use super::separate_wake;
-    use crate::model_hashes::PIPER_REV;
 
     /// A real download over HTTPS, checked against its pinned SHA-256: for
     /// changes to the TLS stack. `cargo test -p fsc-core -- --ignored real_download`
@@ -523,7 +488,7 @@ mod tests {
     #[ignore]
     fn real_download() {
         let dir = std::env::temp_dir().join(format!("fsc-download-test-{}", std::process::id()));
-        let mut config = super::voice_files("en_GB-alan-medium").pop().unwrap();
+        let mut config = super::voice_files("en-M5-supertonic").pop().unwrap();
         config.path = dir.join(config.path.file_name().unwrap());
         assert!(config.sha256().is_some());
         super::download(&config, |_, _| {}).unwrap();
@@ -582,11 +547,17 @@ mod tests {
     }
 
     #[test]
-    fn bad_voice_name_is_reported_not_skipped() {
-        let v = crate::config::VoiceConfig { piper_voice: "alan".into(), language: "auto".into(), ..Default::default() };
-        let piper: Vec<_> = super::required(&v).into_iter().filter(|m| m.label.contains("piper")).collect();
-        assert_eq!(piper.len(), 2);
-        assert!(piper.iter().all(|m| m.url.is_none()));
+    fn voices_from_before_and_unknown_ones() {
+        let voice = |language: &str, voice: &str| crate::config::VoiceConfig { piper_voice: voice.into(), language: language.into(), ..Default::default() }.voice();
+        assert_eq!(voice("en", "en-F2-supertonic"), "en-F2-supertonic");
+        assert_eq!(voice("en", "en_US-lessac-high"), "en-F5-supertonic");
+        assert_eq!(voice("de", "en-NewYorkMan-supertonic"), "de-M5-supertonic");
+        assert_eq!(voice("de", "en-F2-supertonic"), "de-F2-supertonic");
+        assert_eq!(voice("en", "alan"), "en-M5-supertonic");
+        assert_eq!(voice("auto", "fr-F1-supertonic"), "fr-F1-supertonic");
+        // No voice for Chinese yet, and so nothing to download for it.
+        assert_eq!(voice("zh", "zh_CN-huayan-medium"), "");
+        assert!(super::voice_files("").is_empty() && !super::has_voice("") && !super::voice_ready(""));
     }
 
     #[test]
@@ -595,23 +566,10 @@ mod tests {
     }
 
     #[test]
-    fn piper_url() {
-        assert_eq!(
-            super::piper_base_url("en_GB-alan-medium").unwrap(),
-            format!("https://huggingface.co/rhasspy/piper-voices/resolve/{PIPER_REV}/en/en_GB/alan/medium/en_GB-alan-medium")
-        );
-    }
-
-    #[test]
     fn every_offered_model_has_a_checksum() {
         use crate::config::VoiceConfig;
-        for v in crate::voices::VOICES.iter().chain(crate::voices::SUPERTONIC) {
-            for m in super::voice_files(v.key) {
-                assert!(m.sha256().is_some(), "{} has no checksum: run packaging/release/model_hashes.py", v.key);
-            }
-        }
         for m in super::required(&VoiceConfig { language: "en".into(), ..Default::default() }) {
-            assert!(m.sha256().is_some(), "{} has no checksum", m.label);
+            assert!(m.sha256().is_some(), "{} has no checksum: run packaging/release/model_hashes.py", m.path.display());
         }
     }
 

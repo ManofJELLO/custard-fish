@@ -3,8 +3,8 @@
 //! check Sunday", "actually, in Celsius". Those begin with a word or two
 //! that says so, in the user's language.
 
-use crate::commands::{normalise, spaceless};
-use crate::lang;
+use crate::commands::normalise;
+use crate::lang::{self, spaceless};
 
 /// By language, how something added to (or put right in) the last request
 /// begins. A plain "and" isn't here: people start new questions with it.
@@ -20,7 +20,6 @@ const ADDING: &[(&str, &[&str])] = &[
     ("pl", &["także", "też", "i jeszcze", "a i", "dodatkowo", "jeszcze jedno", "właściwie", "to znaczy", "miałem na myśli", "miałam na myśli"]),
     ("sv", &["också", "och även", "dessutom", "ja och", "en sak till", "egentligen", "faktiskt", "jag menar", "jag menade"]),
     ("da", &["også", "og også", "desuden", "nå og", "en ting til", "egentlig", "faktisk", "jeg mener", "jeg mente"]),
-    ("no", &["også", "og også", "dessuten", "å og", "en ting til", "egentlig", "faktisk", "jeg mener", "jeg mente"]),
     ("fi", &["myös", "ja myös", "lisäksi", "ai niin ja", "vielä yksi asia", "oikeastaan", "itse asiassa", "tarkoitan", "tarkoitin"]),
     ("cs", &["taky", "také", "a taky", "a ještě", "navíc", "ještě něco", "vlastně", "chtěl jsem říct", "chtěla jsem říct", "měl jsem na mysli", "měla jsem na mysli"]),
     ("ru", &["также", "а также", "ещё", "и ещё", "кроме того", "вообще-то", "на самом деле", "точнее", "я имею в виду", "я имел в виду", "я имела в виду"]),
@@ -28,8 +27,18 @@ const ADDING: &[(&str, &[&str])] = &[
     ("tr", &["ayrıca", "bir de", "bir şey daha", "aslında", "yani", "demek istediğim"]),
     ("hu", &["továbbá", "és még", "meg még", "ezenkívül", "még valami", "valójában", "igazából", "úgy értem", "úgy értettem"]),
     ("ro", &["de asemenea", "și încă ceva", "în plus", "a și", "de fapt", "adică", "vreau să spun", "am vrut să spun"]),
+    ("el", &["επίσης", "και επίσης", "και ακόμα", "κάτι ακόμα", "επιπλέον", "βασικά", "στην πραγματικότητα", "εννοώ", "εννοούσα", "ήθελα να πω"]),
+    ("bg", &["също", "и също", "освен това", "а също", "още нещо", "и още", "всъщност", "искам да кажа", "исках да кажа", "имах предвид"]),
+    ("hr", &["također", "i također", "osim toga", "uz to", "još nešto", "i još", "zapravo", "u stvari", "htio sam reći", "htjela sam reći"]),
+    ("sk", &["tiež", "aj", "a tiež", "a ešte", "navyše", "ešte niečo", "okrem toho", "vlastne", "chcel som povedať", "chcela som povedať", "mal som na mysli", "mala som na mysli"]),
+    ("sl", &["tudi", "in tudi", "poleg tega", "še nekaj", "in še", "pravzaprav", "v bistvu", "hotel sem reči", "hotela sem reči", "mislil sem", "mislila sem"]),
+    ("et", &["samuti", "ja ka", "lisaks", "veel midagi", "ja veel", "tegelikult", "ma mõtlesin", "ma tahtsin öelda", "see tähendab"]),
+    ("lv", &["arī", "un arī", "turklāt", "un vēl", "vēl kaut kas", "patiesībā", "es gribēju teikt"]),
+    ("lt", &["taip pat", "ir taip pat", "be to", "ir dar", "dar kai kas", "iš tikrųjų", "tiesą sakant", "norėjau pasakyti", "turiu omenyje", "turėjau omenyje"]),
     ("zh", &["还有", "另外", "对了还有", "再加上", "其实", "我是说", "我的意思是"]),
+    ("ja", &["あと", "それと", "それから", "ついでに", "それに", "もう一つ", "あ、あと", "実は", "というか", "つまり", "さっきのは"]),
     ("ko", &["또", "또한", "아 그리고", "하나 더", "사실", "내 말은"]),
+    ("ar", &["أيضا", "وأيضا", "كذلك", "بالإضافة إلى ذلك", "وشيء آخر", "شيء آخر", "في الواقع", "في الحقيقة", "أقصد", "أعني", "كنت أقصد"]),
     ("hi", &["और हाँ", "और भी", "साथ ही", "इसके अलावा", "एक और बात", "असल में", "दरअसल", "मेरा मतलब"]),
     ("vi", &["ngoài ra", "thêm nữa", "còn nữa", "à và", "thật ra", "thực ra", "ý tôi là", "ý mình là"]),
     ("id", &["juga", "dan juga", "selain itu", "oh dan", "satu lagi", "sebenarnya", "maksud saya", "maksudku"]),
@@ -73,6 +82,8 @@ mod tests {
         assert!(!adds("Also, wie spät ist es?", "de"));
         assert!(adds("Außerdem noch für Sonntag.", "de"));
         assert!(adds("还有明天的天气", "zh") && !adds("还有", "zh"));
+        assert!(adds("あと、日曜日も調べて", "ja") && !adds("日曜日はどう？", "ja"));
+        assert!(adds("وأيضاً يوم الأحد", "ar") && !adds("كيف الطقس؟", "ar"));
         // A plain "and" begins the next question.
         assert!(!adds("और पेरू की राजधानी क्या है?", "hi") && adds("और हाँ, रविवार भी देखो", "hi"));
         assert!(!adds("그리고 페루의 수도는 어디야?", "ko") && adds("아 그리고 일요일도 확인해줘", "ko"));

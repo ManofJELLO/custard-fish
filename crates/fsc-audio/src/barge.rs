@@ -3,6 +3,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use fsc_core::lang::spaceless;
 
 /// The mic kept open after an utterance until the spoken reply has
 /// finished. On Bluetooth headsets, closing the mic flips the headset back
@@ -143,7 +144,7 @@ impl Tail {
 /// last), was no more than a nod to it, or that coming back. A nod to a
 /// question answers it.
 pub(crate) fn only_over(text: &str, said: &[String], language: &str) -> bool {
-    let asked = said.last().is_some_and(|s| s.trim_end().ends_with(['?', '？']));
+    let asked = said.last().is_some_and(|s| s.trim_end().ends_with(|c| fsc_core::lang::asks(c, language)));
     let said: Vec<&str> = said.iter().map(String::as_str).collect();
     (!asked && just_a_nod(text, language)) || sounds_like_ours(text, &said)
 }
@@ -317,11 +318,6 @@ pub(crate) const STOP_WORDS: &[&str] = &[
     "stop", "wait", "hold on", "hang on", "pause", "quiet", "enough", "shut up", "cancel", "别说了", "等等", "等一下", "停下",
     "安静",
 ];
-
-/// A language written without spaces between words.
-pub(crate) fn spaceless(language: &str) -> bool {
-    matches!(language, "zh" | "ja" | "th")
-}
 
 /// `text` with every one of `words` taken out (longest first), lower case.
 pub(crate) fn strip<'a>(text: &str, words: impl Iterator<Item = &'a &'a str>) -> String {

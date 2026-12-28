@@ -1,192 +1,36 @@
-//! Text to speech on ONNX Runtime, with a Piper (VITS) voice or Supertonic
-//! (supertonic.rs). With Piper:
-//!
-//! text --espeak-ng--> IPA phonemes --voice id map--> ids --onnx--> PCM
-//!
-//! The id sequence follows Piper: BOS, PAD, then each phoneme followed by
-//! PAD, then EOS.
+//! Text to speech with Supertonic (supertonic.rs), on ONNX Runtime: how
+//! quick it is here, on the graphics or the CPU, and what to do about that.
 //!
 //! `Voice` runs it on a thread of its own, ahead of the speaker: a slow PC
 //! takes seconds over a long sentence.
 
-use crate::supertonic::{self, On, Supertonic};
 use crate::quick;
+use crate::shortcut::Shortcut;
+use crate::supertonic::{self, On, Supertonic};
 use crate::voice_place::Place;
 use anyhow::{Context, Result, anyhow};
 use ort::session::{RunOptions, Session};
-use ort::value::Tensor;
-use fsc_core::models;
-use serde::Deserialize;
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-#[derive(Deserialize)]
-struct VoiceFile {
-    audio: Audio,
-    espeak: Espeak,
-    inference: Inference,
-    phoneme_id_map: HashMap<String, Vec<i64>>,
-    #[serde(default)]
-    num_speakers: u32,
-}
-
-#[derive(Deserialize)]
-struct Audio {
-    sample_rate: u32,
-}
-
-#[derive(Deserialize)]
-struct Espeak {
-    voice: String,
-}
-
-#[derive(Deserialize)]
-struct Inference {
-    noise_scale: f32,
-    length_scale: f32,
-    noise_w: f32,
-}
-
 pub struct Tts {
-    engine: Engine,
+    engine: Supertonic,
     rate: f32,
-    /// In as little work as the engine can do it with (`Engine::unhurried`).
     pace: Pace,
-    /// What Supertonic said lately that's short, for the next time: "Let me
+    /// What it said lately that's short, for the next time: "Let me
     /// check" should start at once. The newest is last.
     said: Vec<(String, f32, Vec<f32>)>,
 }
 
-enum Engine {
-    Piper(Box<Piper>),
-    Supertonic(Box<Supertonic>),
-}
-
-struct Piper {
-    session: Session,
-    /// How each run goes: see `give_back`.
-    options: RunOptions,
-    voice: VoiceFile,
-    ids: HashMap<char, Vec<i64>>,
-}
-
-/// How this PC does with this voice, per phoneme id, in seconds.
+/// How this PC does with this voice, for each letter, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Pace {
     /// To make it.
     work: f32,
     /// To say it.
     speech: f32,
-}
-
-/// espeak-ng keeps its voice and its place in the text in globals.
-static ESPEAK: Mutex<()> = Mutex::new(());
-
-/// `text` as phonemes, a string a sentence, with its punctuation. Voices
-/// learnt to pause and to raise or drop their tone from that, and espeak-ng
-/// leaves it out, running the words on either side together.
-fn phonemize(text: &str, voice: &str) -> Result<Vec<String>> {
-    use espeak_rs_sys as sys;
-    let _one_at_a_time = ESPEAK.lock().unwrap_or_else(|e| e.into_inner());
-    // With no text: starts espeak-ng the first time, and sets the voice.
-    espeak_rs::text_to_phonemes("", voice, None).map_err(|e| anyhow!("espeak: {e:?}"))?;
-    let mut sentences = Vec::new();
-    let mut sentence = String::new();
-    for line in text.lines() {
-        let line = line.replace('\0', "");
-        let c_line = std::ffi::CString::new(line.as_str())?;
-        let start = c_line.as_ptr();
-        let mut next: *const std::ffi::c_void = start.cast();
-        let mut at = 0;
-        while at < line.len() {
-            // SAFETY: espeak-ng is started and locked. `next` points into
-            // `c_line`, which outlives the loop; the string returned is
-            // espeak-ng's own until the next call, and copied here.
-            let phonemes = unsafe {
-                let p = sys::espeak_TextToPhonemes(&mut next, sys::espeakCHARS_UTF8 as i32, sys::espeakINITIALIZE_PHONEME_IPA as i32);
-                if p.is_null() { None } else { Some(std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()) }
-            };
-            let Some(phonemes) = phonemes else { return Err(anyhow!("espeak: no phonemes for {line:?}")) };
-            // One clause done: `next` is past it, or null after the last.
-            let end = if next.is_null() { line.len() } else { (next as usize).saturating_sub(start as usize).min(line.len()) };
-            let so_far = line.get(..end).unwrap_or("");
-            let last = next.is_null() || end == line.len();
-            if !next.is_null() && end <= at {
-                return Err(anyhow!("espeak: stuck on {line:?}"));
-            }
-            at = end;
-            let phonemes = without_switches(&phonemes);
-            if !phonemes.trim().is_empty() {
-                sentence.push_str(phonemes.trim());
-                match mark(so_far, last, line.get(end..).unwrap_or("")) {
-                    ' ' => sentence.push(' '),
-                    // Too short to say alone: with what's next.
-                    c if !last && (!matches!(c, '.' | '?' | '!') || sentence.chars().count() < LEAST_PART) => sentence.extend([c, ' ']),
-                    c => {
-                        sentence.push(c);
-                        sentences.push(std::mem::take(&mut sentence));
-                    }
-                }
-            }
-        }
-        // The last clause had nothing to say.
-        if !sentence.is_empty() {
-            sentences.push(std::mem::take(&mut sentence).trim_end().to_string());
-        }
-    }
-    Ok(sentences)
-}
-
-/// Without the "(en)" espeak-ng puts where it says a word in another language.
-fn without_switches(phonemes: &str) -> String {
-    let mut depth = 0;
-    phonemes
-        .chars()
-        .filter(|c| {
-            depth += (*c == '(') as i32;
-            let keep = depth == 0;
-            depth = (depth - (*c == ')') as i32).max(0);
-            keep
-        })
-        .collect()
-}
-
-/// The punctuation a clause ends with, as Piper's voices know it; ' ' when
-/// the next one carries straight on. `so_far` is the text up to there:
-/// unless it's the `last`, with the first letter of the next, and `after` is
-/// the rest of that.
-fn mark(so_far: &str, last: bool, after: &str) -> char {
-    let mut clause = so_far.trim_end();
-    if !last {
-        clause = clause.strip_suffix(|_| true).unwrap_or(clause);
-    }
-    let clause = clause.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '“' | '”' | '„' | '‘' | '’' | '«' | '»' | '(' | ')' | '[' | ']'));
-    let nothing = if last { '.' } else { ' ' };
-    let before = |c: char| clause.trim_end_matches(c);
-    match clause.chars().next_back() {
-        Some('.') if !last && fsc_core::short_words::goes_on(before('.'), &next(so_far, after)) => ' ',
-        Some('.') if !last && clause.ends_with("..") => ',',
-        Some('…') if !last => ',',
-        Some('.' | '…' | '。' | '।') => '.',
-        Some('?' | '？' | '؟') => '?',
-        Some('!' | '！') => '!',
-        // A question mark in Greek (the first is a character of its own).
-        Some('\u{37e}') => '?',
-        Some(';' | '；') if before(';').chars().next_back().is_some_and(|c| ('\u{370}'..'\u{400}').contains(&c)) => '?',
-        Some(';' | '；' | '؛') => ';',
-        Some(':' | '：') => ':',
-        Some(',' | '，' | '、' | '،' | '—' | '–' | '-') => if last { '.' } else { ',' },
-        _ => nothing,
-    }
-}
-
-/// The word after a clause: its first letter is at the end of `so_far`.
-fn next(so_far: &str, after: &str) -> String {
-    let first = so_far.chars().next_back().filter(|c| c.is_alphanumeric());
-    first.into_iter().chain(after.chars().take_while(|c| !c.is_whitespace())).collect()
 }
 
 /// Making speech this many times as fast as it's said is plenty: there's no
@@ -198,13 +42,13 @@ const PLENTY: f32 = 8.0;
 const WORTH_THE_CPU: f32 = 1.5;
 /// Slower than this, and a reply would stop now and then.
 const KEEPS_UP: f32 = 1.5;
-/// Of what Supertonic says, this many short things are kept, each no longer
+/// Of what it says, this many short things are kept, each no longer
 /// than this many letters.
 const KEPT: usize = 12;
 const KEPT_LETTERS: usize = 40;
 /// A sentence that's ready within this many seconds is made whole.
 const SOON: f32 = 0.4;
-/// The least of a sentence said on its own, in phonemes (about a second's
+/// The least of a sentence said on its own, in letters (about a second's
 /// worth): less sounds clipped.
 pub(crate) const LEAST_PART: usize = 16;
 
@@ -212,36 +56,21 @@ pub(crate) const LEAST_PART: usize = 16;
 /// after the first comma (or the like) that gives enough time to make the
 /// rest. `None`: say it whole, as a pause inside it would be worse than one
 /// before it. A byte index.
-fn cut(phonemes: &str, pace: Pace, buffered: f32) -> Option<usize> {
-    let total = phonemes.chars().count();
-    // Each phoneme is followed by a pad.
-    let (work, speech) = (pace.work * 2.0, pace.speech * 2.0);
+fn cut(sentence: &str, pace: Pace, buffered: f32) -> Option<usize> {
+    let total = sentence.chars().count();
+    let Pace { work, speech } = pace;
     if work * total as f32 <= buffered.max(SOON) {
         return None;
     }
-    phonemes.char_indices().enumerate().find_map(|(i, (at, c))| {
+    sentence.char_indices().enumerate().find_map(|(i, (at, c))| {
         let said = i + 1;
         let rest = total - said;
-        // Not the comma in "3,000", which phonemes have none of.
-        let pauses = phonemes[at + c.len_utf8()..].starts_with(' ');
+        // Not the comma in "3,000".
+        let pauses = sentence[at + c.len_utf8()..].starts_with(' ');
         // 0.7: the rest may take longer than usual.
         let in_time = work * rest as f32 <= speech * said as f32 * 0.7;
         (matches!(c, ',' | ';' | ':') && pauses && said >= LEAST_PART && rest >= LEAST_PART && in_time).then_some(at + c.len_utf8())
     })
-}
-
-/// Piper takes letters and their marks apart before its voices learn them, so
-/// they know "ç" (the "ch" in German "ich") as a "c" and a
-/// cedilla. The id "ç" has of its own was never taught anything: with it, a
-/// German voice said "Immörde nicht" for "Ich möchte nicht" (2026-12-23). Of
-/// what espeak-ng writes, only "ç" is one letter where it could be two.
-fn split_cedilla(ids: &mut HashMap<char, Vec<i64>>) {
-    let get = |c: char| ids.get(&c).cloned();
-    if let (Some(mut both), Some(pad), Some(cedilla)) = (get('c'), get('_'), get('\u{327}')) {
-        both.extend(pad);
-        both.extend(cedilla);
-        ids.insert('ç', both);
-    }
 }
 
 /// Each run gives back the memory it worked in. ONNX Runtime keeps it
@@ -258,9 +87,16 @@ fn session(env: &ort::environment::Environment, model: &Path) -> Result<Session>
     for_cpu(env)?.commit_from_file(model).with_context(|| format!("loading {}", model.display()))
 }
 
-/// One of Supertonic's, for the graphics or the CPU.
-fn big_session(env: &ort::environment::Environment, model: &Path, on: On) -> Result<Session> {
+/// The same, for the graphics or the CPU.
+fn big_session(env: &ort::environment::Environment, model: &Path, on: On, shortcut: Option<&Shortcut>) -> Result<Session> {
     let loading = || format!("loading {}", model.display());
+    let read = || {
+        let m = std::fs::read(model).with_context(loading)?;
+        match shortcut {
+            Some(s) => s.put_into(m),
+            None => Ok(m),
+        }
+    };
     if on == On::Graphics {
         #[cfg(not(feature = "voice-gpu"))]
         return Err(anyhow!("built without the graphics for it")).with_context(loading);
@@ -270,17 +106,21 @@ fn big_session(env: &ort::environment::Environment, model: &Path, on: On) -> Res
             .map_err(|e| anyhow!("{e}"))?
             .with_execution_providers([ort::ep::WebGPU::default().build().error_on_failure()])
             .map_err(|e| anyhow!("{e}"))?
-            .commit_from_file(model)
+            .commit_from_memory(&read()?)
             .with_context(loading);
     }
-    let quick = std::fs::read(model).map_err(Into::into).and_then(|m| quick::for_every_core(&m)).and_then(|m| {
+    let quick = read().and_then(|m| quick::for_every_core(&m)).and_then(|m| {
         // Threads that wait without spinning: as quick on an idle PC, and on
         // one with a build running it goes on at 2.8 times as fast as it's
         // said where it came nearly to a stop (2026-12-26, 4 cores).
         let quiet = for_cpu(env)?.with_config_entry("session.intra_op.allow_spinning", "0").map_err(|e| anyhow!("{e}"))?;
         Ok({ quiet }.commit_from_memory(&m)?)
     });
+    // Without what it was taught it would need the makers' steps.
     quick.or_else(|e| {
+        if shortcut.is_some() {
+            return Err(e);
+        }
         eprintln!("fsc: {} as it is, which is slower: {e:#}", model.display());
         session(env, model)
     })
@@ -314,45 +154,41 @@ impl Tts {
     }
 
     fn load_in(env: &ort::environment::Environment, name: &str, rate: f32, gpu: bool, place: &mut Place) -> Result<Self> {
-        let engine = match fsc_core::voices::supertonic(name) {
-            Some((lang, style)) => {
-                let load = |on| {
-                    let env = env.clone();
-                    let one = move |m: &Path, on| big_session(&env, m, on);
-                    anyhow::Ok(Engine::Supertonic(Box::new(Supertonic::load(Box::new(one), on, give_back()?, lang, style)?)))
-                };
-                let graphics = if !gpu {
-                    Err(anyhow!("voice.gpu is off"))
-                } else if !cfg!(feature = "voice-gpu") {
-                    Err(anyhow!("fscd was built without the graphics for it"))
-                } else if place.graphics_end_it() {
-                    Err(anyhow!("fscd ended each time it tried the graphics"))
-                } else if place.best() == Some(On::Cpu) {
-                    Err(anyhow!("that was quicker here"))
-                } else {
-                    place.trying();
-                    load(On::Graphics)
-                };
-                match graphics {
-                    Ok(engine) => engine,
-                    Err(e) => {
-                        eprintln!("fsc: the voice runs on the CPU: {e:#}");
-                        load(On::Cpu)?
-                    }
-                }
+        let (lang, style) = fsc_core::voices::parts(name).with_context(|| format!("no voice {name:?}"))?;
+        let load = |on| {
+            let env = env.clone();
+            let one = move |m: &Path, on, shortcut: Option<&Shortcut>| big_session(&env, m, on, shortcut);
+            Supertonic::load(Box::new(one), on, give_back()?, lang, style)
+        };
+        let graphics = if !gpu {
+            Err(anyhow!("voice.gpu is off"))
+        } else if !cfg!(feature = "voice-gpu") {
+            Err(anyhow!("fscd was built without the graphics for it"))
+        } else if place.graphics_end_it() {
+            Err(anyhow!("fscd ended each time it tried the graphics"))
+        } else if place.best() == Some(On::Cpu) {
+            Err(anyhow!("that was quicker here"))
+        } else {
+            place.trying();
+            load(On::Graphics)
+        };
+        let engine = match graphics {
+            Ok(engine) => engine,
+            Err(e) => {
+                eprintln!("fsc: the voice runs on the CPU: {e:#}");
+                load(On::Cpu)?
             }
-            None => Engine::Piper(Box::new(Piper::load(env, &models::piper_path(name), &models::piper_config_path(name))?)),
         };
         let mut tts = Self { engine, rate: rate.clamp(0.5, 2.0), pace: Pace { work: 0.0, speech: 0.0 }, said: Vec::new() };
         // A runtime without such memory to give back refuses to run.
         if let Err(e) = tts.synth("One.") {
             eprintln!("fsc: the voice keeps the memory it works in: {e:#}");
-            *tts.engine.options() = RunOptions::new()?;
+            tts.engine.options = RunOptions::new()?;
         }
         if !tts.hopeless()? {
             tts.time()?;
         }
-        if tts.on() == Some(On::Graphics) {
+        if tts.on() == On::Graphics {
             // They were fine once: slow now is a game, say, unless it can't
             // keep up at all.
             let known = place.best() == Some(On::Graphics);
@@ -372,7 +208,7 @@ impl Tts {
     /// both could be timed.
     fn compare(&mut self) -> Option<On> {
         let (graphics, pace) = (self.speed(), self.pace);
-        let timed = self.change(On::Cpu).and_then(|()| self.time());
+        let timed = self.engine.change(On::Cpu).and_then(|()| self.time());
         let cpu = self.speed();
         // Too slow to keep up is worth nothing.
         let stay = timed.is_err() || graphics * WORTH_THE_CPU >= cpu && (graphics > KEEPS_UP || graphics >= cpu);
@@ -382,41 +218,31 @@ impl Tts {
         }
         if stay {
             // If that fails, `say` tries again, and then the CPU.
-            if let Err(e) = self.change(On::Graphics) {
+            if let Err(e) = self.engine.change(On::Graphics) {
                 eprintln!("fsc: the voice didn't get back on the graphics: {e:#}");
             }
             self.pace = pace;
         }
-        timed.ok().and(self.on())
+        timed.ok().map(|()| self.on())
     }
 
-    fn change(&mut self, on: On) -> Result<()> {
-        if let Engine::Supertonic(s) = &mut self.engine {
-            s.change(on)?;
-        }
-        Ok(())
-    }
-
-    /// What does the work, for a voice that has the choice.
-    pub fn on(&self) -> Option<On> {
-        match &self.engine {
-            Engine::Piper(_) => None,
-            Engine::Supertonic(s) => Some(s.on),
-        }
+    /// What does the work.
+    pub fn on(&self) -> On {
+        self.engine.on
     }
 
     /// Graphics so slow that timing them properly would take a minute or more,
     /// with nothing said meanwhile: Windows does the work on the processor
     /// where there are none (0.1 times as fast as it's said, 2026-12-26).
     fn hopeless(&mut self) -> Result<bool> {
-        if self.on() != Some(On::Graphics) {
+        if self.on() != On::Graphics {
             return Ok(false);
         }
         // Not the first time, which has more to get ready.
         self.pace = Pace { work: 0.0, speech: 0.0 };
         self.said.clear();
         self.synth("One.")?;
-        Ok(self.on() == Some(On::Graphics) && self.speed() < 0.5)
+        Ok(self.on() == On::Graphics && self.speed() < 0.5)
     }
 
     /// How fast this PC is with it. The first run is slower than the rest;
@@ -432,20 +258,13 @@ impl Tts {
 
     /// Seconds of speech made in a second.
     pub fn speed(&self) -> f32 {
-        self.pace.speech / (self.pace.work * self.engine.unhurried()).max(f32::EPSILON)
+        self.pace.speech / self.pace.work.max(f32::EPSILON)
     }
 
-    pub fn sample_rate(&self) -> u32 {
-        match &self.engine {
-            Engine::Piper(p) => p.voice.audio.sample_rate,
-            Engine::Supertonic(_) => supertonic::SAMPLE_RATE,
-        }
-    }
-
-    /// Synthesize `text`. Returns mono f32 at `sample_rate()`.
+    /// Synthesize `text`. Returns mono f32 at `supertonic::SAMPLE_RATE`.
     pub fn synth(&mut self, text: &str) -> Result<Vec<f32>> {
         let mut audio = Vec::new();
-        // As if there were no hurry, so each sentence is made whole.
+        // As if there were plenty of time, so each sentence is made whole.
         self.synth_parts(text, f32::INFINITY, |pcm| {
             audio.extend(pcm);
             true
@@ -457,25 +276,24 @@ impl Tts {
     /// speech still to be played, which is how long there is to make more.
     /// Stops early when `out` returns false.
     pub(crate) fn synth_parts(&mut self, text: &str, mut buffered: f32, mut out: impl FnMut(Vec<f32>) -> bool) -> Result<()> {
-        let sentences = self.engine.sentences(text)?;
-        let rate = self.sample_rate() as f32;
-        let gap = self.sample_rate() as usize / 8;
+        let sentences = supertonic::sentences(text, self.engine.lang);
+        let rate = supertonic::SAMPLE_RATE as f32;
+        let gap = supertonic::SAMPLE_RATE as usize / 8;
         for sentence in sentences {
             let (start, rest) = sentence.split_at(cut(&sentence, self.pace, buffered).unwrap_or(0));
             for (part, ends) in [(start, false), (rest, true)] {
+                if part.trim().is_empty() {
+                    continue;
+                }
                 let t = Instant::now();
                 let mut pcm = match self.again(part) {
                     Some(pcm) => pcm,
                     None => {
-                        // 0.7, as in `cut`.
-                        let whole = self.pace.work * self.engine.unhurried() * part.chars().count() as f32 * 2.0;
-                        let hurry = whole > (buffered * 0.7).max(SOON);
-                        let (n, pcm) = self.engine.say(part, self.rate, hurry)?;
+                        let pcm = self.engine.say(part, self.rate)?;
                         if pcm.is_empty() {
                             continue;
                         }
-                        let work = t.elapsed().as_secs_f32() / if hurry { 1.0 } else { self.engine.unhurried() };
-                        self.pace = self.pace.after(n, work, pcm.len() as f32 / rate);
+                        self.pace = self.pace.after(part.chars().count(), t.elapsed().as_secs_f32(), pcm.len() as f32 / rate);
                         self.keep(part, &pcm);
                         pcm
                     }
@@ -501,8 +319,7 @@ impl Tts {
     }
 
     fn keep(&mut self, part: &str, pcm: &[f32]) {
-        // Piper says everything a little differently each time.
-        if matches!(self.engine, Engine::Piper(_)) || part.chars().count() > KEPT_LETTERS {
+        if part.chars().count() > KEPT_LETTERS {
             return;
         }
         if self.said.len() == KEPT {
@@ -512,111 +329,11 @@ impl Tts {
     }
 }
 
-impl Engine {
-    fn options(&mut self) -> &mut RunOptions {
-        match self {
-            Self::Piper(p) => &mut p.options,
-            Self::Supertonic(s) => &mut s.options,
-        }
-    }
-
-    /// `text` a sentence at a time, as `say` takes it: in phonemes, or letters.
-    fn sentences(&self, text: &str) -> Result<Vec<String>> {
-        match self {
-            Self::Piper(p) => phonemize(text, &p.voice.espeak.voice),
-            Self::Supertonic(s) => Ok(supertonic::sentences(text, s.lang)),
-        }
-    }
-
-    /// A sentence, or part of one, and how much there was to say: two for
-    /// each phoneme (it and its pad) or letter.
-    /// `hurry`: with less work, if it can.
-    fn say(&mut self, part: &str, rate: f32, hurry: bool) -> Result<(usize, Vec<f32>)> {
-        match self {
-            Self::Piper(p) => {
-                let ids = p.to_ids(part);
-                let n = ids.len();
-                Ok((n, if n <= 3 { Vec::new() } else { p.infer(ids, rate)? }))
-            }
-            Self::Supertonic(_) if part.trim().is_empty() => Ok((0, Vec::new())),
-            Self::Supertonic(s) => Ok((part.chars().count() * 2, s.say(part, rate, hurry)?)),
-        }
-    }
-
-    /// The work it takes without a hurry, for each bit of what it takes with one.
-    fn unhurried(&self) -> f32 {
-        match self {
-            Self::Piper(_) => 1.0,
-            Self::Supertonic(_) => supertonic::ALL_STEPS_TAKE,
-        }
-    }
-}
-
-impl Piper {
-    fn load(env: &ort::environment::Environment, model: &Path, config: &Path) -> Result<Self> {
-        let voice: VoiceFile = serde_json::from_str(
-            &std::fs::read_to_string(config).with_context(|| format!("reading {}", config.display()))?,
-        )?;
-        let mut ids: HashMap<char, Vec<i64>> = voice
-            .phoneme_id_map
-            .iter()
-            .filter_map(|(k, v)| {
-                let mut chars = k.chars();
-                match (chars.next(), chars.next()) {
-                    (Some(c), None) => Some((c, v.clone())),
-                    _ => None,
-                }
-            })
-            .collect();
-        split_cedilla(&mut ids);
-        Ok(Self { session: session(env, model)?, options: give_back()?, voice, ids })
-    }
-
-    fn to_ids(&self, phonemes: &str) -> Vec<i64> {
-        let id = |c: char| self.ids.get(&c).cloned().unwrap_or_default();
-        let pad = id('_');
-        let mut out = id('^');
-        out.extend(&pad);
-        for c in phonemes.chars() {
-            if let Some(v) = self.ids.get(&c) {
-                out.extend(v);
-                out.extend(&pad);
-            }
-        }
-        out.extend(id('$'));
-        out
-    }
-
-    fn infer(&mut self, ids: Vec<i64>, rate: f32) -> Result<Vec<f32>> {
-        let n = ids.len();
-        let inf = &self.voice.inference;
-        let (noise_scale, noise_w) = (inf.noise_scale, inf.noise_w);
-        // The voice's noise is random each time, so the same words never
-        // sound quite the same; paced tests (`FSC_TEST_PACED`), which must
-        // come out the same every time, go without.
-        #[cfg(test)]
-        let (noise_scale, noise_w) = if std::env::var_os("FSC_TEST_PACED").is_some() { (0.0, 0.0) } else { (noise_scale, noise_w) };
-        let scales = vec![noise_scale, inf.length_scale / rate, noise_w];
-        let input = Tensor::from_array(([1usize, n], ids))?;
-        let lengths = Tensor::from_array(([1usize], vec![n as i64]))?;
-        let scales = Tensor::from_array(([3usize], scales))?;
-        // A voice with several speakers speaks as its first.
-        let outputs = if self.voice.num_speakers > 1 {
-            let sid = Tensor::from_array(([1usize], vec![0i64]))?;
-            self.session.run_with_options(ort::inputs!["input" => input, "input_lengths" => lengths, "scales" => scales, "sid" => sid], &self.options)?
-        } else {
-            self.session.run_with_options(ort::inputs!["input" => input, "input_lengths" => lengths, "scales" => scales], &self.options)?
-        };
-        let (_, pcm) = outputs[0].try_extract_tensor::<f32>()?;
-        Ok(pcm.iter().map(|s| s.clamp(-1.0, 1.0)).collect())
-    }
-}
-
 impl Pace {
-    /// Having made `ids` in `work` seconds: mostly how it's been going, as
+    /// Having made `letters` in `work` seconds: mostly how it's been going, as
     /// the PC may be busy with something else for a moment.
-    fn after(self, ids: usize, work: f32, speech: f32) -> Self {
-        let now = Self { work: work / ids as f32, speech: speech / ids as f32 };
+    fn after(self, letters: usize, work: f32, speech: f32) -> Self {
+        let now = Self { work: work / letters as f32, speech: speech / letters as f32 };
         if self.work == 0.0 {
             return now;
         }
@@ -628,7 +345,6 @@ impl Pace {
 /// A `Tts` on its own thread. One text is asked for at a time (`make`), and
 /// comes back in parts (`made`).
 pub struct Voice {
-    rate: u32,
     jobs: mpsc::Sender<Job>,
     made: mpsc::Receiver<(u64, Made)>,
     /// Goes up at each `stop`: what was being made before it is dropped.
@@ -655,7 +371,7 @@ impl Voice {
         let (tx, made) = mpsc::channel();
         let turn = Arc::new(AtomicU64::new(0));
         let speed = Arc::new(AtomicU32::new(tts.rate.to_bits()));
-        let (rate, now, pace) = (tts.sample_rate(), turn.clone(), speed.clone());
+        let (now, pace) = (turn.clone(), speed.clone());
         std::thread::Builder::new().name("fsc-voice".into()).spawn(move || {
             for job in todo {
                 let wanted = || now.load(Ordering::Relaxed) == job.turn;
@@ -669,16 +385,12 @@ impl Voice {
                 }
             }
         })?;
-        Ok(Self { rate, jobs, made, turn, speed })
+        Ok(Self { jobs, made, turn, speed })
     }
 
     /// Talk faster (> 1) or slower, from the next text on.
     pub fn set_speed(&self, speed: f32) {
         self.speed.store(speed.to_bits(), Ordering::Relaxed);
-    }
-
-    pub fn sample_rate(&self) -> u32 {
-        self.rate
     }
 
     /// Start on `text`, with `buffered` seconds of speech still to be played.
@@ -732,9 +444,9 @@ mod tests {
         assert!(after < before + 50, "{before} MB before, {after} MB after");
     }
 
-    /// 12 phonemes a second, made `speed` times as fast as they're said.
+    /// 12 letters a second, made `speed` times as fast as they're said.
     fn pace(speed: f32) -> Pace {
-        Pace { work: 1.0 / 24.0 / speed, speech: 1.0 / 24.0 }
+        Pace { work: 1.0 / 12.0 / speed, speech: 1.0 / 12.0 }
     }
 
     const SENTENCE: &str = "aaaaaaaaa, aaaaaaaaaaaaaaaaaaa, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, aaaaaaaaaaaaaaaaaaaaaaaaaa.";
@@ -762,76 +474,10 @@ mod tests {
     }
 
     #[test]
-    fn the_german_ch_is_a_c_and_a_cedilla() {
-        let mut ids: HashMap<char, Vec<i64>> = [('_', vec![0]), ('c', vec![16]), ('ç', vec![40]), ('\u{327}', vec![140])].into();
-        split_cedilla(&mut ids);
-        // The pad after it comes with any letter's.
-        assert_eq!(ids[&'ç'], [16, 0, 140]);
-        // A voice that doesn't know the mark keeps what it has.
-        let mut ids: HashMap<char, Vec<i64>> = [('_', vec![0]), ('c', vec![16]), ('ç', vec![40])].into();
-        split_cedilla(&mut ids);
-        assert_eq!(ids[&'ç'], [40]);
-    }
-
-    #[test]
     fn pace_follows_slowly() {
         let first = Pace { work: 0.0, speech: 0.0 }.after(10, 1.0, 2.0);
         assert_eq!(first, Pace { work: 0.1, speech: 0.2 });
         let next = first.after(10, 2.0, 2.0);
         assert!((next.work - 0.14).abs() < 1e-6 && (next.speech - 0.2).abs() < 1e-6);
-    }
-
-    /// Clauses as espeak-ng goes through them.
-    #[test]
-    fn marks_come_from_the_text() {
-        for (clause, want) in [
-            ("If you're out, D", ','),
-            ("If you're out, Dr. S", ' '),
-            ("coats: o", ':'),
-            ("ne; t", ';'),
-            ("wo (three) — f", ','),
-            ("our... f", ','),
-            ("Seven? \"", '?'),
-            ("Eight!\"", '!'),
-            ("Gut“, s", ','),
-            ("公园。你", '。'),
-            ("σύ; Ν", '?'),
-            ("and J. S", ' '),
-            ("one two", ' '),
-        ] {
-            let want = if want == '。' { '.' } else { want };
-            assert_eq!(mark(clause, false, "mith"), want, "{clause:?}");
-        }
-        assert_eq!(mark("you need is C. I", false, "t is in"), '.');
-        for (clause, want) in [("ive \"six.\"", '.'), ("on it?", '?'), ("the cable", '.'), ("these:", ':'), ("wait…", '.')] {
-            assert_eq!(mark(clause, true, ""), want, "{clause:?}");
-        }
-    }
-
-    #[test]
-    fn language_switches_are_left_out() {
-        assert_eq!(without_switches("das (en)a(de) b"), "das a b");
-    }
-
-    /// Needs espeak-ng's data: `-- --ignored phonemes_`.
-    #[test]
-    #[ignore]
-    fn phonemes_keep_their_punctuation() {
-        crate::prepare_env();
-        let all = |t: &str| phonemize(t, "en-us").unwrap();
-        for t in [
-            "If you're heading out this evening, I'd take a jacket. Is that all right? Yes! Very much so.",
-            "Ask Dr. Smith, or J. Jones, about 3,000 coats at 3.5 each: e.g. this one.",
-            "She said \"It's done.\" Then she left... and came back",
-            "Nothing here --",
-            "...",
-        ] {
-            eprintln!("{t}\n  {:?}", all(t));
-        }
-        let s = all("If you're heading out this evening, I'd take a jacket. Is that all right?");
-        assert_eq!(s.len(), 2);
-        assert!(s[0].contains(", ") && s[0].ends_with('.') && s[1].ends_with('?'), "{s:?}");
-        assert_eq!(all("If you're out, Dr. Smith has the coats.").len(), 1);
-        assert_eq!(all("Yes. It should be dry today.").len(), 1);
     }
 }

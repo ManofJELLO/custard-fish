@@ -4,7 +4,7 @@
 //! agent), with fillers and "please" either side left out. English's work
 //! in every language, as many people say "stop" whatever they speak.
 
-use crate::lang;
+use crate::lang::{self, spaceless};
 
 /// A spoken command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,19 +182,6 @@ const TABLE: &[Phrases] = &[
         &["læg på", "farvel", "hej hej", "det var det", "det var alt", "afslut samtalen"],
         &["slå lyden fra", "lydløs"],
     ]},
-    Phrases { code: "no", polite: &["takk", "vær så snill", "nå"], commands: [
-        &["stopp", "slutt", "hold opp", "vær stille", "hold kjeft", "nok", "det holder", "avbryt", "glem det"],
-        &["vent", "vent litt", "et øyeblikk", "ett sekund", "et sekund"],
-        &["fortsett", "fortsett bare", "gå videre", "videre"],
-        &["gjenta", "igjen", "en gang til", "si det igjen", "hva sa du", "unnskyld hva"],
-        &["høyere", "snakk høyere", "skru opp"],
-        &["lavere", "snakk lavere", "skru ned"],
-        &["raskere", "fortere", "snakk fortere"],
-        &["saktere", "langsommere", "snakk saktere"],
-        &["ny samtale", "nytt emne"],
-        &["legg på", "ha det", "ha det bra", "hadet", "det var alt", "avslutt samtalen"],
-        &["demp", "slå av lyden", "lydløs"],
-    ]},
     Phrases { code: "fi", polite: &["kiitos", "ole hyvä", "nyt"], commands: [
         &["lopeta", "seis", "pysähdy", "hiljaa", "ole hiljaa", "riittää", "peruuta", "anna olla", "unohda"],
         &["tauko", "odota", "hetki", "odota hetki", "hetkinen", "sekunti"],
@@ -286,6 +273,110 @@ const TABLE: &[Phrases] = &[
         &["închide", "la revedere", "pa", "asta e tot", "încheie conversația"],
         &["pune pe mut", "mut", "oprește sunetul"],
     ]},
+    Phrases { code: "el", polite: &["παρακαλώ", "σε παρακαλώ", "ευχαριστώ", "τώρα"], commands: [
+        &["σταμάτα", "στοπ", "φτάνει", "αρκετά", "ησυχία", "κάνε ησυχία", "σώπα", "άκυρο", "ακύρωσε το", "ξέχνα το", "άσ' το"],
+        &["περίμενε", "περίμενε λίγο", "μισό λεπτό", "ένα λεπτό", "μια στιγμή", "παύση"],
+        &["συνέχισε", "συνέχισε να μιλάς", "προχώρα"],
+        &["επανάλαβε", "πες το ξανά", "ξαναπές το", "άλλη μια φορά", "τι είπες"],
+        &["πιο δυνατά", "μίλα πιο δυνατά", "δυνάμωσε"],
+        &["πιο σιγά", "πιο χαμηλά", "μίλα πιο σιγά", "χαμήλωσε"],
+        &["πιο γρήγορα", "μίλα πιο γρήγορα"],
+        &["πιο αργά", "μίλα πιο αργά"],
+        &["νέα συζήτηση", "νέα συνομιλία", "νέο θέμα"],
+        &["κλείσε", "αντίο", "αυτά", "αυτό ήταν όλο", "τέλος συζήτησης"],
+        &["σίγαση", "κλείσε το μικρόφωνο", "κοιμήσου"],
+    ]},
+    Phrases { code: "bg", polite: &["моля", "моля те", "благодаря", "мерси", "сега"], commands: [
+        &["спри", "стоп", "стига", "достатъчно", "тихо", "млъкни", "отмени", "откажи се", "забрави", "остави"],
+        &["чакай", "почакай", "изчакай", "момент", "един момент", "секунда", "пауза"],
+        &["продължи", "продължавай", "давай нататък", "нататък"],
+        &["повтори", "пак", "кажи го пак", "още веднъж", "отново", "какво каза"],
+        &["по-силно", "по силно", "говори по-силно", "усили"],
+        &["по-тихо", "по тихо", "говори по-тихо", "намали"],
+        &["по-бързо", "по бързо", "говори по-бързо"],
+        &["по-бавно", "по бавно", "говори по-бавно"],
+        &["нов разговор", "нова тема"],
+        &["затвори", "довиждане", "чао", "това е всичко", "край на разговора", "това беше"],
+        &["изключи звука", "изключи микрофона", "заспивай"],
+    ]},
+    Phrases { code: "hr", polite: &["molim", "molim te", "hvala", "sada", "sad"], commands: [
+        &["stani", "stop", "prestani", "dosta", "dovoljno", "tiho", "tišina", "šuti", "prekini", "otkaži", "zaboravi", "pusti to"],
+        &["čekaj", "pričekaj", "čekaj malo", "trenutak", "samo trenutak", "sekundu", "pauza"],
+        &["nastavi", "samo nastavi", "dalje", "nastavi govoriti"],
+        &["ponovi", "opet", "još jednom", "reci to ponovno", "što si rekao"],
+        &["glasnije", "govori glasnije", "pojačaj"],
+        &["tiše", "govori tiše", "stišaj"],
+        &["brže", "govori brže"],
+        &["sporije", "govori sporije", "uspori"],
+        &["novi razgovor", "nova tema"],
+        &["poklopi", "doviđenja", "to je sve", "završi razgovor", "kraj razgovora"],
+        &["isključi zvuk", "isključi mikrofon", "idi spavati"],
+    ]},
+    Phrases { code: "sk", polite: &["prosím", "vďaka", "ďakujem", "teraz"], commands: [
+        &["prestaň", "zastav", "dosť", "stačí", "ticho", "buď ticho", "zruš", "nechaj to tak", "zabudni na to"],
+        &["počkaj", "moment", "chvíľku", "sekundu", "počkaj chvíľu", "pauza"],
+        &["pokračuj", "ďalej", "hovor ďalej"],
+        &["zopakuj", "opakuj", "znova", "ešte raz", "čo si povedal", "čo si hovoril"],
+        &["hlasnejšie", "hovor hlasnejšie", "nahlas", "zosilni"],
+        &["tichšie", "hovor tichšie", "potichu", "stíš"],
+        &["rýchlejšie", "hovor rýchlejšie"],
+        &["pomalšie", "hovor pomalšie", "spomaľ"],
+        &["nová konverzácia", "nový rozhovor", "nová téma"],
+        &["zlož", "dovidenia", "to je všetko", "koniec", "ukonči rozhovor", "ukonči konverzáciu"],
+        &["vypni zvuk", "vypni mikrofón", "choď spať"],
+    ]},
+    Phrases { code: "sl", polite: &["prosim", "hvala", "zdaj"], commands: [
+        &["nehaj", "ustavi", "ustavi se", "stop", "dovolj", "tiho", "tišina", "utihni", "prekliči", "pozabi", "pusti to"],
+        &["počakaj", "čakaj", "počakaj malo", "trenutek", "samo trenutek", "sekundo", "pavza"],
+        &["nadaljuj", "kar nadaljuj", "naprej", "govori naprej"],
+        &["ponovi", "še enkrat", "znova", "povej še enkrat", "kaj si rekel"],
+        &["glasneje", "govori glasneje", "na glas"],
+        &["tišje", "govori tišje", "bolj tiho"],
+        &["hitreje", "govori hitreje"],
+        &["počasneje", "govori počasneje", "upočasni"],
+        &["nov pogovor", "nova tema"],
+        &["odloži", "nasvidenje", "adijo", "to je vse", "končaj pogovor", "konec pogovora"],
+        &["izklopi zvok", "izklopi mikrofon", "pojdi spat"],
+    ]},
+    Phrases { code: "et", polite: &["palun", "aitäh", "tänan", "nüüd"], commands: [
+        &["lõpeta", "stopp", "peatu", "aitab", "piisab", "vait", "ole vait", "vaikust", "tühista", "katkesta", "unusta ära"],
+        &["oota", "oota natuke", "üks hetk", "hetk", "üks sekund", "paus"],
+        &["jätka", "räägi edasi", "edasi"],
+        &["korda", "uuesti", "veel kord", "ütle uuesti", "mis sa ütlesid"],
+        &["valjemini", "räägi valjemini", "kõvemini", "räägi kõvemini"],
+        &["vaiksemalt", "räägi vaiksemalt", "tasemini"],
+        &["kiiremini", "räägi kiiremini"],
+        &["aeglasemalt", "räägi aeglasemalt"],
+        &["uus vestlus", "uus teema"],
+        &["pane toru ära", "head aega", "nägemist", "see on kõik", "lõpeta vestlus"],
+        &["vaigista", "lülita mikrofon välja", "mine magama"],
+    ]},
+    Phrases { code: "lv", polite: &["lūdzu", "paldies", "tagad"], commands: [
+        &["beidz", "apstājies", "stop", "pietiek", "klusu", "apklusti", "atcel", "aizmirsti", "liec mieru"],
+        &["pagaidi", "pagaidi mazliet", "mirkli", "vienu mirkli", "vienu brīdi", "sekundi", "pauze"],
+        &["turpini", "runā tālāk", "tālāk"],
+        &["atkārto", "vēlreiz", "pasaki vēlreiz", "vēl vienu reizi", "ko tu teici"],
+        &["skaļāk", "runā skaļāk"],
+        &["klusāk", "runā klusāk"],
+        &["ātrāk", "runā ātrāk"],
+        &["lēnāk", "runā lēnāk"],
+        &["jauna saruna", "jauna tēma"],
+        &["noliec klausuli", "uz redzēšanos", "atā", "tas ir viss", "beigt sarunu", "beidz sarunu"],
+        &["izslēdz skaņu", "izslēdz mikrofonu", "ej gulēt"],
+    ]},
+    Phrases { code: "lt", polite: &["prašau", "prašom", "ačiū", "dabar"], commands: [
+        &["sustok", "stop", "baik", "gana", "užteks", "pakaks", "tylos", "tyliai", "nutilk", "atšauk", "pamiršk"],
+        &["palauk", "luktelk", "palauk truputį", "minutėlę", "sekundėlę", "vieną minutę", "pauzė"],
+        &["tęsk", "kalbėk toliau", "toliau"],
+        &["pakartok", "dar kartą", "pasakyk dar kartą", "ką sakei"],
+        &["garsiau", "kalbėk garsiau"],
+        &["tyliau", "kalbėk tyliau"],
+        &["greičiau", "kalbėk greičiau"],
+        &["lėčiau", "kalbėk lėčiau"],
+        &["naujas pokalbis", "nauja tema"],
+        &["padėk ragelį", "viso gero", "iki", "iki pasimatymo", "tai viskas", "baik pokalbį"],
+        &["išjunk garsą", "išjunk mikrofoną", "eik miegoti"],
+    ]},
     Phrases { code: "zh", polite: &["请", "吧", "啊", "呀", "嗯", "哦", "呃", "谢谢", "麻烦你"], commands: [
         &["停", "停止", "停下", "停下来", "别说了", "不要说了", "闭嘴", "安静", "够了", "取消", "算了"],
         &["暂停", "等等", "等一下", "等一等", "稍等", "稍等一下", "等会儿"],
@@ -299,6 +390,19 @@ const TABLE: &[Phrases] = &[
         &["挂断", "挂了", "再见", "拜拜", "就这样", "结束对话"],
         &["静音", "关掉声音", "去睡觉"],
     ]},
+    Phrases { code: "ja", polite: &["お願いします", "お願い", "ください", "はい", "じゃあ", "ねえ", "えっと", "もう", "ありがとう"], commands: [
+        &["止まって", "止めて", "ストップ", "やめて", "停止", "静かに", "静かにして", "黙って", "キャンセル", "もういい", "もういいよ", "十分"],
+        &["待って", "ちょっと待って", "一時停止", "ポーズ", "少し待って"],
+        &["続けて", "続き", "続きを話して", "再開", "再開して"],
+        &["もう一度", "もう一回", "もう一度言って", "もう一回言って", "繰り返して", "何て言った", "なんて言った", "何て言ったの"],
+        &["もっと大きく", "大きくして", "音量を上げて", "大きい声で", "もっと大きな声で"],
+        &["もっと小さく", "小さくして", "音量を下げて", "小さい声で", "もっと小さな声で"],
+        &["もっと速く", "もっと早く", "速く話して", "早く話して"],
+        &["もっとゆっくり", "ゆっくり", "ゆっくり話して"],
+        &["新しい会話", "新しい話題", "話題を変えよう", "新しい会話を始めて"],
+        &["さようなら", "バイバイ", "じゃあね", "またね", "以上", "以上です", "会話を終了", "会話を終わる", "切って"],
+        &["ミュート", "ミュートして", "おやすみ", "マイクを切って"],
+    ]},
     Phrases { code: "ko", polite: &["제발", "좀", "지금"], commands: [
         &["멈춰", "그만", "그만해", "정지", "조용히 해", "조용히", "닥쳐", "취소", "됐어", "이제 그만"],
         &["잠깐", "잠깐만", "잠시만", "잠시만요", "일시정지", "일시 정지", "기다려"],
@@ -311,6 +415,19 @@ const TABLE: &[Phrases] = &[
         &["새 대화", "새로운 대화", "새 주제"],
         &["끊어", "전화 끊어", "안녕히 계세요", "잘 있어", "끝", "그게 다야", "대화 종료", "대화 끝"],
         &["음소거", "소리 꺼"],
+    ]},
+    Phrases { code: "ar", polite: &["من فضلك", "لو سمحت", "رجاء", "شكرا", "الآن"], commands: [
+        &["توقف", "قف", "كفى", "يكفي", "اسكت", "اصمت", "هدوء", "إلغاء", "ألغ ذلك", "انس الأمر", "خلاص", "ستوب"],
+        &["انتظر", "لحظة", "دقيقة", "لحظة واحدة", "إيقاف مؤقت", "انتظر لحظة"],
+        &["استمر", "تابع", "أكمل", "واصل", "كمل"],
+        &["كرر", "أعد", "مرة أخرى", "مرة ثانية", "أعد ما قلت", "ماذا قلت", "كرر ذلك"],
+        &["أعلى", "بصوت أعلى", "ارفع الصوت", "ارفع صوتك", "تكلم بصوت أعلى"],
+        &["أخفض", "بصوت أخفض", "اخفض الصوت", "اخفض صوتك", "أهدأ", "وطي الصوت"],
+        &["أسرع", "تكلم أسرع", "بسرعة أكبر"],
+        &["أبطأ", "تكلم أبطأ", "ببطء", "على مهلك"],
+        &["محادثة جديدة", "موضوع جديد", "ابدأ محادثة جديدة"],
+        &["مع السلامة", "وداعا", "إلى اللقاء", "هذا كل شيء", "أنه المحادثة", "إنهاء المحادثة", "باي"],
+        &["كتم الصوت", "اكتم الصوت", "كتم", "اذهب إلى النوم"],
     ]},
     Phrases { code: "hi", polite: &["कृपया", "प्लीज़", "धन्यवाद", "अब"], commands: [
         &["बंद करो", "बस", "बस करो", "चुप", "चुप रहो", "रद्द करो", "जाने दो", "स्टॉप", "रुक जाओ"],
@@ -353,11 +470,6 @@ const TABLE: &[Phrases] = &[
     ]},
 ];
 
-/// A language written without spaces between words.
-pub(crate) fn spaceless(language: &str) -> bool {
-    matches!(language, "zh" | "ja" | "th")
-}
-
 /// Lower case, punctuation out, one space between words (none without
 /// spaces), and the spellings whisper varies on made one.
 pub(crate) fn normalise(text: &str, spaceless: bool) -> String {
@@ -369,8 +481,9 @@ pub(crate) fn normalise(text: &str, spaceless: bool) -> String {
             'ş' => Some('ș'),
             'ţ' => Some('ț'),
             '\u{093C}' => None, // Hindi's nukta, there or not
-            c if c.is_whitespace() || c.is_ascii_punctuation() || "¿¡«»„“”…–—।॥，。！？、：；·".contains(c) => Some(' '),
-            c => Some(c),
+            '،' | '؛' | '؟' => Some(' '),
+            c if c.is_whitespace() || c.is_ascii_punctuation() || "¿¡«»„“”…–—।॥，。！？、：；·「」・".contains(c) => Some(' '),
+            c => lang::plain_arabic(c),
         })
         .collect();
     let words: Vec<&str> = t.split_whitespace().map(|w| w.trim_matches('\'')).filter(|w| !w.is_empty()).collect();
@@ -449,6 +562,12 @@ mod tests {
         assert_eq!(heard("Stop. Stop!", "en"), Some(SpokenCommand::Stop));
         assert_eq!(heard("Okay, never mind, never mind.", "en"), Some(SpokenCommand::Stop));
         assert_eq!(heard("停停停", "zh"), Some(SpokenCommand::Stop));
+        assert_eq!(heard("ちょっと待って。", "ja"), Some(SpokenCommand::Pause));
+        assert_eq!(heard("もっとゆっくりお願いします。", "ja"), Some(SpokenCommand::Slower));
+        assert_eq!(heard("音楽を止めて", "ja"), None);
+        assert_eq!(heard("توقّف، من فضلك.", "ar"), Some(SpokenCommand::Stop));
+        assert_eq!(heard("مرّة أخرى؟", "ar"), Some(SpokenCommand::Repeat));
+        assert_eq!(heard("أوقف الموسيقى", "ar"), None);
         assert_eq!(heard("Stop the stop.", "en"), None);
         assert_eq!(heard("Say that again?", "en"), Some(SpokenCommand::Repeat));
         assert_eq!(heard("Louder, please!", "en"), Some(SpokenCommand::Louder));

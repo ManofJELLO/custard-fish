@@ -1,12 +1,14 @@
-// espeak-rs-sys builds a bundled espeak-ng with CMake, which turns on
-// optional features for libraries it finds installed: pcaudiolib (audio
-// output) and sonic (speed-up). On Linux the system espeak-ng package (whose
-// phoneme data we use) pulls both in, and the crate doesn't link them, so
-// we do. Elsewhere they aren't installed: espeak-ng then leaves pcaudio out
-// and builds sonic into itself.
+// whisper.cpp's Metal code asks which macOS it's on (`@available`), and what
+// answers is in clang's own runtime library, in a folder of clang's that the
+// linker doesn't look in by itself.
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        println!("cargo:rustc-link-lib=dylib=pcaudio");
-        println!("cargo:rustc-link-lib=dylib=sonic");
+    println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
     }
+    let said = std::process::Command::new("clang").arg("--print-search-dirs").output().expect("clang, to build whisper.cpp with");
+    let said = String::from_utf8_lossy(&said.stdout);
+    let folder = said.lines().find_map(|l| l.strip_prefix("libraries: =")).and_then(|l| l.split(':').next());
+    println!("cargo:rustc-link-search={}/lib/darwin", folder.expect("clang names its libraries' folder"));
+    println!("cargo:rustc-link-lib=clang_rt.osx");
 }
