@@ -7,10 +7,10 @@
 //! at all of those and at what it has written so far, until it says that's all.
 //! It's told the language first. It writes nothing for a silence or a hum.
 
-use crate::hearing::{BANDS, Pieces, Sound, forms, giving_back, highest, on_cpu, on_graphics};
+use crate::hearing::{BANDS, GivingBack, Pieces, Sound, forms, highest, on_cpu, on_graphics, parts, settled};
 use crate::supertonic::On;
 use anyhow::{Context, Result, anyhow, ensure};
-use ort::session::{RunOptions, Session, SessionInputValue};
+use ort::session::{Session, SessionInputValue};
 use ort::value::{DynValue, Tensor};
 use std::borrow::Cow;
 use std::path::Path;
@@ -38,12 +38,8 @@ const CLOSE: usize = 10;
 const MOST_A_SECOND: usize = 12;
 const MOST_AT_FIRST: usize = 20;
 
-/// It was taught with clips of up to 35 s. A longer one is cut where it's
-/// quietest between these.
-const CUT_FROM: usize = 16_000 * 25;
+/// It was taught with clips of up to 35 s.
 const LONGEST: usize = 16_000 * 35;
-/// How long a moment that is.
-const QUIET: usize = 16_000 / 10;
 /// Less than this is filled up with silence.
 const LEAST: usize = 16_000 / 2;
 
@@ -54,7 +50,7 @@ pub struct Cohere {
     file: std::path::PathBuf,
     ready: Session,
     write: Session,
-    options: RunOptions,
+    options: GivingBack,
     pieces: Pieces,
     end: usize,
     sound: Sound,
@@ -84,11 +80,16 @@ impl Cohere {
             file: encoder,
             ready: on_cpu(&ready, 2)?,
             write: on_cpu(&write, crate::cpu::hearing_threads().min(4))?,
-            options: giving_back()?,
+            options: GivingBack::new()?,
             pieces,
             end,
             sound: Sound::new(),
         })
+    }
+
+    /// Where the encoder runs now.
+    pub fn on(&self) -> On {
+        self.on
     }
 
     /// What's said in `pcm` (mono, 16 kHz) in `language` ("ja"). `known`: what
@@ -96,7 +97,7 @@ impl Cohere {
     /// once `stop` is set.
     pub fn hear(&mut self, pcm: &[f32], language: &str, known: &[&str], stop: &AtomicBool) -> Result<String> {
         let mut said: Vec<String> = Vec::new();
-        for part in parts(pcm) {
+        for part in parts(pcm, LONGEST) {
             let known = if pcm.len() <= BRIEF { known } else { &[] };
             said.push(self.hear_part(part, language, known, stop)?);
         }
@@ -127,7 +128,7 @@ impl Cohere {
         let (tokens, first, likely) = self.greedy(&sound, language, pcm.len(), stop)?;
         let text = self.text(&tokens);
         // Out of nothing it's not to make a "yes".
-        if known.is_empty() || text.is_empty() || tokens.len() > FEW_TOKENS {
+        if known.is_empty() || text.is_empty() || tokens.len() > FEW_TOKENS || settled(&text, language, known) {
             return Ok(text);
         }
         wanted()?;
@@ -144,9 +145,11 @@ impl Cohere {
                 turned[frame * BANDS + band] = *v;
             }
         }
-        let inputs = ort::inputs!["input_features" => Tensor::from_array(([1, frames, BANDS], turned))?];
-        let mut out = self.encoder.run_with_options(inputs, &self.options)?;
-        out.remove("last_hidden_state").context("the encoder gave nothing")
+        let input = Tensor::from_array(([1, frames, BANDS], turned))?;
+        self.options.run(|options| {
+            let mut out = self.encoder.run_with_options(ort::inputs!["input_features" => &input], options)?;
+            out.remove("last_hidden_state").context("the encoder gave nothing")
+        })
     }
 
     /// `tokens` are written after what's in `memory`: what's remembered then,
@@ -261,34 +264,9 @@ fn as_logarithms(weights: &mut [f32]) {
     weights.iter_mut().for_each(|w| *w -= sum);
 }
 
-/// `pcm` in pieces it can take, cut where it's quietest.
-fn parts(mut pcm: &[f32]) -> Vec<&[f32]> {
-    let mut parts = Vec::new();
-    while pcm.len() > LONGEST {
-        let loud = |i: &usize| pcm[*i..*i + QUIET].iter().map(|s| s * s).sum::<f32>();
-        let cut = (CUT_FROM..LONGEST - QUIET).step_by(QUIET / 2).min_by(|a, b| loud(a).total_cmp(&loud(b))).unwrap_or(CUT_FROM);
-        let (part, rest) = pcm.split_at(cut + QUIET / 2);
-        parts.push(part);
-        pcm = rest;
-    }
-    parts.push(pcm);
-    parts
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn long_speech_is_cut_where_its_quiet() {
-        let mut pcm = vec![0.5; 16_000 * 80];
-        pcm[16_000 * 30..16_000 * 30 + 3200].fill(0.0);
-        let cut: Vec<usize> = parts(&pcm).iter().map(|p| p.len()).collect();
-        assert!((16_000 * 30..16_000 * 30 + 3200).contains(&cut[0]), "{cut:?}");
-        assert!(cut.iter().all(|n| *n <= LONGEST) && cut.iter().sum::<usize>() == pcm.len(), "{cut:?}");
-        assert_eq!(parts(&pcm[..LONGEST]).len(), 1);
-        assert_eq!(parts(&[]).len(), 1);
-    }
 
     #[test]
     fn likelihoods_come_to_one() {

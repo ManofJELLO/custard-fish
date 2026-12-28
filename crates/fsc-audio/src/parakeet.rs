@@ -8,11 +8,11 @@
 //! or none, and says how far to go on. It can't be told the language, or what
 //! to expect, so a lone "oui" may come out as "Ui": see `known`.
 
-use crate::hearing::{BANDS, Pieces, Sound, forms, giving_back, highest, on_cpu, on_graphics};
+use crate::hearing::{BANDS, GivingBack, Pieces, Sound, forms, highest, on_cpu, on_graphics, parts, settled};
 use crate::supertonic::On;
 use fsc_core::models::Ear;
 use anyhow::{Result, anyhow, ensure};
-use ort::session::{RunOptions, Session};
+use ort::session::Session;
 use ort::value::Tensor;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +39,9 @@ const BRIEF: usize = 16_000 * 4;
 /// How many of them are looked at closely.
 const CLOSE: usize = 10;
 
+/// It takes more at once, but the memory for that grows with the square of it.
+const LONGEST: usize = 16_000 * 60;
+
 /// Where the writer is: what it remembers of the tokens so far, and what
 /// that makes it expect.
 #[derive(Clone)]
@@ -62,7 +65,7 @@ pub struct Parakeet {
     on: On,
     predict: Session,
     join: Session,
-    options: RunOptions,
+    options: GivingBack,
     pieces: Pieces,
     sound: Sound,
     /// Nothing written yet.
@@ -89,7 +92,7 @@ impl Parakeet {
             on,
             predict: on_cpu(&predict, 1)?,
             join: on_cpu(&join, 1)?,
-            options: giving_back()?,
+            options: GivingBack::new()?,
             pieces: Pieces::read(&tokens)?,
             sound: Sound::new(),
             start: Written { memory: [vec![0.0; 2 * MEMORY], vec![0.0; 2 * MEMORY]], expects: Vec::new() },
@@ -99,9 +102,21 @@ impl Parakeet {
         Ok(all)
     }
 
+    /// Where the encoder runs now.
+    pub fn on(&self) -> On {
+        self.on
+    }
+
     /// What's said in `pcm` (mono, 16 kHz). `known`: what may well be said on
     /// its own there, as "yes" may: see `AS_GOOD`. An error once `stop` is set.
     pub fn hear(&mut self, pcm: &[f32], known: &[&str], stop: &AtomicBool) -> Result<String> {
+        let known = if pcm.len() <= BRIEF { known } else { &[] };
+        let mut said = parts(pcm, LONGEST).into_iter().map(|part| self.hear_part(part, known, stop)).collect::<Result<Vec<_>>>()?;
+        said.retain(|s| !s.is_empty());
+        Ok(said.join(" "))
+    }
+
+    fn hear_part(&mut self, pcm: &[f32], known: &[&str], stop: &AtomicBool) -> Result<String> {
         let wanted = || if stop.load(Ordering::Relaxed) { Err(anyhow!("not wanted any more")) } else { Ok(()) };
         wanted()?;
         let heard = match self.encode(pcm) {
@@ -118,7 +133,8 @@ impl Parakeet {
         let tokens = self.greedy(&heard, stop)?;
         let text = self.text(&tokens);
         let words = text.split_whitespace().count();
-        if known.is_empty() || pcm.len() > BRIEF || !(1..=FEW_WORDS).contains(&words) {
+        // (None of its languages has a question mark of its own.)
+        if known.is_empty() || !(1..=FEW_WORDS).contains(&words) || settled(&text, "", known) {
             return Ok(text);
         }
         wanted()?;
@@ -136,22 +152,21 @@ impl Parakeet {
     /// `HEARD` numbers for every 80 ms.
     fn encode(&mut self, pcm: &[f32]) -> Result<Vec<f32>> {
         let (bands, frames) = self.sound.bands(pcm);
-        let inputs = ort::inputs![
-            "audio_signal" => Tensor::from_array(([1, BANDS, frames], bands))?,
-            "length" => Tensor::from_array(([1], vec![frames as i64]))?,
-        ];
-        let out = self.encoder.run_with_options(inputs, &self.options)?;
-        let (shape, data) = out["outputs"].try_extract_tensor::<f32>()?;
-        ensure!(shape.len() == 3 && shape[1] as usize == HEARD, "the encoder gave {shape:?}");
-        let steps = shape[2] as usize;
-        let used = (out["encoded_lengths"].try_extract_tensor::<i64>()?.1[0].max(0) as usize).min(steps);
-        let mut heard = vec![0.0; used * HEARD];
-        for (t, step) in heard.as_chunks_mut::<HEARD>().0.iter_mut().enumerate() {
-            for (i, v) in step.iter_mut().enumerate() {
-                *v = data[i * steps + t];
+        let (signal, length) = (Tensor::from_array(([1, BANDS, frames], bands))?, Tensor::from_array(([1], vec![frames as i64]))?);
+        self.options.run(|options| {
+            let out = self.encoder.run_with_options(ort::inputs!["audio_signal" => &signal, "length" => &length], options)?;
+            let (shape, data) = out["outputs"].try_extract_tensor::<f32>()?;
+            ensure!(shape.len() == 3 && shape[1] as usize == HEARD, "the encoder gave {shape:?}");
+            let steps = shape[2] as usize;
+            let used = (out["encoded_lengths"].try_extract_tensor::<i64>()?.1[0].max(0) as usize).min(steps);
+            let mut heard = vec![0.0; used * HEARD];
+            for (t, step) in heard.as_chunks_mut::<HEARD>().0.iter_mut().enumerate() {
+                for (i, v) in step.iter_mut().enumerate() {
+                    *v = data[i * steps + t];
+                }
             }
-        }
-        Ok(heard)
+            Ok(heard)
+        })
     }
 
     /// `token` is written after `before`.

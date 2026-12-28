@@ -261,7 +261,8 @@ language says `models::Ear::of`, and what decides between that and whisper is
 1. The languages one hears as well as whisper's big model: that one, on the graphics (ONNX
    Runtime's WebGPU, as Supertonic) or the CPU. Parakeet has a file for each, Cohere one for
    both. Where it's best is kept in `hearing-place.json` and `hearing-place-cohere.json`;
-   graphics that end fscd twice are left alone.
+   graphics that end fscd twice are left alone, and what's too slow at two starts isn't
+   loaded again until the next version or "Analyze PC".
 2. Swedish and Danish: whisper on a fast GPU, else Parakeet.
 3. The rest (Turkish, Hindi, Indonesian, and "auto"): whisper.
 

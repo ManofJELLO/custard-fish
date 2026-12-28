@@ -58,6 +58,9 @@ pub struct Stt {
     /// Those that are there for the languages they know, and that this PC can
     /// run as far as is known.
     ears: Vec<Ear>,
+    /// Where those this PC may use go, and whether they're to use the graphics.
+    folders: Vec<(Ear, PathBuf)>,
+    graphics: bool,
     /// This PC has no GPU that's fast enough for whisper. (`false`: it has, or
     /// that's not known, as whisper wasn't needed.)
     no_fast_gpu: bool,
@@ -86,7 +89,9 @@ struct Model {
     /// Its file's name.
     name: String,
     engine: Engine,
-    on_cpu: bool,
+    /// Where it runs, as of the last run: an `Ear` goes on with the CPU when
+    /// the graphics fail it.
+    on_cpu: AtomicBool,
     /// It can skip most of the silence whisper pads each clip with
     /// (`window`): the least to go through for a brief clip.
     short_window: Option<usize>,
@@ -374,17 +379,25 @@ fn load_ear(ear: Ear, dir: &Path, graphics: bool, file: Option<&Path>) -> Option
             Ok(engine) => Model::new(file_name(dir), engine, on == On::Cpu, None),
             Err(e) => {
                 eprintln!("fsc: {} didn't load: {e:#}", ear.name());
-                return None;
+                return Tried::Failed;
             }
         };
         let t = timed(Step::StartMainTest, || model.time(limit, false, &AtomicBool::new(false)));
+        // (It goes on with the CPU when the graphics fail it.)
+        if t >= FAILED || on == On::Graphics && model.on_cpu() {
+            return Tried::Failed;
+        }
         if t > SLOW_ON_CPU {
             eprintln!("fsc: {} takes {:.1}s for a word on the {}", ear.name(), t.as_secs_f32(), if on == On::Cpu { "CPU" } else { "graphics" });
-            return None;
+            return Tried::Slow;
         }
-        Some((model, t))
+        Tried::Fine(model, t)
     };
     let mut place = Place::read(file);
+    if place.too_slow(graphics) {
+        eprintln!("fsc: {} is too slow on this PC, as the last starts found (Analyze PC tries it again)", ear.name());
+        return None;
+    }
     let mut on_graphics = None;
     if graphics && ear.ready(dir, true) {
         if place.graphics_end_it() {
@@ -392,25 +405,43 @@ fn load_ear(ear: Ear, dir: &Path, graphics: bool, file: Option<&Path>) -> Option
         } else if place.best() != Some(On::Cpu) {
             // Some drivers end the whole program.
             place.trying();
-            on_graphics = load(On::Graphics, EAR_QUICK);
+            on_graphics = Some(load(On::Graphics, EAR_QUICK));
             place.tried();
         }
     }
     let on_cpu = match &on_graphics {
         // (Once found the best, slow now is a game, say.)
-        Some((_, t)) if *t <= EAR_QUICK || place.best() == Some(On::Graphics) => None,
-        _ if ear.ready(dir, false) => load(On::Cpu, SLOW_ON_CPU),
+        Some(Tried::Fine(_, t)) if *t <= EAR_QUICK || place.best() == Some(On::Graphics) => None,
+        _ if ear.ready(dir, false) => Some(load(On::Cpu, SLOW_ON_CPU)),
         _ => None,
     };
-    let compared = on_cpu.is_some();
-    let (model, t) = match (on_graphics, on_cpu) {
-        (Some(g), Some(c)) => if g.1 <= c.1 { g } else { c },
-        (g, c) => g.or(c)?,
+    let measured = |tried: &Option<Tried>| matches!(tried, Some(Tried::Fine(..) | Tried::Slow));
+    let compared = measured(&on_graphics) && measured(&on_cpu);
+    let slow = matches!(on_cpu, Some(Tried::Slow));
+    let fine = |tried| if let Some(Tried::Fine(model, t)) = tried { Some((model, t)) } else { None };
+    let best = match (fine(on_graphics), fine(on_cpu)) {
+        (Some(g), Some(c)) => Some(if g.1 <= c.1 { g } else { c }),
+        (g, c) => g.or(c),
     };
-    if graphics && (!model.on_cpu && (compared || t <= EAR_QUICK) || model.on_cpu && compared && place.best().is_none()) {
-        place.found(if model.on_cpu { On::Cpu } else { On::Graphics });
+    if best.is_some() || slow {
+        place.was_slow(graphics, best.is_none());
+    }
+    let (model, t) = best?;
+    // Graphics that only failed may do the next time.
+    if graphics && (compared && (!model.on_cpu() || place.best().is_none()) || !model.on_cpu() && t <= EAR_QUICK) {
+        place.found(if model.on_cpu() { On::Cpu } else { On::Graphics });
     }
     Some(model)
+}
+
+/// What came of trying a model.
+enum Tried {
+    /// How long it took over a second of silence.
+    Fine(Model, Duration),
+    /// It's of no use.
+    Slow,
+    /// It didn't load, or didn't run.
+    Failed,
 }
 
 /// Where `ear` runs best on this PC, beside `file`, which says how fast it is.
@@ -426,7 +457,9 @@ fn ear_place(ear: Ear, file: &Path) -> PathBuf {
 /// as it was only tried without (`parakeet::AS_GOOD`).
 pub(crate) fn said_alone(language: &str, over: bool) -> Vec<&'static str> {
     let answers = fsc_core::lang::find(language).map(|l| &l.answers);
-    let answers = answers.into_iter().flat_map(|a| a.consent.iter().chain(a.deny)).copied();
+    // (All of them, those that mean neither too: a word that isn't there may
+    // be taken for one that is.)
+    let answers = answers.into_iter().flat_map(|a| a.consent.iter().chain(a.deny).chain(a.agree).chain(a.hedges)).copied();
     let commands = over.then(|| fsc_core::commands::all(language)).into_iter().flatten();
     // Not "k" or "y", nor Vietnamese's "ko", which are for what's typed.
     let typed = |w: &str| w.is_ascii() && w.len() == 1 || language == "vi" && w == "ko";
@@ -529,7 +562,7 @@ fn load_on_cpu(m: &SpeechModels, speeds: &mut Speeds) -> Result<(Model, Option<M
 }
 
 fn say_ear(ear: Ear, model: &Model) {
-    eprintln!("fsc: speech is heard by {} ({}), on the {}", ear.name(), ear.setting(), if model.on_cpu { "CPU" } else { "graphics" });
+    eprintln!("fsc: speech is heard by {} ({}), on the {}", ear.name(), ear.setting(), if model.on_cpu() { "CPU" } else { "graphics" });
 }
 
 impl Stt {
@@ -581,7 +614,7 @@ impl Stt {
                 }
             })
         };
-        let gpu_problem = on_gpu.as_ref().err().map(|(_, short)| *short).filter(|_| heard_by.as_ref().is_none_or(|m| m.on_cpu));
+        let gpu_problem = on_gpu.as_ref().err().map(|(_, short)| *short).filter(|_| heard_by.as_ref().is_none_or(Model::on_cpu));
         let no_fast_gpu = no_gpu || heard_by.is_none() && on_gpu.is_err();
         let tried = first.is_some() || wanted.is_some() && on_gpu.is_err();
         // It isn't there: which of its files this PC needs.
@@ -632,13 +665,14 @@ impl Stt {
         let there = |p: &Option<PathBuf>| p.as_ref().is_some_and(|p| p.exists());
         let has_smaller = if main.ear().is_some() {
             false
-        } else if main.on_cpu {
+        } else if main.on_cpu() {
             there(&m.slow)
         } else {
             m.cpu.as_ref().is_some_and(|(p, _)| p.exists())
         };
         let ear = main.ear();
-        let there = |ear: Ear| m.folder(ear).is_some_and(|dir| ear.ready(dir, false) || graphics && ear.ready(dir, true));
+        let too_slow = |ear| file.is_some_and(|f| Place::read(Some(&ear_place(ear, f))).too_slow(graphics));
+        let there = |ear: Ear| m.folder(ear).is_some_and(|dir| ear.ready(dir, false) || graphics && ear.ready(dir, true)) && !too_slow(ear);
         // (Tried, it would be in use if it could.)
         let untried = |e: &Ear| !(tried && wanted.is_some_and(|(w, _)| w == *e));
         let ears = Ear::ALL.into_iter().filter(|e| ear == Some(*e) || untried(e) && there(*e)).collect();
@@ -667,6 +701,8 @@ impl Stt {
             has_smaller,
             gpu_try: gpu.then(|| (m.wake.clone(), m.main.clone())),
             ears,
+            folders: Ear::ALL.into_iter().filter_map(|e| Some((e, m.folder(e)?.clone()))).collect(),
+            graphics: graphics && !no_fast_gpu,
             no_fast_gpu,
         })
     }
@@ -718,7 +754,7 @@ impl Stt {
             t => Some(t.min(time(model, limit)?)),
         };
         let mut same = true;
-        if self.main.on_cpu {
+        if self.main.on_cpu() {
             let Some(t) = twice(&self.main, SLOW_ON_CPU) else { return false };
             if t >= FAILED {
                 return true; // says nothing about its speed
@@ -853,7 +889,7 @@ impl Stt {
     /// reply always works.
     pub fn wait_for_speech(&self) {
         let t = Instant::now();
-        while self.main.on_cpu && self.speech_first.load(Ordering::Relaxed) && t.elapsed() < SPEECH_FIRST_MAX {
+        while self.main.on_cpu() && self.speech_first.load(Ordering::Relaxed) && t.elapsed() < SPEECH_FIRST_MAX {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -872,6 +908,15 @@ impl Stt {
     pub fn suits(&self, language: &str) -> bool {
         let ear = Ear::of(language).filter(|e| self.ears.contains(e) && (self.no_fast_gpu || !models::whisper_hears_better(language)));
         self.main.ear() == ear
+    }
+
+    /// Whisper hears `language` for want of a better one that isn't downloaded:
+    /// where that goes (its encoder), as `wants` says for the first language.
+    pub fn lacks(&self, language: &str) -> Option<PathBuf> {
+        let ear = Ear::of(language).filter(|_| self.no_fast_gpu || !models::whisper_hears_better(language))?;
+        let (_, dir) = self.folders.iter().find(|(e, _)| *e == ear)?;
+        let there = ear.files(dir, self.graphics).iter().all(|m| m.path.exists());
+        (self.main.ear().is_none() && !there).then(|| dir.join(ear.encoder(self.graphics)))
     }
 
     fn languages(&self) -> (String, String) {
@@ -971,7 +1016,7 @@ impl Stt {
     }
 
     pub fn on_gpu(&self) -> bool {
-        !self.main.on_cpu
+        !self.main.on_cpu()
     }
 
     /// The wake phrase has a (smaller) model of its own: what's said after
@@ -995,7 +1040,11 @@ impl Model {
     }
 
     fn new(name: String, engine: Engine, on_cpu: bool, short_window: Option<usize>) -> Self {
-        Self { name, engine, on_cpu, short_window, took: AtomicU32::new(0) }
+        Self { name, engine, on_cpu: AtomicBool::new(on_cpu), short_window, took: AtomicU32::new(0) }
+    }
+
+    fn on_cpu(&self) -> bool {
+        self.on_cpu.load(Ordering::Relaxed)
     }
 
     /// `None`: whisper.
@@ -1026,14 +1075,14 @@ impl Model {
         let first = once();
         // On the CPU there's nothing to warm up; and when it's nowhere near,
         // another go would only hold up the start.
-        if (self.on_cpu && (first <= limit || first > limit * 2)) || (known && first <= limit) {
+        if (self.on_cpu() && (first <= limit || first > limit * 2)) || (known && first <= limit) {
             return first;
         }
         let mut best = once();
         if best > limit {
             best = best.min(once());
         }
-        if self.on_cpu { best.min(first) } else { best }
+        if self.on_cpu() { best.min(first) } else { best }
     }
 
     /// Use as much of the window for brief clips as there's time for, `t`
@@ -1068,14 +1117,18 @@ impl Model {
             Engine::Parakeet(parakeet) => {
                 let mut parakeet = parakeet.lock().unwrap_or_else(|e| e.into_inner());
                 let t = Instant::now();
-                let text = parakeet.hear(pcm, known, stop)?;
+                let text = parakeet.hear(pcm, known, stop);
+                self.on_cpu.store(parakeet.on() == On::Cpu, Ordering::Relaxed);
+                let text = text?;
                 self.note(t.elapsed());
                 return Ok((text, t.elapsed()));
             }
             Engine::Cohere(cohere) => {
                 let mut cohere = cohere.lock().unwrap_or_else(|e| e.into_inner());
                 let t = Instant::now();
-                let text = cohere.hear(pcm, language, known, stop)?;
+                let text = cohere.hear(pcm, language, known, stop);
+                self.on_cpu.store(cohere.on() == On::Cpu, Ordering::Relaxed);
+                let text = text?;
                 self.note(t.elapsed());
                 return Ok((text, t.elapsed()));
             }
@@ -1083,7 +1136,7 @@ impl Model {
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         p.set_language((language != "auto" && !language.is_empty()).then_some(language));
         let threads = crate::cpu::threads();
-        p.set_n_threads(if self.on_cpu { threads } else { threads.min(4) });
+        p.set_n_threads(if self.on_cpu() { threads } else { threads.min(4) });
         p.set_no_timestamps(true);
         p.set_no_context(true);
         p.set_suppress_blank(true);
@@ -1382,7 +1435,7 @@ mod tests {
             known.gpu = Some(SlowGpu { took: Duration::from_secs(1), sure, with_small: true });
             known.write(&file, &key);
             let stt = super::Stt::load_knowing(&m, "en", true, &cfg.wake_phrase, Some(&file)).unwrap();
-            assert_eq!(stt.main.on_cpu, sure);
+            assert_eq!(stt.main.on_cpu(), sure);
             let kept = Speeds::read(&file, &key);
             assert_eq!((kept.gpu.is_some(), kept.gpu_fine), (sure, !sure));
         }

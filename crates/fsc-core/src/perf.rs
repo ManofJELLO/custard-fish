@@ -182,10 +182,11 @@ fn short(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(LONGEST).collect::<String>().trim().to_string()
 }
 
-/// A model's file name if it's one FSC downloads; one of the user's own can
-/// be called anything.
+/// A model's file name if it's one FSC downloads, or its folder's; one of the
+/// user's own can be called anything.
 fn model(file: &str) -> String {
-    if model_hashes::SHA256.iter().any(|(n, _)| *n == file) { file.into() } else { "other".into() }
+    let ours = model_hashes::SHA256.iter().any(|(n, _)| *n == file || n.split_once('/').is_some_and(|(folder, _)| folder == file));
+    if ours { file.into() } else { "other".into() }
 }
 
 /// The time and the words of one of our own log lines ("09:00:01 fsc: ...").
@@ -460,6 +461,11 @@ mod tests {
         assert_eq!((r.steps[0].times, r.steps[0].middle_ms, r.steps[0].longest_ms), (3, 63, 90));
         assert_eq!(r.problems, [Went { what: "microphone stopped".into(), times: 2 }]);
         assert!(!r.json().contains("secret") && !r.json().contains("ann") && !r.json().contains("en-M5"));
+        // Those of several files go by their folder.
+        for name in ["parakeet-ultra", "cohere-nano"] {
+            s.hearing.as_mut().unwrap().model = name.into();
+            assert_eq!(Report::of(&here(), Some(&s)).hearing_model.as_deref(), Some(name));
+        }
         // Where whisper runs, when it didn't load.
         s.hearing = Some(Hearing::default());
         let r = Report::of(&here(), Some(&s));

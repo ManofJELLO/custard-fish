@@ -98,11 +98,59 @@ pub fn on_graphics(path: &Path) -> Result<Session> {
 }
 
 /// For runs that give back the memory they worked in: a long question's
-/// would stay for as long as fscd runs.
-pub fn giving_back() -> Result<RunOptions> {
-    let mut options = RunOptions::new()?;
-    options.set("memory.enable_memory_arena_shrinkage", "cpu:0")?;
-    Ok(options)
+/// would stay for as long as fscd runs. A runtime without such memory refuses
+/// to run so, which the first run finds out.
+pub struct GivingBack {
+    options: RunOptions,
+    sure: bool,
+}
+
+impl GivingBack {
+    pub fn new() -> Result<Self> {
+        let mut options = RunOptions::new()?;
+        options.set("memory.enable_memory_arena_shrinkage", "cpu:0")?;
+        Ok(Self { options, sure: false })
+    }
+
+    pub fn run<T>(&mut self, mut run: impl FnMut(&RunOptions) -> Result<T>) -> Result<T> {
+        let ran = run(&self.options);
+        if ran.is_ok() || self.sure {
+            self.sure = true;
+            return ran;
+        }
+        let plain = RunOptions::new()?;
+        // (Failing without them too, it isn't that.)
+        let Ok(done) = run(&plain) else { return ran };
+        (self.options, self.sure) = (plain, true);
+        Ok(done)
+    }
+}
+
+/// `text` is not to be changed into one of `known`: it's one already, or it's
+/// a question ("Yes?" allows nothing).
+pub fn settled(text: &str, language: &str, known: &[&str]) -> bool {
+    use fsc_core::lang::{asks, is_word_char, lower};
+    let plain = |s: &str| lower(s).chars().filter(|c| is_word_char(*c)).collect::<String>();
+    let said = plain(text);
+    text.contains(|c| asks(c, language)) || known.iter().any(|k| plain(k) == said)
+}
+
+/// `pcm` in pieces of at most `longest`, cut where it's quietest in the last
+/// third or so of each: a recording may be minutes long.
+pub fn parts(mut pcm: &[f32], longest: usize) -> Vec<&[f32]> {
+    /// How long a quiet moment is.
+    const QUIET: usize = 16_000 / 10;
+    let mut parts = Vec::new();
+    while pcm.len() > longest {
+        let loud = |i: &usize| pcm[*i..*i + QUIET].iter().map(|s| s * s).sum::<f32>();
+        let from = longest * 5 / 7;
+        let cut = (from..longest - QUIET).step_by(QUIET / 2).min_by(|a, b| loud(a).total_cmp(&loud(b))).unwrap_or(from);
+        let (part, rest) = pcm.split_at(cut + QUIET / 2);
+        parts.push(part);
+        pcm = rest;
+    }
+    parts.push(pcm);
+    parts
 }
 
 /// How a word said on its own is written.
@@ -209,6 +257,47 @@ mod tests {
         // Nothing at all is no trouble.
         assert_eq!(sound.bands(&[]).1, 1);
         assert!(sound.bands(&[0.0; 1600]).0.iter().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn long_speech_is_cut_where_its_quiet() {
+        let longest = 16_000 * 35;
+        let mut pcm = vec![0.5; 16_000 * 80];
+        pcm[16_000 * 30..16_000 * 30 + 3200].fill(0.0);
+        let cut: Vec<usize> = parts(&pcm, longest).iter().map(|p| p.len()).collect();
+        assert!((16_000 * 30..16_000 * 30 + 3200).contains(&cut[0]), "{cut:?}");
+        assert!(cut.iter().all(|n| *n <= longest) && cut.iter().sum::<usize>() == pcm.len(), "{cut:?}");
+        assert_eq!(parts(&pcm[..longest], longest).len(), 1);
+        assert_eq!(parts(&[], longest).len(), 1);
+    }
+
+    #[test]
+    #[ignore = "needs ONNX Runtime"]
+    fn a_runtime_that_keeps_its_memory_will_do() {
+        crate::onnx().unwrap();
+        // It refuses the first options, and takes the plain ones from then on.
+        let (mut giving, mut runs) = (GivingBack::new().unwrap(), 0);
+        let mut refuse = |giving: &mut GivingBack, which: &[u32]| {
+            giving.run(|_| {
+                runs += 1;
+                if which.contains(&runs) { Err(anyhow!("refused")) } else { Ok(()) }
+            })
+        };
+        assert!(refuse(&mut giving, &[1, 2]).is_err(), "it isn't that");
+        assert!(refuse(&mut giving, &[3]).is_ok());
+        assert!(refuse(&mut giving, &[5]).is_err());
+        assert_eq!(runs, 5);
+    }
+
+    #[test]
+    fn a_question_or_an_answer_heard_right_is_left_alone() {
+        for (text, language) in [("Yes?", "en"), ("네?", "ko"), ("Ναι;", "el"), ("はい？", "ja"), ("نعم؟", "ar")] {
+            assert!(settled(text, language, &[]), "{text}");
+        }
+        for (text, language) in [("はい。", "ja"), ("Oui.", "fr"), ("No problem.", "en"), ("没关系。", "zh"), ("Không sao.", "vi"), ("大丈夫。", "ja")] {
+            assert!(settled(text, language, &crate::stt::said_alone(language, false)), "{text}");
+        }
+        assert!(!settled("Ui.", "fr", &crate::stt::said_alone("fr", false)));
     }
 
     #[test]

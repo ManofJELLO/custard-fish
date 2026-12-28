@@ -1691,11 +1691,56 @@ fn nothing_is_said_while_the_pc_is_analyzed() {
     assert!(matches!(events.try_recv(), Ok(AudioEvent::Voice { ok: false, .. })));
     e.queue_speech("Hello.".into());
     assert!(e.unsaid == ["Hello."] && events.try_recv().is_err());
-    (e.analyze_next, e.analyzing) = (false, Some(Later::ready(Err(anyhow::anyhow!("no models")))));
+    (e.analyze_next, e.analyzing) = (None, Some((Reload::Analysis, Later::ready(Err(anyhow::anyhow!("no models"))))));
     e.take_analysis();
     assert!(!e.being_analyzed() && e.unsaid.is_empty());
     assert!(matches!(events.try_recv(), Ok(AudioEvent::Analyzed(None))));
     assert!(matches!(events.try_recv(), Ok(AudioEvent::SpeakingDone)));
+}
+
+/// Another language's models are on their way: what's being said is still
+/// recorded, and heard with those.
+#[test]
+fn a_change_of_language_keeps_the_recording() {
+    let (tx, events) = mpsc::channel();
+    let mut e = Engine::new(VoiceConfig::default(), move |ev| {
+        let _ = tx.send(ev);
+    });
+    let coming = || Later::ready(Err(anyhow::anyhow!("no models")));
+    e.begin_listening(Mic::heard(&[]), false, Vec::new(), true, true);
+    assert!(matches!(events.try_recv(), Ok(AudioEvent::MicLive)));
+    // (There are none before this one either.)
+    e.command(Cmd::Language { whisper: "ja".into(), voice: String::new() });
+    assert!(e.only_reloading() && e.listening.is_some());
+    e.analyze_next = None;
+    e.analyzing = Some((Reload::Language, coming()));
+    let l = e.listening.as_mut().unwrap();
+    (l.speech_start, l.last_speech) = (Some(0), MIC_RATE as usize);
+    l.pcm = vec![0.1; MIC_RATE as usize];
+    e.command(Cmd::Finish);
+    // They didn't load, which it says, and that nothing was dictated.
+    assert!(!e.being_analyzed());
+    let said: Vec<_> = events.try_iter().filter(|ev| !matches!(ev, AudioEvent::Voice { .. })).collect();
+    assert!(
+        matches!(&said[..], [AudioEvent::Transcribing, AudioEvent::Analyzed(None), AudioEvent::Error(_), AudioEvent::Dictated(text)] if text.is_empty()),
+        "{said:?}"
+    );
+}
+
+/// Asked for while another language's models load, it comes after.
+#[test]
+fn the_pc_is_analyzed_after_a_change_of_language() {
+    let (tx, events) = mpsc::channel();
+    let mut e = Engine::new(VoiceConfig::default(), move |ev| {
+        let _ = tx.send(ev);
+    });
+    e.analyzing = Some((Reload::Language, Later::ready(Err(anyhow::anyhow!("no models")))));
+    e.command(Cmd::Analyze);
+    assert!(!e.only_reloading());
+    e.step_analyze();
+    e.take_analysis();
+    assert_eq!((e.analyze_next, e.analyzing.is_none()), (Some(Reload::Analysis), true));
+    assert!(events.try_recv().is_err(), "the UI waits for the analysis");
 }
 
 #[test]
