@@ -42,7 +42,7 @@ pub struct MenuState {
     pub placed: bool,
     /// The language's code (`fsc_core::lang`).
     pub language: &'static str,
-    /// The Piper voice in use, and one being downloaded (percent).
+    /// The voice in use, and one being downloaded (percent).
     pub voice: String,
     pub fetching: Option<(String, u32)>,
     /// How fast it talks, in percent.
@@ -372,29 +372,21 @@ pub fn language_menu(m: &MenuState) -> Item {
     choice(titled("Language", langs[selected].native), "preferences-desktop-locale-symbolic", Some(selected), options)
 }
 
-/// Voice ▸ the language's voices; ones still to download say how big.
+/// Voice ▸ the language's voices; until they're downloaded, how big that is.
 pub fn voice_menu(m: &MenuState) -> Item {
-    let mut keys: Vec<String> = fsc_core::voices::for_language(m.language).map(|v| v.key.to_string()).collect();
-    if !keys.contains(&m.voice) {
-        keys.push(m.voice.clone()); // set by hand in config.toml
-    }
+    let voices: Vec<_> = fsc_core::voices::for_language(m.language).collect();
+    let have = fsc_core::models::has_voice(&m.voice);
     let fetching = |key: &str| m.fetching.as_ref().filter(|(v, _)| v == key).map(|(_, pct)| *pct);
-    // In the list, what a voice's licence limits it to (the title has no room).
-    let label = |key: &str, terms: bool| -> String {
-        let info = fsc_core::voices::find(key);
-        let mut name = info.map(|v| v.label.replace("high quality", tr("high quality"))).unwrap_or_else(|| key.to_string());
-        if let Some(v) = info.filter(|v| terms && !v.terms.is_empty()) {
-            name = format!("{name} · {}", tr(v.terms));
-        }
-        match (fetching(key), info) {
-            (Some(pct), _) => format!("{name} · {}", fill("downloading {pct}%", &[("pct", &pct.to_string())])),
-            (None, Some(v)) if !fsc_core::models::has_voice(key) => format!("{name} · {} MB", v.mb),
-            _ => name,
-        }
+    let label = |v: &fsc_core::voices::VoiceInfo| match fetching(v.key) {
+        Some(pct) => format!("{} · {}", v.label, fill("downloading {pct}%", &[("pct", &pct.to_string())])),
+        None if !have => format!("{} · {} MB", v.label, fsc_core::voices::DOWNLOAD_MB),
+        None => v.label.to_string(),
     };
-    let selected = keys.iter().position(|k| *k == m.voice).unwrap_or(0);
-    let options = keys.iter().map(|k| Opt::new(label(k, true), Command::Voice { name: Some(k.clone()) })).collect();
-    choice(titled("Voice", &label(&m.voice, false)), "audio-speakers-symbolic", Some(selected), options)
+    let selected = voices.iter().position(|v| v.key == m.voice);
+    let options = voices.iter().map(|v| Opt::new(label(v), Command::Voice { name: Some(v.key.into()) })).collect();
+    // A language with no voice (Chinese, for now) has nothing in the list.
+    let title = titled("Voice", &selected.map_or("—".into(), |i| label(voices[i])));
+    choice(title, "audio-speakers-symbolic", selected, options)
 }
 
 /// `voice.speech_rate` as the menu and `fsc speed` say it.
@@ -466,7 +458,7 @@ mod tests {
             anchor: Anchor::Top,
             placed: true,
             language: "en",
-            voice: "en_GB-alan-medium".into(),
+            voice: "en-M5-supertonic".into(),
             fetching: None,
             speed: 100,
             my_voice: false,

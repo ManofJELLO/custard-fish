@@ -14,7 +14,7 @@ impl Aloud {
     }
 
     pub fn sample_rate(&self) -> u32 {
-        self.0.sample_rate()
+        crate::supertonic::SAMPLE_RATE
     }
 
     /// Say `text`, handing over each part as it's made, until `out` returns

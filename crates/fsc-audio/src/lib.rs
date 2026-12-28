@@ -3,7 +3,7 @@
 //! ```text
 //! watch:   mic ─► VAD segments ─► whisper ─► wake phrase? ─► Wake
 //! listen:  mic (16 kHz) ─► Silero VAD endpointing ─► whisper ─► Transcript
-//! speak:   sentence ─► espeak-ng + Piper, or Supertonic (own thread, works ahead) ─► speaker
+//! speak:   sentence ─► Supertonic (own thread, works ahead) ─► speaker
 //! both:    recent samples ─► FFT ─► Spectrum (for the visualiser)
 //! ```
 //!
@@ -33,6 +33,7 @@ mod near;
 mod numbers;
 mod quick;
 mod report;
+mod shortcut;
 mod speaker;
 mod speaking;
 mod speeds;
@@ -201,8 +202,8 @@ enum Cmd {
     WakePhrase(String),
     /// Use another microphone (`voice.input_device`) from now on.
     InputDevice(String),
-    /// Hear `whisper` (a language code or "auto") and speak with Piper
-    /// voice `voice` from now on.
+    /// Hear `whisper` (a language code or "auto") and speak with
+    /// `voice` from now on.
     Language { whisper: String, voice: String },
     /// Learn the user's voice (its events carry this id), or stop learning it.
     Learn(Option<u64>),
@@ -376,25 +377,6 @@ impl AudioHandle {
     }
 }
 
-/// Must be called at the very start of `main`, before any threads exist:
-/// points the bundled espeak-ng at the system's phoneme data.
-pub fn prepare_env() {
-    const VAR: &str = "PIPER_ESPEAKNG_DATA_DIRECTORY";
-    if std::env::var_os(VAR).is_some() {
-        return;
-    }
-    // The app's own copy first (it matches the espeak-ng built in): in a
-    // macOS app's Resources, or beside the program on Windows. Then the
-    // system's, and Homebrew's for a build run from the source tree.
-    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf));
-    let bundled = exe_dir.iter().flat_map(|d| [d.join("../Resources"), d.clone()]);
-    let system = ["/usr/share", "/usr/lib/x86_64-linux-gnu", "/usr/local/share", "/opt/homebrew/share"].map(std::path::PathBuf::from);
-    if let Some(dir) = bundled.chain(system).find(|d| d.join("espeak-ng-data").is_dir()) {
-        // SAFETY: documented to run before any other threads start.
-        unsafe { std::env::set_var(VAR, dir) };
-    }
-}
-
 pub fn spawn<F>(cfg: VoiceConfig, emit: F) -> AudioHandle
 where
     F: Fn(AudioEvent) + Send + 'static,
@@ -483,7 +465,7 @@ struct Engine<F> {
     vad: Option<Vad>,
     stt: Option<Arc<Stt>>,
     tts: Option<Voice>,
-    /// The Piper voice `tts` is (or was meant to be).
+    /// The voice `tts` is (or was meant to be).
     voice: String,
     /// What's to be recognised: `stt`'s language, kept while there's none.
     language: String,
@@ -848,9 +830,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         if let Some(file) = voice_place_file() {
             let _ = std::fs::remove_file(file);
         }
-        if fsc_core::voices::supertonic(&self.voice).is_some() {
-            self.load_voice();
-        }
+        self.load_voice();
         match found {
             Ok(stt) => {
                 eprintln!("fsc: analyzed: speech is heard with {}, on the {}", stt.model, if stt.on_gpu() { "GPU" } else { "CPU" });
@@ -892,14 +872,17 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         let before = self.voice_loading.take();
         self.tts = None;
         let Some(env) = self.env.clone() else { return };
+        if self.voice.is_empty() {
+            eprintln!("fsc: no voice speaks this language: replies are only shown");
+            return;
+        }
         if !models::voice_ready(&self.voice) {
             eprintln!("fsc: voice {} isn't downloaded", self.voice);
             return;
         }
         let (voice, rate, gpu, busy) = (self.voice.clone(), self.cfg.speech_rate, self.cfg.gpu, self.busy.clone());
         let load = move || {
-            // espeak-ng, which Piper's voices read text with, can't be used by
-            // two at once.
+            // One at a time, for their memory.
             before.map(Later::wait);
             while busy.load(std::sync::atomic::Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(50));
@@ -907,10 +890,9 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             let t0 = Instant::now();
             let tts = Tts::load_knowing(&env, &voice, rate, gpu, voice_place_file().as_deref())?;
             let (speed, on) = (tts.speed(), tts.on());
-            if let Some(on) = on {
-                eprintln!("fsc: the voice runs on the {}", if on == supertonic::On::Graphics { "graphics" } else { "CPU" });
-            }
-            let known = timings::Voice { name: voice, speed, on: on.map(|on| if on == supertonic::On::Graphics { "GPU" } else { "CPU" }) };
+            let graphics = on == supertonic::On::Graphics;
+            eprintln!("fsc: the voice runs on the {}", if graphics { "graphics" } else { "CPU" });
+            let known = timings::Voice { name: voice, speed, on: Some(if graphics { "GPU" } else { "CPU" }) };
             Ok((Voice::start(tts)?, known, t0.elapsed()))
         };
         self.voice_loading = Some(Later::spawn("fsc-voice-load", load).unwrap_or_else(|e| Later::ready(Err(e.into()))));
@@ -1921,9 +1903,23 @@ impl<F: Fn(AudioEvent)> Engine<F> {
     }
 }
 
+/// The voice for trying things out: the one in use or, for a language that
+/// has none, an English one if it's here.
+pub(crate) fn test_voice(cfg: &VoiceConfig) -> Option<String> {
+    let voice = cfg.voice();
+    if !voice.is_empty() {
+        return Some(voice);
+    }
+    let english = fsc_core::voices::usual("en")?;
+    models::has_voice(english).then(|| {
+        println!("No voice speaks this language: trying it with an English one.");
+        english.to_string()
+    })
+}
+
 /// `fscd --self-test`: speak a sentence with the voice in use, transcribe it back with
-/// whisper, and report timings. Exercises the models, espeak-ng data and
-/// the GPU without touching the microphone or speakers.
+/// whisper, and report timings. Exercises the models and the GPU
+/// without touching the microphone or speakers.
 pub fn self_test(cfg: &VoiceConfig) -> anyhow::Result<()> {
     use anyhow::Context;
     let missing = models::missing(cfg);
@@ -1937,7 +1933,12 @@ pub fn self_test(cfg: &VoiceConfig) -> anyhow::Result<()> {
     println!("vad      loaded in {:.2}s", t.elapsed().as_secs_f32());
 
     let t = Instant::now();
-    let voice = cfg.voice();
+    let Some(voice) = test_voice(cfg) else {
+        Stt::load(&models::speech_models(cfg), &cfg.spoken().whisper, cfg.gpu, &cfg.wake_phrase)?;
+        println!("whisper  loaded in {:.2}s (gpu: {})", t.elapsed().as_secs_f32(), cfg.gpu);
+        println!("voice    none speaks this language, and there's no other here to try the rest with");
+        return Ok(());
+    };
     let mut tts = Tts::load_knowing(&env, &voice, cfg.speech_rate, cfg.gpu, voice_place_file().as_deref())?;
     println!("voice    loaded in {:.2}s", t.elapsed().as_secs_f32());
 
@@ -1951,15 +1952,15 @@ pub fn self_test(cfg: &VoiceConfig) -> anyhow::Result<()> {
     let sentence = "Custard fish. What is the weather like in London today?";
     let t = Instant::now();
     let pcm = tts.synth(sentence).context("synthesis")?;
-    let secs = pcm.len() as f32 / tts.sample_rate() as f32;
+    let secs = pcm.len() as f32 / supertonic::SAMPLE_RATE as f32;
     println!("voice    {secs:.1}s of speech in {:.2}s", t.elapsed().as_secs_f32());
 
     // Visualiser check: walk the speech in 33 ms hops like playback does.
     let mut an = Analyzer::default();
-    let hop = tts.sample_rate() as usize / 30;
+    let hop = supertonic::SAMPLE_RATE as usize / 30;
     let (mut sum, mut sat, mut n) = (0.0f32, 0usize, 0usize);
     for end in (1024..pcm.len()).step_by(hop) {
-        for v in an.analyze(&pcm[..end], tts.sample_rate()) {
+        for v in an.analyze(&pcm[..end], supertonic::SAMPLE_RATE) {
             sum += v;
             sat += (v >= 0.99) as usize;
             n += 1;
@@ -1972,7 +1973,7 @@ pub fn self_test(cfg: &VoiceConfig) -> anyhow::Result<()> {
     );
 
     // Resample to 16 kHz for VAD + whisper.
-    let mut rs = io::Resampler::new(tts.sample_rate(), MIC_RATE);
+    let mut rs = io::Resampler::new(supertonic::SAMPLE_RATE, MIC_RATE);
     let mut pcm16 = Vec::new();
     rs.push(&pcm, &mut pcm16);
 
@@ -1993,7 +1994,7 @@ pub fn self_test(cfg: &VoiceConfig) -> anyhow::Result<()> {
         "The custard was good, but the fish wasn't.",
     ] {
         let pcm = tts.synth(line)?;
-        let mut rs = io::Resampler::new(tts.sample_rate(), MIC_RATE);
+        let mut rs = io::Resampler::new(supertonic::SAMPLE_RATE, MIC_RATE);
         // With the moment before and the pause after, as the mic has it.
         let mut pcm16 = vec![0.0; PREROLL];
         rs.push(&pcm, &mut pcm16);

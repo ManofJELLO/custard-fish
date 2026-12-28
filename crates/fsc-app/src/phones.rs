@@ -553,10 +553,10 @@ pub mod tests {
     /// The voice in use comes first, and only what's installed is offered.
     #[test]
     fn voices_offered_are_installed() {
-        let voices = Speech { language: "en".into(), voice: "en_GB-alan-medium".into(), rate: 1.0 }.voices("");
+        let voices = Speech { language: "en".into(), voice: "en-M5-supertonic".into(), rate: 1.0 }.voices("");
         assert!(voices.iter().all(|v| fsc_core::models::has_voice(&v.id)));
-        if fsc_core::models::has_voice("en_GB-alan-medium") {
-            assert_eq!(voices[0].id, "en_GB-alan-medium");
+        if fsc_core::models::has_voice("en-M5-supertonic") {
+            assert_eq!(voices[0].id, "en-M5-supertonic");
         }
     }
 }

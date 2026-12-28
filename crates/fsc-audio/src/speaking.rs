@@ -77,17 +77,14 @@ impl<F: Fn(AudioEvent)> Engine<F> {
 
     /// Make sure an output stream is open (idle until speech is queued).
     pub(crate) fn open_player(&mut self) {
-        let Some(tts) = self.tts.as_ref() else { return };
-        // Another voice's: at its rate, this one would be slow and deep, or
-        // quick and high.
-        if self.speaking.as_ref().is_some_and(|s| s.player.rate != tts.sample_rate()) {
-            self.speaking = None;
+        if self.tts.is_none() {
+            return;
         }
         if let Some(s) = self.speaking.as_mut() {
             s.idle_since = None; // it's about to be needed
             return;
         }
-        match Player::open(tts.sample_rate()) {
+        match Player::open(supertonic::SAMPLE_RATE) {
             Ok(player) => {
                 player.set_keep_alive(self.conversation);
                 player.set_gain(self.cfg.volume);

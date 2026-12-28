@@ -261,7 +261,6 @@ def check_model_pins():
                            (ROOT / "crates/fsc-core/src/model_hashes.rs").read_text()))
     try:
         heads = {
-            "PIPER_REV": json.loads(get("https://huggingface.co/api/models/rhasspy/piper-voices"))["sha"],
             "WHISPER_REV": json.loads(get("https://huggingface.co/api/models/ggerganov/whisper.cpp"))["sha"],
             "SPEAKER_REV": json.loads(get("https://huggingface.co/api/models/csukuangfj/speaker-embedding-models"))["sha"],
             "SILERO_REV": json.loads(get("https://api.github.com/repos/snakers4/silero-vad/commits"
@@ -276,26 +275,6 @@ def check_model_pins():
                "packaging/release/model_hashes.py, then test speech")
     else:
         report("OK", "models", "downloads pinned to the newest revisions, with checksums")
-
-
-def check_voices():
-    """Every voice the Voice menu offers (crates/fsc-core/src/voices.rs) is
-    still in Piper's catalogue, with one speaker."""
-    section("Piper voices (Voice menu)")
-    keys = re.findall(r'key: "([^"]+)"', (ROOT / "crates/fsc-core/src/voices.rs").read_text())
-    try:
-        catalogue = json.loads(get("https://huggingface.co/rhasspy/piper-voices/resolve/main/voices.json", timeout=60))
-    except Exception as e:
-        report("WARN", "voices", f"couldn't fetch voices.json: {e}")
-        return
-    gone = [k for k in keys if k not in catalogue]
-    multi = [k for k in keys if k in catalogue and catalogue[k].get("num_speakers", 1) != 1]
-    for k in gone:
-        report("FAIL", "voices", f"{k} is no longer in voices.json; drop it from voices.rs (and lang.rs if it's a default)")
-    for k in multi:
-        report("WARN", "voices", f"{k} now has several speakers")
-    if not gone and not multi:
-        report("OK", "voices", f"all {len(keys)} voices listed")
 
 
 def check_actions():
@@ -421,7 +400,6 @@ def main():
     check_packages()
     check_crates()
     check_models(tested, now)
-    check_voices()
     check_actions()
     check_nix()
     check_style(tested, now)

@@ -150,7 +150,7 @@ impl Report {
             cpu_code: hearing.and_then(|h| h.cpu_code.as_deref()).map(short),
             hearing_model: hearing.map(|h| model(&h.model)),
             wake_model: hearing.and_then(|h| h.wake_model.as_deref()).map(model),
-            voice_quality: voice.map(|v| voice_quality(&v.name).into()),
+            voice_quality: voice.map(|_| "supertonic".into()),
             voice_speed: voice.map(|v| tenths(v.speed)).filter(|s| s.is_finite()),
             voice_on: voice.and_then(|v| v.on).map(Into::into),
             microphone: short(here.microphone),
@@ -186,11 +186,6 @@ fn short(s: &str) -> String {
 /// be called anything.
 fn model(file: &str) -> String {
     if model_hashes::SHA256.iter().any(|(n, _)| *n == file) { file.into() } else { "other".into() }
-}
-
-fn voice_quality(voice: &str) -> &'static str {
-    let last = voice.rsplit('-').next().unwrap_or_default();
-    ["x_low", "low", "medium", "high"].into_iter().find(|q| *q == last).unwrap_or("other")
 }
 
 /// The time and the words of one of our own log lines ("09:00:01 fsc: ...").
@@ -441,7 +436,7 @@ mod tests {
             model: "ggml-base-q8_0.bin".into(),
             wake_model: Some("anns-own.bin".into()),
         };
-        let voice = Voice { name: "en_GB-alan-medium".into(), speed: 2.14, on: Some("CPU") };
+        let voice = Voice { name: "en-M5-supertonic".into(), speed: 2.14, on: Some("CPU") };
         Seen { hearing: Some(hearing), voice: Some(voice), all: Tallies::default() }
     }
 
@@ -460,11 +455,11 @@ mod tests {
         assert_eq!((r.hearing_on.as_deref(), r.gpu_problem.as_deref()), (Some("CPU"), Some("too slow")));
         // A model of the user's own can be called anything.
         assert_eq!((r.hearing_model.as_deref(), r.wake_model.as_deref()), (Some("ggml-base-q8_0.bin"), Some("other")));
-        assert_eq!((r.voice_quality.as_deref(), r.voice_speed, r.voice_on.as_deref()), (Some("medium"), Some(2.1), Some("CPU")));
+        assert_eq!((r.voice_quality.as_deref(), r.voice_speed, r.voice_on.as_deref()), (Some("supertonic"), Some(2.1), Some("CPU")));
         assert_eq!(r.steps.iter().map(|t| &*t.what).collect::<Vec<_>>(), ["start: ready", "popup on screen (key)"]);
         assert_eq!((r.steps[0].times, r.steps[0].middle_ms, r.steps[0].longest_ms), (3, 63, 90));
         assert_eq!(r.problems, [Went { what: "microphone stopped".into(), times: 2 }]);
-        assert!(!r.json().contains("secret") && !r.json().contains("ann") && !r.json().contains("alan"));
+        assert!(!r.json().contains("secret") && !r.json().contains("ann") && !r.json().contains("en-M5"));
         // Where whisper runs, when it didn't load.
         s.hearing = Some(Hearing::default());
         let r = Report::of(&here(), Some(&s));

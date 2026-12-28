@@ -1040,8 +1040,8 @@ fn invented(sentence: &str) -> bool {
     })
 }
 
-/// `s` without its invented sentences. A sentence ends at ".", "!", "?" or
-/// "।" followed by a space or the end (so "Amara.org" stays whole), or at
+/// `s` without its invented sentences. A sentence ends at ".", "!", "?", "।"
+/// or "؟" followed by a space or the end (so "Amara.org" stays whole), or at
 /// Chinese "。！？".
 fn drop_invented(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
@@ -1050,7 +1050,7 @@ fn drop_invented(s: &str) -> String {
     for (i, &c) in chars.iter().enumerate() {
         sentence.push(c);
         let next_blank = chars.get(i + 1).is_none_or(|n| n.is_whitespace());
-        if matches!(c, '。' | '！' | '？') || (matches!(c, '.' | '!' | '?' | '।') && next_blank) {
+        if matches!(c, '。' | '！' | '？') || (matches!(c, '.' | '!' | '?' | '।' | '؟') && next_blank) {
             if !invented(&sentence) {
                 kept.push_str(&sentence);
             }

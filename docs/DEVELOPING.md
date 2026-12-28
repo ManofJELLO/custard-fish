@@ -6,7 +6,7 @@ Notes for working on the code. Using the assistant is covered in the [README](..
 
 ```
 crates/fsc-core   IPC protocol and transport, config, paths, model registry, agent sessions: Claude stream-json, ACP
-crates/fsc-audio  mic/speaker (cpal), Silero VAD + Piper or Supertonic (ONNX Runtime), whisper.cpp STT.
+crates/fsc-audio  mic/speaker (cpal), Silero VAD + Supertonic (ONNX Runtime), whisper.cpp STT.
                   The engine (lib.rs) runs on its own thread; detector.rs hears the wake phrase,
                   listening.rs an utterance, barge.rs talking over a reply, speaking.rs replies,
                   learning.rs the user's voice, live_text.rs live text; later.rs carries every
@@ -86,8 +86,9 @@ packaging/        Hyprland snippet, example config, Arch PKGBUILD + signing key,
   "the", "and", a thinking sound, a trailing comma). Otherwise it's asked again at 2/3 of
   `end_silence_ms`, and if it's still not sure and the words agree, it waits up to twice
   `end_silence_ms`. Used after the
-  wake phrase and while listening; not for dictation. Measured on Piper questions through
-  the wake detector (`turn_ends_when_they_sound_done`): done 0.65 s after the voice rather
+  wake phrase and while listening; not for dictation. Measured on spoken questions (in
+  Piper's voices, which FSC had then) through the wake detector
+  (`turn_ends_when_they_sound_done`): done 0.65 s after the voice rather
   than 1.53 s. Synthetic voices fool the model, though: Piper lets its pitch fall on the
   last word of a half sentence, and "how do I change the," scored 0.97 in all six voices
   tried; trailing "um" or "and" scored 0.01. Hence the words. On AMI meetings (real talk,
@@ -142,7 +143,7 @@ packaging/        Hyprland snippet, example config, Arch PKGBUILD + signing key,
 ## Build
 
 ```sh
-sudo pacman -S --needed clang vulkan-headers espeak-ng qt6-base qt6-declarative qt6-wayland layer-shell-qt
+sudo pacman -S --needed clang vulkan-headers qt6-base qt6-declarative qt6-wayland layer-shell-qt
 cargo fetch --locked && packaging/fix-shaders.sh
 cargo build --release
 ```
@@ -156,9 +157,8 @@ dislikes sustained all-core load, limit it: `CMAKE_BUILD_PARALLEL_LEVEL=4 cargo 
 CI (`ci.yml`) runs every crate's tests on Linux (Debian 13), macOS and Windows, and
 clippy (`-D warnings`) on Linux. It also runs `cargo deny check` (`deny.toml`): known
 security advisories, unmaintained direct dependencies, yanked crates, and licences that
-must suit both AGPL-3.0 and a later paid licence. espeak-ng is GPL-3, and espeak-rs-sys
-declares only MIT, so `deny.toml` names it as GPL-3 itself. A new advisory can fail CI
-with nothing changed here: update the crate, or replace it as chrono was (with jiff).
+must suit both AGPL-3.0 and a later paid licence. A new advisory can fail CI with nothing
+changed here: update the crate, or replace it as chrono was (with jiff).
 
 Previews without running the app:
 - `fscd --dump-icons DIR` writes every tray icon variant as a PNG.
@@ -188,7 +188,7 @@ after so many looks (one a 32 ms chunk), by the thread's name ("fsc-turn", "fsc-
 quick, and everything 1 s late. `FSC_TRACE_TURN=1` prints what each pause was decided on.
 
 `FSC_TEST_PACED=1` paces the voice tests the same way, as on a quick PC, and takes out
-the rest of what changes from run to run: Piper's voices leave out their random noise,
+the rest of what changes from run to run (a voice says a text the same way each time):
 whisper counts every run as 0.32 s, and a small model on the CPU goes through the least
 of its window. The same test then hears the same words every time, on any machine. The
 `voice` workflow (`.github/workflows/voice.yml`) runs them that way on CI's CPU with
@@ -255,24 +255,28 @@ checks the same reply against a pretend speaker.
 
 ## Supertonic's voices
 
-Supertonic 3 (`fsc-audio/src/supertonic.rs`) is a second kind of voice, for a build without
-eSpeak NG (see COMMERCIAL.md): it reads letters rather than phonemes. Its ten voices speak
-all of FSC's languages but Norwegian and Chinese, from one download of 400 MB. They're
-named "en-F1-supertonic", so the language still comes first, and `config::voice_for` keeps
+Supertonic 3 (`fsc-audio/src/supertonic.rs`) makes all of FSC's speech since 0.38. Up to
+then most voices were Piper's, which read phonemes from eSpeak NG: that's GPL, which
+rules out a paid licence for FSC, and Supertonic sounds more alive. It reads letters. Its ten
+voices speak 31 languages, among them all of FSC's but Chinese, from one download of 400 MB.
+An old Piper voice in a config file becomes F5 or M5 in the same language
+(`voices::in_place_of`); the setting is still called `piper_voice`, as config files and
+HyprCustard know it. They're named "en-F1-supertonic", so the language still comes first, and `config::voice_for` keeps
 the voice when the language changes. Supertone stopped working on it in September 2026. The
 files come from their archive; the code that runs them is FSC's own, and there's no way to
 train it further, as neither the means nor the recordings were released.
 
-Measured 2026-12-26 on a Ryzen 7 5800XT with a Radeon RX 9060 XT, a reply of 15 seconds
+Measured 2026-12-27 on a Ryzen 7 5800XT with a Radeon RX 9060 XT, a reply of 15 seconds
 (`supertonic_speed`):
 
 | | Starts after | Speech made, against the time it takes to say | Processor time |
 |---|---|---|---|
-| Graphics | 0.13 s | 28 times as fast | 0.4 s |
-| CPU, 4 threads | 0.30 s | 9 times | 5.6 s |
-| CPU, one core of it | 0.34 s | 5 times | 4.8 s |
+| Graphics | 0.09 s | 41 times as fast | 0.25 s |
+| CPU, 4 cores | 0.16 s | 24 times | 2.2 s |
+| CPU, one core of it | 0.3 s | 9 times | 3.2 s |
 
-Alan (Piper) makes it 39 times as fast in 130 MB of memory; Supertonic takes 400 to 500.
+It takes 400 to 500 MB of memory. (Alan, the Piper voice before it: 39 times as fast on the
+CPU, in 130 MB.)
 
 - **Graphics or CPU:** `Tts::load` times the graphics (ONNX Runtime's WebGPU: Vulkan,
   Direct3D 12 or Metal). Under 8 times as fast, it times the CPU too, and stays with the
@@ -284,21 +288,82 @@ Alan (Piper) makes it 39 times as fast in 130 MB of memory; Supertonic takes 400
   `--features fsc-app/voice-gpu` and Dawn's library beside fscd, which all packages have but
   Nix's. `gh workflow run ci.yml -f voice=true` has it speak on GitHub's Macs and Windows.
 - **Every core:** `quick.rs` changes the models as they're loaded, or they'd use only two.
-- **Steps:** 8, or 5 when 8 wouldn't be done in time. Whisper heard 1.5% of the letters
-  wrong with 8, 1.6% with 5 and 38% with 3.
-- **Tried and dropped:** reusing the guidance (every step does its work twice, with and
-  without the voice and text) on every other step makes it hiss. 8-bit weights are 1.5
+- **Steps:** its makers go from noise to speech in 8 steps, and look twice at each (with and
+  without the voice and text, to go further the way those differ). That was nine tenths of
+  the work. FSC does it in 4 steps with one look at each: see "Fewer steps" below.
+- **Tried and dropped:** 8-bit weights are 1.5
   times as fast on the CPU but less clear on one without VNNI. A lower priority for busy
   programs did next to nothing.
 - **Ends:** it leaves about half a second of quiet on both sides of everything it says;
-  `trimmed` takes that off. It's also about 8 dB quieter than Alan, which `louder` makes up.
+  `trimmed` takes that off. It's also about 8 dB quieter than FSC used to speak, which `louder` makes up.
 - **Numbers:** two of the ten voices said "$1,250.99" as "1,050.99". `numbers.rs` writes
   amounts, decimals and versions out in English; other languages still go as they are, and
   Hindi's numbers and Hungarian's times come out badly.
 
 `cargo test -p fsc-audio --release -- --ignored --nocapture supertonic_round_trip` says
-FSC's own phrases in all 21 languages and has whisper hear them back. The settings above it
-in `tests.rs` pick languages and voices, take your own lines, and keep the sound.
+FSC's own phrases in all 31 languages and has whisper hear them back. The settings above it
+in `tests.rs` pick languages and voices, take your own lines, and keep the sound. Of the ten
+added on 2026-12-27, whisper's full model got at most 3.0% of the letters wrong; small-q8_0,
+for PCs without a fast GPU, 2 to 9%, but 17% in Latvian and 13 to 16% in Lithuanian.
+
+`phrase_in_other_languages` says "custard fish" as a speaker of each would and checks that it
+wakes. Whisper writes it in their alphabet, so `wake.rs` compares by sound
+(`alphabets.rs`). Before that it never woke in Russian, Ukrainian, Hindi or Korean. Now 14
+languages do 6 times in 6 with the full model, but for Turkish (3; "To start fish"), Polish
+(4) and Vietnamese (5).
+
+**Fewer steps** (`shortcut.rs`, `voices/shortcut.bin`): a copy of the model that takes the
+steps was taught to land where the makers' own does (distillation, which their paper names as
+the next thing to do). On 2 threads of the 5800XT it makes speech 15 times as fast as it's
+said instead of 5.4. Measured 2026-12-27:
+
+| | Runs of the model | From the sound after 64 steps | Letters wrong, 31 languages |
+|---|---|---|---|
+| Makers' 8 steps, 2 looks | 16 | 4.1 dB | 1.4% |
+| 4 of them | 8 | 7.3 dB | |
+| Taught, 4 steps, 1 look | 4 | 3.5 dB | 1.3% |
+
+Pitch, brightness, clearness and the quiet in pauses are the same to 0.2 dB or semitones, and
+listening blind, back to back, to six voices, they could hardly be told apart. How it was
+done, so it can be done again:
+
+- 4,160 texts out of FSC's own translations and documentation, in 31 languages, said by the ten
+  voices, mixes of them and our four, 0.8 to 1.25 times as fast as usual. No recordings, so no
+  licence but the model's.
+- The makers' model takes each from noise to speech in 32 steps, with guidance, closer
+  together at the start: `t = u - 0.4 (cos(πu/2) - 1 + u)`. Its place after each quarter is kept.
+- The copy is given one of those places and learns to reach the next in one step (2,400
+  rounds of 8 texts, Adam, 3e-4 falling), then, for half of 800 more, to go all the way from
+  the noise on its own. The makers' weights stay as they are: what's learnt is a product of two
+  narrow matrices (rank 32) for each big weight, and a change to each number of the small ones.
+- Only spacing the steps better, or learning how much each should count, wasn't enough: 5 steps
+  with two looks came to 4.8 dB. Rules that go by the steps before (Adams-Bashforth) were worse
+  than plain ones.
+
+`FSC_TEST_SHORTCUT=none` has the tests go the makers' way, and a file's name another one's.
+
+**FSC's own voices** (`voices::OWN`: a British and a New York/New Jersey woman and man, in
+`fsc-audio/voices`, English only) run on the same download. A voice is 50 rows of 256
+numbers for its sound and 8 of 16 for its timing. They were made on 2026-12-27 from VCTK's
+recordings, with scripts that aren't in this repository:
+
+1. The recordings cleaned of hiss and breaths first: Supertonic learns those as part of the
+   voice, and the first try had them in every pause. Then, for each of 47 people, the numbers
+   with which it best explains their recordings.
+   Done to Supertonic's own F3 and M2 from their sound alone, it gave them back (0.92 and
+   0.93 alike to CAM++, where two clips of one person are 0.85).
+2. The average of a group: 14 women and 10 men for the British ones; for New York and New
+   Jersey the only four there are, the women's numbers moved by the average difference
+   between women and men for the man, and the other way round.
+3. Changes that take it away from every person recorded, leaving the accent, and its timing
+   set so that it talks as fast as F5. The most alike is now 0.51 to 0.56; people's most alike stranger among them is 0.53 on average, 0.66 at
+   most. The plain averages were 0.62 to 0.67. Moved too far, a voice stutters on short
+   phrases ("Sorry, sorry"), which only a literal listener shows: whisper small tidies it.
+   The middle of their pauses is at −100 dB, where F5's and M5's is at −60.
+
+The British ones say "grass" and "path" as F5 and M5 do, the only British ones of
+Supertonic's ten. Nothing measured tells New York from other American accents in these
+recordings, so that rests on listening. Northern England's vowels ("bus") didn't carry over.
 
 ## Recognising the user's voice
 
@@ -315,7 +380,7 @@ silence makes all voices look alike.
 - `FSC_SV_REF=DIR cargo test -p fsc-audio --release -- --ignored sherpa` checks the
   prints against sherpa-onnx's own (`DIR/ref.json` with the clips as raw f32, made by its
   Python package).
-- `cargo test -p fsc-audio --release -- --ignored only_my_voice` learns one Piper voice
+- `cargo test -p fsc-audio --release -- --ignored only_my_voice` learns one voice
   from a passage and checks that only it wakes the wake detector, over talk too.
 - The log's *like theirs* lines give every score: ask for them if it ignores someone, or
   lets the TV through.
@@ -334,7 +399,7 @@ follow-up `Listening` that starts with what was said (`AudioEvent::Interrupted`)
 Measured in the virtual-mic rig with FSC's speech played through a room impulse response
 into the fake mic (as in the echo rig): onsets from the echo were up to 8 dB above the
 floor, the user's 13 to 18 dB, in a room where the speaker is as loud as the user and
-one 6 dB louder. `short_words_over_speech` (ignored; needs Piper voices) checks that no
+one 6 dB louder. `short_words_over_speech` (ignored) checks that no
 nod is read as a stop. Set `FSC_TRACE_BARGE=1` to log each onset's level above the floor.
 
 ## Spoken commands
@@ -349,7 +414,7 @@ phrase's 2 s timeout) until "go on" or `HELD_MAX`.
 
 What's said over a reply is heard with `Listen::Over`, a prompt listing the commands and
 nods (English only; other languages' prompts get read into short answers). In
-`commands_over_speech` (ignored; four Piper voices, 68 cases) it heard 66 right against 62
+`commands_over_speech` (ignored; four of Piper's voices then, 68 cases) it heard 66 right against 62
 with the usual prompt, and turned no nod or noise into a command, though noise comes out
 as "Yeah." with it: so it isn't used while a permission question is open.
 `phrases_are_unambiguous` checks every language has phrases and none means two things.

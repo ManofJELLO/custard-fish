@@ -325,9 +325,6 @@ struct State {
     voice_name: String,
     /// A voice being switched to once it's downloaded.
     wanted: Option<String>,
-    /// A voice chosen that isn't in the list, saved once its download
-    /// works (with the `piper_voice` to go back to if it doesn't).
-    unsaved: Option<(String, String)>,
     /// The voice in use being downloaded, and how far (percent).
     fetching: Option<(String, u32)>,
     /// Learning the user's voice: the popup line that says what to do, and
@@ -349,9 +346,6 @@ struct State {
     analyzing: bool,
     /// That's asked for, but something said is still being written out.
     analyze_waits: bool,
-    /// Every voice download running (one per voice: two would write the
-    /// same file).
-    downloads: Vec<String>,
     /// Say a sample when this voice has loaded (it was just chosen).
     sample_for: Option<String>,
     /// Tell the agent about a language change with the next prompt (its
@@ -684,8 +678,6 @@ impl Controller {
                 analyzing: false,
                 analyze_waits: false,
                 wanted: None,
-                unsaved: None,
-                downloads: Vec::new(),
                 sample_for: None,
                 language_note: None,
                 cut_off: None,
@@ -1319,7 +1311,7 @@ impl Controller {
                 self.st.voice = Voice { stt, tts, loaded: true };
                 self.fetch_live();
                 let voice = self.st.voice_name.clone();
-                if missing_models && !fsc_core::models::has_voice(&voice) && stt {
+                if missing_models && !voice.is_empty() && !fsc_core::models::has_voice(&voice) && stt {
                     // Only the voice is missing (a new language, or the
                     // locale's after an update): fetch it now.
                     self.fetch_voice(&voice);
@@ -1353,7 +1345,7 @@ impl Controller {
                 if let Some(sample) = sample {
                     // Just chosen: let it say hello, whatever `speak` is set to.
                     self.audio.speak(sample);
-                } else if !ok && self.st.fetching.is_none() {
+                } else if !ok && !voice.is_empty() && self.st.fetching.is_none() {
                     self.flash_meta_for(&fill("VOICE {name} UNAVAILABLE", &[("name", &voice.to_uppercase())]), Duration::from_secs(6));
                 }
                 self.push_tray();
@@ -2617,7 +2609,8 @@ impl Controller {
         // A voice chosen for the old language doesn't carry over. Saved by
         // name (not left empty) so tools reading the config, like
         // HyprCustard, see which files it needs.
-        let piper_voice = config::voice_for(&spoken, &self.st.piper_voice);
+        // With none for the new language, it's kept for the next.
+        let piper_voice = Some(config::voice_for(&spoken, &self.st.piper_voice)).filter(|v| !v.is_empty()).unwrap_or(self.st.piper_voice.clone());
         let saved = Config::save_value("voice", "language", &setting)
             .and_then(|()| Config::save_value("voice", "piper_voice", &piper_voice));
         let st = &mut self.st;
@@ -2662,56 +2655,34 @@ impl Controller {
             let mut lines: Vec<String> = fsc_core::voices::for_language(code)
                 .map(|v| {
                     let mark = if v.key == current { "*" } else { " " };
-                    let have = if fsc_core::models::has_voice(v.key) { String::new() } else { format!(", {} MB to download", v.mb) };
-                    let terms = if v.terms.is_empty() { String::new() } else { format!(", {}", v.terms) };
-                    format!("{mark} {}  ({}{terms}{have})", v.key, v.label)
+                    let have = if fsc_core::models::has_voice(v.key) { String::new() } else { format!(", {} MB to download", fsc_core::voices::DOWNLOAD_MB) };
+                    format!("{mark} {}  ({}{have})", v.key, v.label)
                 })
                 .collect();
-            if fsc_core::voices::find(&current).is_none() {
-                lines.push(format!("* {current}"));
+            if lines.is_empty() {
+                lines.push(format!("no voice for {} yet: replies are only shown", self.st.spoken.language().name));
             }
             return Reply::state(lines.join("\n"));
         };
-        let name = name.trim().to_string();
-        let setting = if name.is_empty() || name == "default" {
-            let st = &self.st;
-            st.spoken.language().voice(&st.spoken.region).to_string()
-        } else {
-            name
-        };
+        let name = name.trim();
+        let setting = if name.is_empty() || name == "default" { fsc_core::voices::usual(code).unwrap_or_default() } else { name };
         if !setting.is_empty() {
-            if setting.split('-').count() != 3 {
-                return Reply::err(format!("{setting:?} isn't a voice's name (like de_DE-thorsten-medium; `fsc voice` lists them)"));
-            }
-            if config::voice_language(&setting) != code && self.st.spoken.whisper == code {
-                return Reply::err(format!(
-                    "{setting} speaks another language; change the language first (`fsc language {}`)",
-                    config::voice_language(&setting)
-                ));
+            let Some(v) = fsc_core::voices::find(setting) else {
+                return Reply::err(format!("{setting:?} isn't a voice's name (like en-F1-supertonic; `fsc voice` lists them)"));
+            };
+            if v.lang != code && self.st.spoken.whisper == code {
+                return Reply::err(format!("{setting} speaks another language; change the language first (`fsc language {}`)", v.lang));
             }
         }
-        // A voice from the list exists; any other is saved only once its
-        // download shows it does, so a misspelt name isn't kept.
-        let known = fsc_core::voices::find(&setting).is_some() || fsc_core::models::has_voice(&setting);
-        let saved = {
-            let st = &mut self.st;
-            let previous = std::mem::replace(&mut st.piper_voice, setting.clone());
-            if known {
-                st.unsaved = None;
-                Some(Config::save_value("voice", "piper_voice", &setting))
-            } else {
-                st.unsaved = Some((setting.clone(), previous));
-                None
-            }
-        };
+        self.st.piper_voice = setting.to_string();
+        let saved = Config::save_value("voice", "piper_voice", setting);
         let voice = self.apply_voice(true);
         let label = fsc_core::voices::find(&voice).map(|v| v.label).unwrap_or(&voice);
         let coming = self.st.wanted.is_some();
         match saved {
-            None => Reply::state(format!("downloading {label}; it's saved as your voice once it's here")),
-            Some(Ok(())) if coming => Reply::state(format!("downloading {label}; the current voice speaks until then")),
-            Some(Ok(())) => Reply::state(format!("speaking with {label}")),
-            Some(Err(e)) => Reply::unsaved(format!("speaking with {label} until fscd restarts"), &e),
+            Ok(()) if coming => Reply::state(format!("downloading {label}; the current voice speaks until then")),
+            Ok(()) => Reply::state(format!("speaking with {label}")),
+            Err(e) => Reply::unsaved(format!("speaking with {label} until fscd restarts"), &e),
         }
     }
 
@@ -2726,7 +2697,8 @@ impl Controller {
             if sample && voice != st.voice_name {
                 st.sample_for = Some(voice.clone());
             }
-            if here(&voice) {
+            // None speaks this language: nothing to wait for.
+            if here(&voice) || voice.is_empty() {
                 st.wanted = None;
                 st.voice_name = voice.clone();
             } else {
@@ -2744,27 +2716,21 @@ impl Controller {
         if here(&voice) {
             let label = fsc_core::voices::find(&voice).map(|v| v.label).unwrap_or(&voice);
             self.flash_meta(&fill("VOICE: {name}", &[("name", &label.to_uppercase())]));
-        } else {
+        } else if !voice.is_empty() {
             self.fetch_voice(&voice);
         }
         self.push_tray();
         voice
     }
 
-    /// Download `voice` in the background (once at a time per voice).
+    /// Download `voice` in the background, and with it all the others.
     fn fetch_voice(&mut self, voice: &str) {
-        {
-            let st = &mut self.st;
-            if st.downloads.iter().any(|v| fsc_core::models::same_download(v, voice)) {
-                // Already coming: just show its progress again.
-                if st.fetching.as_ref().is_none_or(|(v, _)| v != voice) {
-                    st.fetching = Some((voice.to_string(), 0));
-                }
-                return;
-            }
-            st.downloads.push(voice.to_string());
-            st.fetching = Some((voice.to_string(), 0));
+        if let Some((coming, _)) = self.st.fetching.as_mut() {
+            // Picked while they're on their way: its progress from now on.
+            *coming = voice.to_string();
+            return;
         }
+        self.st.fetching = Some((voice.to_string(), 0));
         self.flash_meta_for(tr("DOWNLOADING VOICE…"), Duration::from_secs(60));
         self.push_tray();
         let tx = self.events.clone();
@@ -2772,21 +2738,17 @@ impl Controller {
         std::thread::spawn(move || {
             let files = fsc_core::models::voice_files(&voice);
             let size = |m: &fsc_core::models::ModelFile| m.path.metadata().map_or(0, |f| f.len());
-            // All its files together. A voice that isn't listed is nearly all
-            // in its first, whose size comes with it.
-            let all = fsc_core::voices::find(&voice).map(|v| v.mb as u64 * 1_000_000);
+            // All its files together.
+            let all = fsc_core::voices::DOWNLOAD_MB as u64 * 1_000_000;
             let mut last = u32::MAX;
             let mut result = Ok(None);
-            for (i, m) in files.iter().enumerate() {
+            for m in &files {
                 if m.path.exists() {
                     continue;
                 }
                 let before: u64 = files.iter().map(size).sum();
-                let r = fsc_core::models::download(m, |done, total| {
-                    let pct = match all.or(total.filter(|_| i == 0)) {
-                        Some(t) => ((before + done) * 100 / t.max(1)).min(99) as u32,
-                        None => 99,
-                    };
+                let r = fsc_core::models::download(m, |done, _| {
+                    let pct = ((before + done) * 100 / all).min(99) as u32;
                     if pct != last && pct % 5 == 0 {
                         last = pct;
                         let _ = tx.send_blocking(AppEvent::VoiceFetch { voice: voice.clone(), progress: Ok(Some(pct)) });
@@ -2802,35 +2764,23 @@ impl Controller {
     }
 
     fn voice_fetch(&mut self, voice: String, progress: Result<Option<u32>, String>) {
-        // Another may have been picked since that comes in the same download.
-        let voice = self.st.wanted.clone().filter(|w| fsc_core::models::same_download(w, &voice)).unwrap_or(voice);
+        // Another may have been picked since: it's in the same download.
+        let voice = self.st.wanted.clone().unwrap_or(voice);
         let current = self.st.wanted.as_deref() == Some(voice.as_str()) || self.st.voice_name == voice;
         match progress {
             Ok(Some(pct)) => {
-                let st = &mut self.st;
-                if current && st.fetching.is_none() {
-                    st.fetching = Some((voice.clone(), pct));
-                }
-                if let Some(f) = st.fetching.as_mut().filter(|(v, _)| *v == voice) {
-                    f.1 = pct;
-                }
+                self.st.fetching = Some((voice, pct));
                 if current {
                     self.flash_meta_for(&fill("DOWNLOADING VOICE · {pct}%", &[("pct", &pct.to_string())]), Duration::from_secs(60));
                 }
             }
             Ok(None) => {
                 eprintln!("fsc: downloaded voice {voice}");
-                self.end_fetch(&voice);
+                self.st.fetching = None;
                 if current {
                     let st = &mut self.st;
                     st.wanted = None;
                     st.voice_name = voice.clone();
-                    let unsaved = st.unsaved.take_if(|(v, _)| *v == voice);
-                    if unsaved.is_some()
-                        && let Err(e) = Config::save_value("voice", "piper_voice", &voice)
-                    {
-                        eprintln!("fsc: could not save the voice: {e:#}");
-                    }
                     let whisper = self.st.spoken.whisper.clone();
                     self.audio.set_language(whisper, voice);
                     self.restore_meta();
@@ -2838,14 +2788,11 @@ impl Controller {
             }
             Err(e) => {
                 eprintln!("fsc: could not download voice {voice}: {e}");
-                self.end_fetch(&voice);
+                self.st.fetching = None;
                 // Back to what was there: the voice in use speaks on.
                 let st = &mut self.st;
                 if st.wanted.as_deref() == Some(voice.as_str()) {
                     st.wanted = None;
-                }
-                if let Some((_, previous)) = st.unsaved.take_if(|(v, _)| *v == voice) {
-                    st.piper_voice = previous;
                 }
                 if current {
                     self.flash_meta_for(tr("VOICE DOWNLOAD FAILED"), Duration::from_secs(8));
@@ -2854,15 +2801,6 @@ impl Controller {
             }
         }
         self.push_tray();
-    }
-
-    /// `voice`'s download is over (another may have started since).
-    fn end_fetch(&mut self, voice: &str) {
-        let st = &mut self.st;
-        st.downloads.retain(|v| !fsc_core::models::same_download(v, voice));
-        if st.fetching.as_ref().is_some_and(|(v, _)| fsc_core::models::same_download(v, voice)) {
-            st.fetching = None;
-        }
     }
 
     /// `fsc my-voice`: learn the user's voice, forget it, or say whether it's known.

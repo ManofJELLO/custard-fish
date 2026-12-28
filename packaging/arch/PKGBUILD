@@ -5,7 +5,7 @@
 #   cd packaging/arch && makepkg -si
 
 pkgname=custard-fish
-pkgver=0.37.2
+pkgver=0.38.0
 pkgrel=1
 pkgdesc="Voice desktop assistant for Wayland desktops on Claude, Codex, Antigravity or OpenCode (wake word, push-to-talk, tray)"
 arch=(x86_64)
@@ -18,7 +18,6 @@ provides=("fishsticks-and-custard=$pkgver")
 depends=(
   gcc-libs glibc qt6-base qt6-declarative qt6-wayland wayland layer-shell-qt
   pipewire alsa-lib vulkan-icd-loader
-  espeak-ng pcaudiolib libsonic
 )
 makedepends=(git cargo clang cmake vulkan-headers shaderc)
 optdepends=(

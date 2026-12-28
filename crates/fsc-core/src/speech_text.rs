@@ -5,15 +5,16 @@
 /// Below this many characters, keep accumulating rather than speaking a
 /// fragment like "Yes." on its own (fewer gaps between clips).
 const MIN_CHUNK: usize = 24;
-/// The same for Chinese, whose characters carry more each.
+/// The same for Chinese and Japanese, whose characters carry more each.
 const MIN_CHUNK_CJK: usize = 8;
 
-/// Ends a sentence when followed by a space: ".", "!", "?", and Hindi's "।".
-fn spaced_end(c: char) -> bool {
-    matches!(c, '.' | '!' | '?' | '।')
+/// Ends a sentence when followed by a space: ".", "!", "?" (in Greek ";", in
+/// Arabic "؟"), and Hindi's "।".
+fn spaced_end(c: char, language: &str) -> bool {
+    matches!(c, '.' | '!' | '।') || c != '？' && lang::asks(c, language)
 }
 
-/// Ends a Chinese sentence, with no space after it.
+/// Ends a Chinese or Japanese sentence, with no space after it.
 fn cjk_end(c: char) -> bool {
     matches!(c, '。' | '！' | '？')
 }
@@ -113,10 +114,11 @@ impl SentenceBuffer {
 
     /// Byte index just past a sentence end: `.`/`!`/`?`/`।` followed by
     /// whitespace (so "3.5" and "e.g.x" don't split; "U.S. " by the word after),
-    /// Chinese `。！？`, or a newline.
+    /// Chinese and Japanese `。！？`, or a newline.
     /// The text before each position never changes, so a position that
     /// wasn't a boundary never becomes one: the scan resumes where it stopped.
     fn boundary(&mut self) -> Option<usize> {
+        let language = self.language().code;
         let mut sc = self.scan;
         let mut found = None;
         for (off, c) in self.buf[sc.pos..].char_indices() {
@@ -131,7 +133,7 @@ impl SentenceBuffer {
                 }
                 sc.unsure = None;
             }
-            if c.is_whitespace() && sc.chars >= MIN_CHUNK && sc.prev.is_some_and(spaced_end) {
+            if c.is_whitespace() && sc.chars >= MIN_CHUNK && sc.prev.is_some_and(|p| spaced_end(p, language)) {
                 let end = i + c.len_utf8();
                 if sc.prev != Some('.') || !is_short_for(&self.buf[..i - 1]) {
                     found = Some(end);
@@ -143,7 +145,9 @@ impl SentenceBuffer {
                 found = Some(i + 1);
                 break;
             }
-            if sc.prev.is_some_and(cjk_end) && !cjk_end(c) && sc.chars >= MIN_CHUNK_CJK {
+            // Not before the quote's end, in "「はい。」".
+            let more = cjk_end(c) || matches!(c, '」' | '』' | '）' | '”');
+            if sc.prev.is_some_and(cjk_end) && !more && sc.chars >= MIN_CHUNK_CJK {
                 found = Some(i);
                 break;
             }
@@ -392,7 +396,7 @@ mod tests {
             if c == '\n' && buf[..i].trim().len() >= 2 {
                 return Some(i + 1);
             }
-            if prev.is_some_and(spaced_end) && c.is_whitespace() && buf[..i].trim().chars().count() >= MIN_CHUNK {
+            if prev.is_some_and(|p| spaced_end(p, "en")) && c.is_whitespace() && buf[..i].trim().chars().count() >= MIN_CHUNK {
                 return Some(i + c.len_utf8());
             }
             if prev.is_some_and(cjk_end) && !cjk_end(c) && buf[..i].trim().chars().count() >= MIN_CHUNK_CJK {

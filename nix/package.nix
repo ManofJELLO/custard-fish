@@ -17,9 +17,6 @@
   pipewire,
   vulkan-loader,
   vulkan-headers,
-  espeak-ng,
-  pcaudiolib,
-  sonic,
   grim,
   slurp,
   wl-clipboard,
@@ -88,12 +85,7 @@ let
     "XDG_DATA_DIRS"
     "XDG_CONFIG_DIRS"
     "ALSA_PLUGIN_DIR"
-    "PIPER_ESPEAKNG_DATA_DIRECTORY"
   ];
-
-  # espeak-ng's phoneme data, for Piper's voices. Without MBROLA, which the
-  # app never uses and which would bring about 640 MB of voices along.
-  espeak = espeak-ng.override { mbrolaSupport = false; };
 in
 rustPlatform.buildRustPackage {
   pname = "custard-fish";
@@ -145,16 +137,13 @@ rustPlatform.buildRustPackage {
     pipewire
     vulkan-loader
     vulkan-headers
-    espeak
-    pcaudiolib
-    sonic
   ];
 
   # CMake is for the crates' build scripts, not this package.
   dontUseCmakeConfigure = true;
 
   # QMAKE here rather than in env: qtbase's setup hook sets it to its own.
-  # The C++ builds (whisper.cpp, espeak-ng, aws-lc) run side by side inside
+  # The C++ builds (whisper.cpp, aws-lc) run side by side inside
   # cargo's jobs and each starts its own compilers: keep each to the cores
   # Nix gave this build, and at most 4, or memory runs out.
   preBuild = ''
@@ -172,7 +161,6 @@ rustPlatform.buildRustPackage {
   };
 
   qtWrapperArgs = [
-    "--set-default PIPER_ESPEAKNG_DATA_DIRECTORY ${espeak}/share"
     # Nix's ALSA looks for plugins beside itself, so on other distributions
     # their config's PipeWire plugin isn't found and the mic fails. (NixOS's
     # config names the plugin by its full path, so this changes nothing there.)

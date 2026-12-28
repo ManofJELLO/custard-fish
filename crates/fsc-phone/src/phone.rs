@@ -334,7 +334,7 @@ mod tests {
     fn languages_without_spaces_have_words_too() {
         assert!(may_be_all("今天的天气怎么样", "zh-CN") && !may_be_all("天气", "zh-CN"));
         assert!(may_be_all("What's the weather like?", "en-US") && !may_be_all("What was the", "en-US") && !may_be_all("Hello there", "en-US"));
-        assert_eq!(wait_for_more("Hva er været og", "nb-NO"), 3000);
+        assert_eq!(wait_for_more("Hvad er vejret og", "da-DK"), 3000);
     }
 
     #[test]

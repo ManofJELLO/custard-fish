@@ -20,7 +20,8 @@ you spoke, reads the reply aloud.
   locally. Only the text of what you ask goes to the agent.
 - **Remembers what matters.** It keeps a short list of facts about you between
   conversations. It's a plain file you can read, edit or delete.
-- **Speaks 23 languages**, with a choice of voices for each. The menus and popup are in all 23 too.
+- **Speaks 31 languages**, with a choice of voices for each, and understands Chinese too.
+  The menus and popup are in all 22.
 - **Fits your desktop.** It takes its colours from your Qt or GTK theme (on a Mac, from
   the system), and comes in four styles: its own, or HyprCustard's neumorphic,
   neubrutalism and frosted acrylic.
@@ -63,7 +64,7 @@ you spoke, reads the reply aloud.
 - **An account with one of the agents** (see [Choosing an agent](#choosing-an-agent)).
   Claude Code is the default. OpenCode needs no account at all.
 - **For voice:** a microphone, and speakers or headphones. Typing works without either.
-- **About 1 GB of disk** for the speech models.
+- **About 1.2 GB of disk** for the speech models.
 - **On Linux, a graphics card with Vulkan drivers** makes speech recognition fast: AMD
   (`vulkan-radeon`), Intel (`vulkan-intel`) or NVIDIA (`nvidia-utils`, or `vulkan-nouveau`
   with the open driver). On Debian and Ubuntu, AMD and Intel's come in
@@ -87,7 +88,7 @@ you spoke, reads the reply aloud.
    [Claude Code](https://claude.com/claude-code) CLI and run `claude` once to sign in. For
    the others, see [Choosing an agent](#choosing-an-agent).
 
-3. **Download the speech models** (about 1 GB), then check them:
+3. **Download the speech models** (about 1.2 GB), then check them:
 
    ```sh
    fsc fetch-models
@@ -121,7 +122,7 @@ microphone access again.
 3. **Choose what else it sets up.** It installs for you only, without an administrator
    prompt, and adds itself to the Start menu. It can also:
    - start the assistant when you sign in, and add a desktop icon
-   - download the speech models (about 1 GB)
+   - download the speech models (about 1.2 GB)
    - make the `claude` command work in terminals, if Claude is installed but isn't on
      your PATH
    - make the `fsc` command work in terminals
@@ -191,8 +192,7 @@ updates**.
    [Claude Code](https://claude.com/claude-code) CLI and run `claude` once to sign in. For
    the others, see [Choosing an agent](#choosing-an-agent).
 
-5. **Download the speech models** (about 1 GB, including a voice for your desktop's
-   language), then check them:
+5. **Download the speech models** (about 1.2 GB), then check them:
 
    ```sh
    fsc fetch-models
@@ -669,34 +669,41 @@ can be used too: set `backend = "acp"` and its `command` in the settings file.
 ## Languages and voices
 
 It speaks and listens in English, German, French, Spanish, Italian, Portuguese, Dutch,
-Polish, Swedish, Danish, Norwegian, Finnish, Czech, Russian, Ukrainian, Turkish, Hungarian,
-Romanian, Chinese (Mandarin), Korean, Hindi, Vietnamese and Indonesian. At first it uses
-your desktop's language, or English if that isn't on the list.
+Polish, Swedish, Danish, Finnish, Czech, Slovak, Slovenian, Croatian, Bulgarian, Greek,
+Estonian, Latvian, Lithuanian, Russian, Ukrainian, Turkish, Hungarian, Romanian, Arabic,
+Japanese, Korean, Hindi, Vietnamese and Indonesian. It listens in Chinese (Mandarin) too, but
+has no voice for it for now: replies are only shown. At first it uses your desktop's
+language, or English if that isn't on the list.
 
-Chinese, Korean, Hindi, Vietnamese and Indonesian are new. Their spoken *yes* and *no*
-were tested with synthetic voices only, and Vietnamese answers often weren't recognised
-that way. If you speak one of them, a report of how it does for you would help. Japanese
-and Thai aren't available yet: their voices need a different speech engine.
+Arabic, Bulgarian, Croatian, Estonian, Greek, Japanese, Latvian, Lithuanian, Slovak and
+Slovenian are new. Neither they nor Chinese, Korean, Hindi, Vietnamese and Indonesian have
+been tried by people who speak them, only with synthetic voices, and their translations
+haven't been checked by one. Vietnamese answers often weren't recognised that way. Without a
+fast graphics card, when a smaller speech model listens, Latvian and Lithuanian come out with
+about one letter in seven wrong. If you speak any of these, a report of how it does for you
+would help.
 
-On Linux, install `noto-fonts-cjk` for Chinese and Korean text in the popup, and
-`noto-fonts` for Hindi.
+On Linux, install `noto-fonts-cjk` for Chinese, Japanese and Korean text in the popup, and
+`noto-fonts` for Arabic and Hindi.
 
 Pick another language from the tray's **Language** menu, or with `fsc language de`. It
 then listens for that language, speaks it, and tells the agent to reply in it.
 Permission questions are asked in it too, and *yes* and *no* are understood in that
-language as well as in English. The first time you pick a language, its voice
-downloads (60 to 120 MB), and it says hello when it's ready.
+language as well as in English. It says hello in the new language when it's ready.
 
 The tray menu, the popup and the desktop notifications switch to that language as
 well. The dot-matrix status word (READY, LISTENING…) is translated where its 5×7 letters
-can draw it; in Chinese, Korean, Hindi and Vietnamese it stays in English. Replies on the
-command line (`fsc status` and the rest) stay in English, for scripts. The translations
+can draw it; in Arabic, Chinese, Japanese, Korean, Hindi and Vietnamese it stays in English.
+Replies on the command line (`fsc status` and the rest) stay in English, for scripts. The translations
 are in `crates/fsc-core/ui/`, one file per language: corrections are welcome.
 
-The **Voice** menu lists every voice available for the language, with its download size.
+The **Voice** menu lists the voices: five women's (F1 to F5) and five men's (M1 to M5),
+which each speak every language and stay with you when you change it, and for English four
+more, British and New York/New Jersey. They all come in one download (400 MB).
 
-The wake phrase doesn't change with the language. To use one in your own language, see
-below.
+The wake phrase doesn't change with the language, but say it with your own accent: it's
+recognised however the speech model spells it ("Кастерд фиш", "カスタードフィッシュ"). To use one
+in your own language, see below.
 
 ## The wake phrase
 
@@ -1098,10 +1105,8 @@ under the same licence, with its source. A [commercial licence](COMMERCIAL.md) i
 planned for those who can't do that. Versions 0.23.0 and earlier were released under the
 MIT licence, and stay under it. To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-It's built on eSpeak NG, whisper.cpp, ONNX Runtime, Qt and more, and downloads speech
-models and voices with licences of their own. [THIRD-PARTY.md](THIRD-PARTY.md) lists
-them. Some voices are for non-commercial use only: for use in a business, it says which
-to pick. The popup's font is [0xProto](https://github.com/0xType/0xProto) with the icons
+It's built on whisper.cpp, ONNX Runtime, Qt and more, and downloads speech models and
+voices with licences of their own. [THIRD-PARTY.md](THIRD-PARTY.md) lists them. The popup's font is [0xProto](https://github.com/0xType/0xProto) with the icons
 of [Nerd Fonts](https://www.nerdfonts.com), under the
 [SIL Open Font License](crates/fsc-app/fonts/OFL.txt).
 

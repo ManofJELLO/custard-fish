@@ -5,24 +5,30 @@
 pub const ROWS: usize = 7;
 pub const COLS: usize = 5;
 
-/// Each row is 5 bits, MSB = leftmost column. Latin with the accents and
-/// Cyrillic the status words need (`ui_text`), besides plain A-Z.
+/// Each row is 5 bits, MSB = leftmost column. Latin with the accents, and the
+/// Cyrillic and Greek the status words need (`ui_text`), besides plain A-Z.
 pub fn glyph(c: char) -> [u8; ROWS] {
     let c = c.to_uppercase().next().unwrap_or(c);
-    // Cyrillic letters drawn as the Latin ones they look like.
+    // Cyrillic and Greek letters drawn as the ones they look like.
     let same = match c {
-        'А' => 'A',
-        'В' => 'B',
-        'Е' => 'E',
-        'К' => 'K',
-        'М' => 'M',
-        'Н' => 'H',
-        'О' => 'O',
-        'Р' => 'P',
+        'А' | 'Α' => 'A',
+        'В' | 'Β' => 'B',
+        'Е' | 'Ε' => 'E',
+        'К' | 'Κ' => 'K',
+        'М' | 'Μ' => 'M',
+        'Н' | 'Η' => 'H',
+        'О' | 'Ο' => 'O',
+        'Р' | 'Ρ' => 'P',
         'С' => 'C',
-        'Т' => 'T',
-        'Х' => 'X',
-        'І' => 'I',
+        'Т' | 'Τ' => 'T',
+        'Х' | 'Χ' => 'X',
+        'І' | 'Ι' => 'I',
+        'Ζ' => 'Z',
+        'Ν' => 'N',
+        'Υ' => 'Y',
+        'Γ' => 'Г',
+        'Π' => 'П',
+        'Φ' => 'Ф',
         c => c,
     };
     more(same).unwrap_or_else(|| basic(same))
@@ -44,17 +50,21 @@ fn more(c: char) -> Option<[u8; ROWS]> {
     const C: [u8; 5] = [0b01110, 0b10001, 0b10000, 0b10001, 0b01110];
     const E: [u8; 5] = [0b11111, 0b10000, 0b11110, 0b10000, 0b11111];
     const I: [u8; 5] = [0b01110, 0b00100, 0b00100, 0b00100, 0b01110];
+    const L: [u8; 5] = [0b10000, 0b10000, 0b10000, 0b10000, 0b11111];
     const O: [u8; 5] = [0b01110, 0b10001, 0b10001, 0b10001, 0b01110];
     const R: [u8; 5] = [0b11110, 0b10001, 0b11110, 0b10010, 0b10001];
     const S: [u8; 5] = [0b01111, 0b10000, 0b01110, 0b00001, 0b11110];
     const T: [u8; 5] = [0b11111, 0b00100, 0b00100, 0b00100, 0b00100];
     const U: [u8; 5] = [0b10001, 0b10001, 0b10001, 0b10001, 0b01110];
     const Y: [u8; 5] = [0b10001, 0b01010, 0b00100, 0b00100, 0b00100];
+    const Z: [u8; 5] = [0b11111, 0b00010, 0b00100, 0b01000, 0b11111];
     const ACUTE: [u8; 2] = [0b00010, 0b00100];
     const CIRCUMFLEX: [u8; 2] = [0b00100, 0b01010];
     const DIAERESIS: [u8; 2] = [0b01010, 0];
     const CARON: [u8; 2] = [0b01010, 0b00100];
     const BREVE: [u8; 2] = [0b10001, 0b01110];
+    const MACRON: [u8; 2] = [0b01110, 0];
+    const TILDE: [u8; 2] = [0b01101, 0b10010];
     const CEDILLA: [u8; 2] = [0b00100, 0b01000];
     const OGONEK: [u8; 2] = [0b00010, 0b00001];
     Some(match c {
@@ -64,15 +74,26 @@ fn more(c: char) -> Option<[u8; ROWS]> {
         'Ă' => above(BREVE, A),
         'Å' => [0b00100, 0b01010, 0b00100, 0b01010, 0b10001, 0b11111, 0b10001],
         'Ą' => below(A, OGONEK),
+        'Ā' => above(MACRON, A),
         'Æ' => [0b01111, 0b10100, 0b10100, 0b11111, 0b10100, 0b10100, 0b10111],
         'Ç' => below(C, CEDILLA),
         'Ć' => above(ACUTE, C),
+        'Č' => above(CARON, C),
         'É' => above(ACUTE, E),
         'Ê' => above(CIRCUMFLEX, E),
+        'Ę' => below(E, OGONEK),
+        'Ē' => above(MACRON, E),
+        'Ė' => above([0b00100, 0], E),
+        'Ķ' => below([0b10010, 0b10100, 0b11000, 0b10100, 0b10010], CEDILLA),
         'Í' => above(ACUTE, I),
+        'Ī' => above(MACRON, I),
+        'Į' => below(I, OGONEK),
         'İ' => above([0b00100, 0], I),
         'Ł' => [0b01000, 0b01000, 0b01010, 0b01100, 0b11000, 0b01000, 0b01111],
+        'Ľ' => [0b10001, 0b10010, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+        'Ļ' => below(L, CEDILLA),
         'Ó' => above(ACUTE, O),
+        'Õ' => above(TILDE, O),
         'Ö' => above(DIAERESIS, O),
         'Ø' => [0b01110, 0b10011, 0b10101, 0b10101, 0b10101, 0b11001, 0b01110],
         'Ř' => above(CARON, R),
@@ -80,8 +101,12 @@ fn more(c: char) -> Option<[u8; ROWS]> {
         'Š' => above(CARON, S),
         'Ş' | 'Ș' => below(S, CEDILLA),
         'Ț' | 'Ţ' => below(T, CEDILLA),
+        'Ť' => above(CARON, T),
+        'Ú' => above(ACUTE, U),
+        'Ū' => above(MACRON, U),
         'Ü' => above(DIAERESIS, U),
         'Ý' => above(ACUTE, Y),
+        'Ž' => above(CARON, Z),
         '¿' => [0b00100, 0, 0b00100, 0b01000, 0b10000, 0b10001, 0b01110],
         'Б' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10001, 0b10001, 0b11110],
         'Г' => [0b11111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000],
@@ -108,6 +133,13 @@ fn more(c: char) -> Option<[u8; ROWS]> {
         'Э' => [0b01110, 0b10001, 0b00001, 0b00111, 0b00001, 0b10001, 0b01110],
         'Ю' => [0b10010, 0b10101, 0b10101, 0b11101, 0b10101, 0b10101, 0b10010],
         'Я' => [0b01111, 0b10001, 0b10001, 0b01111, 0b00101, 0b01001, 0b10001],
+        'Δ' => [0b00100, 0b01010, 0b01010, 0b10001, 0b10001, 0b10001, 0b11111],
+        'Θ' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b01110],
+        'Λ' => [0b00100, 0b01010, 0b01010, 0b10001, 0b10001, 0b10001, 0b10001],
+        'Σ' => [0b11111, 0b10000, 0b01000, 0b00100, 0b01000, 0b10000, 0b11111],
+        'Ω' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b11011],
+        // Greek's question mark.
+        ';' => [0, 0b01100, 0b01100, 0, 0b01100, 0b00100, 0b01000],
         _ => return None,
     })
 }

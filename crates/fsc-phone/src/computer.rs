@@ -769,7 +769,7 @@ mod tests {
     impl Host for Fscd {
         fn voices(&self, language: &str) -> Vec<Voice> {
             assert_eq!(language, "en-GB");
-            vec![Voice { id: "en_GB-alan-medium".into(), name: "Alan (GB)".into() }]
+            vec![Voice { id: "en-M5-supertonic".into(), name: "Supertonic M5".into() }]
         }
 
         fn heard(&self, what: Heard) {

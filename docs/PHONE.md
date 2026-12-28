@@ -68,7 +68,7 @@ open that page). `Texts.kt` looks at it each time the app comes into sight.
   lacks a text, or has one that isn't shown. For a new language: a file there, a line in `words.rs`
   and one in `languages.xml`.
 - The word at the top is drawn in dots, smaller if it's long. Where the dot font hasn't the letters
-  (Chinese, Korean, Hindi, Vietnamese) it's written.
+  (Chinese, Japanese, Korean, Arabic, Hindi, Vietnamese) it's written.
 - The computer is told the language as they connect (`Hello`). Its agent is told to answer in it, the
   voices it offers are for it, and it sends the permission question as a whole sentence in it. A
   language we have no texts for is still heard, answered and spoken, with the app in English.
@@ -248,7 +248,7 @@ was meant for "Send" does nothing.
 - Question sent to the first spoken word: 1.2 to 1.6 s, 0.6 to 1.0 s of it Claude's; about the same
   through the relay.
 
-- From the first written words to the first sound, on a desktop's CPU: Alan 0.5 to 0.7 s,
+- From the first written words to the first sound, on a desktop's CPU: Alan (a Piper voice, gone since) 0.5 to 0.7 s,
   Supertonic 0.6 to 1 s. A first sentence must be complete before it's said.
 
 ## Worth knowing

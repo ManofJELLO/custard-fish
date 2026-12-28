@@ -1748,7 +1748,7 @@ fn a_phone_is_answered_in_its_language() {
     r.phone(ask(2, "en-GB"));
     assert!(!r.told().0[0].contains("eply in"));
     r.agent(done(false));
-    r.phone(ask(3, "ja-JP"));
+    r.phone(ask(3, "nb-NO"));
     assert!(r.told().0[0].contains("Reply in the language they ask in."));
 }
 

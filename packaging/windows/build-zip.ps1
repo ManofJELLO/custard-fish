@@ -1,5 +1,5 @@
 # Build the Windows app folder and zip it: fscd.exe and fsc.exe with Qt, the
-# C++ runtime, the Vulkan loader and espeak-ng's phoneme data beside them, so
+# C++ runtime and the Vulkan loader beside them, so
 # it runs unzipped anywhere. Then start it once, show the popup and check it
 # drew, so a broken bundle fails here and not on someone's PC.
 #
@@ -23,7 +23,7 @@ New-Item -ItemType Directory -Force $app | Out-Null
 Copy-Item "$release\fscd.exe", "$release\fsc.exe" $app
 # What runs Supertonic's voices on the graphics, and the shader compiler it uses.
 Copy-Item "$release\webgpu_dawn.dll", "$release\dxcompiler.dll" $app
-# The licence, and the parts' licences (espeak-ng's GPL asks for them).
+# The licence, and the parts' licences.
 Copy-Item "$root\LICENSE", "$root\THIRD-PARTY.md" $app
 
 # whisper's CPU code for several kinds of processor, beside fscd, which picks
@@ -42,24 +42,6 @@ Copy-Item "$cpu\out\*.dll" $app
 foreach ($lib in "base", "cpu-sse42", "cpu-sandybridge", "cpu-haswell", "cpu-alderlake") {
     if (-not (Test-Path "$app\ggml-$lib.dll")) { throw "no ggml-$lib.dll in the CPU code" }
 }
-
-# espeak-ng's phoneme data, from its own Windows installer: the same 1.52 as
-# the espeak-ng built into fscd (espeak-rs-sys). fscd looks for it beside
-# itself (fsc_audio::prepare_env).
-$espeakUrl = "https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi"
-$espeakSha = "7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9"
-$msi = "$Out\espeak-ng.msi"
-Invoke-WebRequest -Uri $espeakUrl -OutFile $msi
-$got = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLower()
-if ($got -ne $espeakSha) { throw "espeak-ng.msi: sha256 $got, expected $espeakSha" }
-$unpacked = "$Out\espeak-ng"
-if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
-# An administrative install only unpacks the files, with their folders.
-$p = Start-Process msiexec.exe -ArgumentList "/a", "`"$msi`"", "/qn", "TARGETDIR=`"$unpacked`"" -Wait -PassThru
-if ($p.ExitCode -ne 0) { throw "msiexec /a espeak-ng.msi failed: $($p.ExitCode)" }
-$phontab = Get-ChildItem $unpacked -Recurse -Filter phontab | Select-Object -First 1
-if (-not $phontab) { throw "no espeak-ng-data in espeak-ng.msi" }
-Copy-Item -Recurse $phontab.Directory.FullName "$app\espeak-ng-data"
 
 # Qt's libraries, plugins and the QML modules the popup imports.
 # --no-compiler-runtime: not Microsoft's runtime installer; its DLLs go in below.

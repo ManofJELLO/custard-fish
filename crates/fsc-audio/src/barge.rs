@@ -3,6 +3,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use fsc_core::lang::spaceless;
 
 /// The mic kept open after an utterance until the spoken reply has
 /// finished. On Bluetooth headsets, closing the mic flips the headset back
@@ -143,7 +144,7 @@ impl Tail {
 /// last), was no more than a nod to it, or that coming back. A nod to a
 /// question answers it.
 pub(crate) fn only_over(text: &str, said: &[String], language: &str) -> bool {
-    let asked = said.last().is_some_and(|s| s.trim_end().ends_with(['?', '？']));
+    let asked = said.last().is_some_and(|s| s.trim_end().ends_with(|c| fsc_core::lang::asks(c, language)));
     let said: Vec<&str> = said.iter().map(String::as_str).collect();
     (!asked && just_a_nod(text, language)) || sounds_like_ours(text, &said)
 }
@@ -318,11 +319,6 @@ pub(crate) const STOP_WORDS: &[&str] = &[
     "安静",
 ];
 
-/// A language written without spaces between words.
-pub(crate) fn spaceless(language: &str) -> bool {
-    matches!(language, "zh" | "ja" | "th")
-}
-
 /// `text` with every one of `words` taken out (longest first), lower case.
 pub(crate) fn strip<'a>(text: &str, words: impl Iterator<Item = &'a &'a str>) -> String {
     let mut words: Vec<String> = words.map(|w| w.to_lowercase()).filter(|w| !w.is_empty()).collect();
@@ -376,11 +372,21 @@ pub(crate) fn only_stop(text: &str, language: &str) -> bool {
     !left && stopped.trim() != fsc_core::lang::lower(text.trim())
 }
 
-/// Most of `heard` is words from `spoken`: our own voice coming back.
+/// Most of `heard` is words from `spoken`: our own voice coming back. Written
+/// without spaces (Japanese, Chinese), it's pairs of letters instead: single
+/// ones are in any sentence.
 pub(crate) fn sounds_like_ours(heard: &str, spoken: &[&str]) -> bool {
-    let heard = words_of(heard);
-    let ours: std::collections::HashSet<String> = spoken.iter().flat_map(|s| words_of(s)).collect();
-    if heard.len() < 3 || ours.is_empty() {
+    let unspaced = heard.chars().any(fsc_core::lang::is_unspaced);
+    let parts = |s: &str| -> Vec<String> {
+        if !unspaced {
+            return words_of(s);
+        }
+        let letters: Vec<char> = fsc_core::lang::lower(s).chars().filter(|c| c.is_alphanumeric()).collect();
+        letters.windows(2).map(|p| p.iter().collect()).collect()
+    };
+    let heard = parts(heard);
+    let ours: std::collections::HashSet<String> = spoken.iter().flat_map(|s| parts(s)).collect();
+    if heard.len() < if unspaced { 5 } else { 3 } || ours.is_empty() {
         return false;
     }
     let same = heard.iter().filter(|w| ours.contains(*w)).count();

@@ -19,7 +19,6 @@ const FILES: &[(&str, &str)] = &[
     ("pl", include_str!("../ui/pl.toml")),
     ("sv", include_str!("../ui/sv.toml")),
     ("da", include_str!("../ui/da.toml")),
-    ("no", include_str!("../ui/no.toml")),
     ("fi", include_str!("../ui/fi.toml")),
     ("cs", include_str!("../ui/cs.toml")),
     ("ru", include_str!("../ui/ru.toml")),
@@ -27,8 +26,18 @@ const FILES: &[(&str, &str)] = &[
     ("tr", include_str!("../ui/tr.toml")),
     ("hu", include_str!("../ui/hu.toml")),
     ("ro", include_str!("../ui/ro.toml")),
+    ("el", include_str!("../ui/el.toml")),
+    ("bg", include_str!("../ui/bg.toml")),
+    ("hr", include_str!("../ui/hr.toml")),
+    ("sk", include_str!("../ui/sk.toml")),
+    ("sl", include_str!("../ui/sl.toml")),
+    ("et", include_str!("../ui/et.toml")),
+    ("lv", include_str!("../ui/lv.toml")),
+    ("lt", include_str!("../ui/lt.toml")),
     ("zh", include_str!("../ui/zh.toml")),
+    ("ja", include_str!("../ui/ja.toml")),
     ("ko", include_str!("../ui/ko.toml")),
+    ("ar", include_str!("../ui/ar.toml")),
     ("hi", include_str!("../ui/hi.toml")),
     ("vi", include_str!("../ui/vi.toml")),
     ("id", include_str!("../ui/id.toml")),
@@ -132,11 +141,11 @@ mod tests {
     /// written where they have no such letters.
     #[test]
     fn the_word_at_the_top_has_room() {
-        let words = ["HELLO", "ALLOW?", "PAUSED", "OPENING", "LISTENING", "THINKING", "REACHING", "SPEAKING", "READY", "SETTINGS", "SCAN"];
+        let words = ["HELLO", "ALLOW?", "PAUSED", "LOCKED", "OPENING", "LISTENING", "THINKING", "REACHING", "SPEAKING", "READY", "SETTINGS", "SCAN"];
         let mut wrong = Vec::new();
         for (code, text) in FILES {
             let table = ui_text::parse(text).unwrap();
-            let written = matches!(*code, "zh" | "ko" | "hi" | "vi");
+            let written = matches!(*code, "zh" | "ja" | "ko" | "ar" | "hi" | "vi");
             for w in words {
                 let word = &table[w];
                 if word.chars().count() > 13 || !(written || crate::look::draws(word)) {
@@ -150,8 +159,8 @@ mod tests {
     #[test]
     fn a_tag_has_its_language() {
         assert_eq!(words("de-AT")["Stop"], "Stopp");
-        assert_eq!(words("nb-NO")["Send"], "Send");
-        assert!(words("en-GB").is_empty() && words("ja-JP").is_empty() && words("").is_empty());
+        assert_eq!(words("ja-JP")["Send"], "送信");
+        assert!(words("en-GB").is_empty() && words("nb-NO").is_empty() && words("").is_empty());
         assert_eq!(sample("de-DE"), "Hallo. So klinge ich.");
     }
 }

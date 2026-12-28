@@ -60,7 +60,7 @@ jobs:
           cache: true
 
       - name: Build tools
-        run: brew install cmake pkg-config espeak-ng librsvg
+        run: brew install cmake pkg-config librsvg
 
       # What ci.yml's macos job built on main, read only: a tag's own cache
       # couldn't be used by the next tag.

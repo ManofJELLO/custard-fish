@@ -7,8 +7,6 @@ Custard Fish is under the GNU Affero General Public License, version 3 only
 
 | Part | What it does | Licence |
 |---|---|---|
-| [eSpeak NG](https://github.com/espeak-ng/espeak-ng) and pcaudiolib | Turns text into speech sounds for the voices (built in on Windows and macOS, the system's on Linux) | GPL-3.0-or-later |
-| [Sonic](https://github.com/waywardgeek/sonic) | Speeds speech up | Apache-2.0 |
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (through whisper-rs) | Speech recognition | MIT |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) (through ort) | Runs the voices, the voice detector and the voice print | MIT |
 | [Dawn](https://dawn.googlesource.com/dawn) (through ONNX Runtime; not in the Nix package) | Runs Supertonic's voices on the graphics | BSD-3-Clause, [below](#dawn) |
@@ -24,45 +22,19 @@ Custard Fish is under the GNU Affero General Public License, version 3 only
 
 ## Downloaded when you first use them
 
-These aren't part of the program: `fsc fetch-models` and the Voice menu download them
-from their makers' pages.
+These aren't part of the program: `fsc fetch-models` and the tray menus download them
+from their makers' pages. (FSC's own voices, and what lets Supertonic speak in fewer steps,
+are the exception: they're built in, and work with Supertonic's download.)
 
 | Model | What it does | Licence |
 |---|---|---|
 | [Whisper](https://github.com/openai/whisper) (ggml files from [whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp)) | Speech recognition | MIT |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Hears when someone is talking | MIT |
 | CAM++ ([3D-Speaker](https://github.com/modelscope/3D-Speaker), as packaged by [sherpa-onnx](https://huggingface.co/csukuangfj/speaker-embedding-models)) | Recognises your voice | Apache-2.0 |
-| [Piper voices](https://huggingface.co/rhasspy/piper-voices) | Speech | Per voice, below |
-| [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3), if you pick one of its voices | Speech | [OpenRAIL-M](https://huggingface.co/supertone-oss-archive/supertonic-3/blob/main/LICENSE): any use, business included, except those its Attachment A lists (such as impersonating someone without their consent, or giving medical advice) |
+| [Supertonic 3](https://huggingface.co/supertone-oss-archive/supertonic-3) | Speech, in ten voices | [OpenRAIL-M](https://huggingface.co/supertone-oss-archive/supertonic-3/blob/main/LICENSE): any use, business included, except those its Attachment A lists (such as impersonating someone without their consent, or giving medical advice) |
+| What lets Supertonic 3 speak in fewer steps, taught by FSC with the model itself (`voices/shortcut.bin`) | Speech | Supertonic 3's OpenRAIL-M, as above, Attachment A included; changed as docs/DEVELOPING.md says |
+| FSC's own voices for Supertonic 3 (British, New York/New Jersey), made from averages of the [CSTR VCTK Corpus](https://doi.org/10.7488/ds/2645) (Junichi Yamagishi, Christophe Veaux, Kirsten MacDonald; University of Edinburgh) | Speech | Supertonic 3's OpenRAIL-M, as above, and [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) for the corpus; changed as docs/DEVELOPING.md says |
 | [Moonshine](https://github.com/moonshine-ai/moonshine) streaming models (tiny, from Moonshine AI's download site), if you turn on live text | Live text | MIT |
-
-### The voices
-
-Each voice's licence is in its `MODEL_CARD` on
-[huggingface.co/rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices). For
-the voices FSC offers, as of December 2026:
-
-- **Free for any use** (CC0, public domain, Apache-2.0 or Unlicense): most of them,
-  including Thorsten and Kerstin (German), Paola (Italian), Faber (Portuguese, Brazil),
-  Davefx (Spanish), Pim (Dutch), Dmitri (Russian), Tetiana (Ukrainian) and Bryce, Joe,
-  John, Kristin, LJSpeech, Mike, Norman, Reza Ibrahim and Sam (US English).
-- **Free with credit** (CC-BY 4.0): Alba, Cori and HiFi TTS 92 (English), Kasandra
-  (Czech), Siwis (French), Serena (Italian), Alma (Swedish), Vais1000 (Vietnamese). Also
-  share-alike (CC-BY-SA 4.0): Northern English Male, Daniela (Spanish, Argentina).
-- **Non-commercial use only** (CC BY-NC-SA 4.0): Ryan and HFC female and male (US
-  English), Pratham and Priyamvada (Hindi), KSS (Korean), DFKI (Turkish), Ruslan
-  (Russian).
-- **Research use only**: Lessac (US English), under the
-  [Blizzard 2013 research licence](https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html).
-  Several others, some of those above among them, were trained on top of it; their
-  cards say which.
-- **AGPL-3.0**: Tom (French).
-- **Other or unstated terms**, see their cards: Alan (the English default), Amy, Jenny
-  Dioco and Kusal (English), Rohan (Hindi, IIT Madras licence), News TTS (Indonesian),
-  Huayan (Chinese), Irina (Russian), Lisa (Swedish).
-
-For use at home, all of them are fine. If you use FSC in a business, pick a voice from
-the first two groups.
 
 ## Smart Turn
 
