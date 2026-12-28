@@ -21,6 +21,7 @@ fn cjk_end(c: char) -> bool {
 const MAX_INLINE_CODE: usize = 40;
 
 use fsc_core::lang::{self, Language};
+use fsc_core::short_words::{goes_on, is_short_for};
 
 #[derive(Default)]
 pub struct SentenceBuffer {
@@ -45,6 +46,9 @@ struct Scan {
     /// Byte range from the first to the end of the last non-whitespace character.
     first: Option<usize>,
     last_end: usize,
+    /// After "U.S. ", which ends the sentence or not depending on the next
+    /// word: where that word starts, or the space before it.
+    unsure: Option<usize>,
 }
 
 impl SentenceBuffer {
@@ -108,8 +112,8 @@ impl SentenceBuffer {
     }
 
     /// Byte index just past a sentence end: `.`/`!`/`?`/`।` followed by
-    /// whitespace (so "3.5" and "e.g.x" don't split), Chinese `。！？`, or a
-    /// newline.
+    /// whitespace (so "3.5" and "e.g.x" don't split; "U.S. " by the word after),
+    /// Chinese `。！？`, or a newline.
     /// The text before each position never changes, so a position that
     /// wasn't a boundary never becomes one: the scan resumes where it stopped.
     fn boundary(&mut self) -> Option<usize> {
@@ -119,12 +123,24 @@ impl SentenceBuffer {
             let i = sc.pos + off;
             // `sc` describes buf[..i]; its trimmed length is last_end - first.
             let trimmed = sc.first.map_or(0, |f| sc.last_end - f);
+            // The word after "U.S. " is all there: it says whether that was an end.
+            if c.is_whitespace() && let Some(at) = sc.unsure && !self.buf[at..i].trim().is_empty() {
+                if !goes_on(self.buf[..at].trim_end().trim_end_matches('.'), &self.buf[at..i]) {
+                    found = Some(at);
+                    break;
+                }
+                sc.unsure = None;
+            }
+            if c.is_whitespace() && sc.chars >= MIN_CHUNK && sc.prev.is_some_and(spaced_end) {
+                let end = i + c.len_utf8();
+                if sc.prev != Some('.') || !is_short_for(&self.buf[..i - 1]) {
+                    found = Some(end);
+                    break;
+                }
+                sc.unsure = Some(end);
+            }
             if c == '\n' && trimmed >= 2 {
                 found = Some(i + 1);
-                break;
-            }
-            if sc.prev.is_some_and(spaced_end) && c.is_whitespace() && sc.chars >= MIN_CHUNK {
-                found = Some(i + c.len_utf8());
                 break;
             }
             if sc.prev.is_some_and(cjk_end) && !cjk_end(c) && sc.chars >= MIN_CHUNK_CJK {
@@ -284,6 +300,26 @@ mod tests {
             vec!["The kernel is version 6.12.3, released last week.", "It has the fix you wanted."]
         );
         assert_eq!(b.flush().as_deref(), Some("Ok"));
+    }
+
+    #[test]
+    fn short_words_with_a_full_stop_split_nothing() {
+        let first = "The strongest economy is still the U.S. by some way.";
+        assert_eq!(trickled(&format!("{first} It grew.")), vec![first, "It grew."]);
+        let first = "I've asked your dentist, Dr. Smith, for 9 a.m. on Friday, e.g. the 14th.";
+        assert_eq!(trickled(&format!("{first} It's free.")), vec![first, "It's free."]);
+        // Unless the next word begins a sentence.
+        for (first, then) in [
+            ("The vitamin you are short of is C.", "It is found in oranges and peppers."),
+            ("Your meeting tomorrow starts at 9 a.m.", "Bring your laptop."),
+            ("Most of what we buy is made in the U.S.", "The rest is not."),
+        ] {
+            let text = format!("{first} {then}");
+            assert_eq!(trickled(&text), vec![first, then]);
+            assert_eq!(all(&text), vec![first, then]);
+        }
+        assert_eq!(all("The one I told you about is by J. K. Rowling, I think.\nIt's long."), vec!["The one I told you about is by J. K. Rowling, I think.", "It's long."]);
+        assert_eq!(all("What we buy is mostly made in the U.S.\nThe rest isn't."), vec!["What we buy is mostly made in the U.S.", "The rest isn't."]);
     }
 
     #[test]

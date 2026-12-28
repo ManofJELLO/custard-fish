@@ -124,6 +124,49 @@ fn supertonic_round_trip() {
     assert!(own.is_some() || share < 5.0);
 }
 
+/// "Custard fish" as a speaker of each language says it, and whether that
+/// wakes it. `FSC_TEST_LANGS`, `FSC_TEST_STYLES` and `FSC_TEST_MODEL` as above.
+/// `cargo test -p fsc-audio --release -- --ignored --nocapture phrase_in_other_languages`
+#[test]
+#[ignore]
+fn phrase_in_other_languages() {
+    let list = |name: &str, usual: &str| std::env::var(name).unwrap_or(usual.into()).split(',').map(str::to_string).collect::<Vec<_>>();
+    let cfg = test_cfg();
+    let only = models::SpeechModels { main: models::whisper_path(&cfg), wake: None, cpu: None, slow: None };
+    let stt = Stt::load(&only, "en", cfg.gpu, &cfg.wake_phrase).unwrap();
+    let said = [
+        ("ru", "Кастард фиш", "какая завтра погода в Москве?"),
+        ("uk", "Кастард фіш", "яка завтра погода у Києві?"),
+        ("hi", "कस्टर्ड फिश", "कल दिल्ली में मौसम कैसा रहेगा?"),
+        ("ko", "커스터드 피시", "내일 서울 날씨 어때?"),
+        ("tr", "Custard fish", "yarın hava nasıl olacak?"),
+        ("vi", "Custard fish", "ngày mai thời tiết thế nào?"),
+        ("de", "Custard fish", "wie wird das Wetter morgen?"),
+        ("fr", "Custard fish", "quel temps fera-t-il demain ?"),
+        ("es", "Custard fish", "¿qué tiempo hará mañana?"),
+        ("pl", "Custard fish", "jaka będzie jutro pogoda?"),
+    ];
+    let codes = said.map(|(l, ..)| l).join(",");
+    for (l, phrase, then) in said.iter().filter(|(l, ..)| list("FSC_TEST_LANGS", &codes).iter().any(|c| c == l)) {
+        stt.set_language(l);
+        let (mut woke, mut all) = (0, 0);
+        for style in list("FSC_TEST_STYLES", "F1,F3,F5,M1,M3,M5") {
+            let mut tts = Tts::load(test_env(), &format!("{l}-{style}-supertonic"), 1.0, true).unwrap();
+            let mut audio = vec![0.0; PREROLL];
+            io::Resampler::new(supertonic::SAMPLE_RATE, MIC_RATE).push(&tts.synth(&format!("{phrase}, {then}")).unwrap(), &mut audio);
+            audio.extend(vec![0.0; MIC_RATE as usize / 2]);
+            let heard = stt.transcribe(&audio).unwrap();
+            let hit = wake::match_wake_after(&heard, &cfg.wake_phrase, wake::Lead::Fillers, l).is_some();
+            if !hit {
+                eprintln!("  {l} {style}: {heard:?}");
+            }
+            woke += usize::from(hit);
+            all += 1;
+        }
+        eprintln!("{l}: woke {woke} of {all}");
+    }
+}
+
 /// 16-bit mono.
 fn save_wav(path: &std::path::Path, pcm: &[f32], rate: u32) {
     let size = pcm.len() as u32 * 2;

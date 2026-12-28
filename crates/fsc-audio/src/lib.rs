@@ -16,6 +16,7 @@
 //! listens for the wake phrase, so you can talk over a reply).
 //! `take_mic` and `park_mic` move it between them.
 
+mod alphabets;
 mod aloud;
 mod barge;
 mod cpu;

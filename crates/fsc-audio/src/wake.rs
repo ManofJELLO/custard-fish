@@ -48,12 +48,13 @@ const MAX_CHARS: usize = 8;
 pub fn check_phrase(phrase: &str) -> Result<String, String> {
     let tidy = phrase.split_whitespace().collect::<Vec<_>>().join(" ");
     let norm = normalize(&tidy);
-    // A Chinese character or Korean syllable says as much as two letters.
+    // A Chinese character, or a Korean or Japanese syllable, says as much as
+    // two letters.
     let letters = fsc_core::lang::weight(&norm);
     // Words as written: Chinese has no spaces, and is matched a character
     // at a time, up to `MAX_CHARS` of them.
     let words = tidy.split_whitespace().count();
-    let han = norm.chars().filter(|c| fsc_core::lang::is_han(*c)).count();
+    let han = norm.chars().filter(|c| fsc_core::lang::is_unspaced(*c)).count();
     if han > MAX_CHARS {
         return Err(format!("{tidy:?} is too long for a wake phrase (at most {MAX_CHARS} characters)"));
     }
@@ -107,10 +108,10 @@ fn spelling(phrase: &str) -> String {
 /// Character edits allowed when matching `target` (spaces removed). A
 /// short name gets one, or "travis" would wake "jarvis"; a long phrase is
 /// hard to mistake, so it gets one in four letters. A Chinese
-/// character or Korean syllable is a whole syllable, so one wrong is a
+/// character, or a Korean or Japanese one, is a whole syllable, so one wrong is a
 /// different word: none for up to three, then one per four.
 fn max_edits(target: &str) -> usize {
-    let dense = target.chars().filter(|c| fsc_core::lang::is_han(*c) || fsc_core::lang::is_hangul(*c)).count();
+    let dense = target.chars().filter(|c| fsc_core::lang::is_dense(*c)).count();
     if dense > 0 {
         return dense / 4;
     }
@@ -151,8 +152,9 @@ pub fn could_start(text: &str, phrase: &str) -> bool {
 }
 
 fn starts(text: &str, phrase: &str) -> bool {
-    let target: Vec<char> = sound(&normalize(phrase).split_whitespace().collect::<String>()).chars().collect();
-    let words: Vec<String> = normalize(text).split_whitespace().map(sound).collect();
+    let target = target_of(phrase);
+    let words: Vec<String> = normalize(text).split_whitespace().map(|w| heard(w, &target)).collect();
+    let target: Vec<char> = target.chars().collect();
     let mut tail = String::new();
     for w in words.iter().rev().take(4) {
         tail.insert_str(0, w);
@@ -189,9 +191,9 @@ pub fn nearly(text: &str, phrase: &str) -> bool {
 }
 
 fn like(text: &str, phrase: &str) -> bool {
-    let target = sound(&normalize(phrase).split_whitespace().collect::<String>());
+    let target = target_of(phrase);
     let target_words = normalize(phrase).split_whitespace().count();
-    let words: Vec<String> = normalize(text).split_whitespace().map(sound).collect();
+    let words: Vec<String> = normalize(text).split_whitespace().map(|w| heard(w, &target)).collect();
     (0..words.len()).any(|start| {
         let mut joined = String::new();
         words[start..].iter().take(target_words + 3).any(|w| {
@@ -209,7 +211,7 @@ pub fn mentions(text: &str, phrase: &str) -> bool {
 
 /// Which word of `text` the phrase starts at, and what follows it.
 fn match_after(text: &str, phrase: &str, lead: Lead, language: &str) -> Option<(usize, String)> {
-    let target: String = sound(&normalize(phrase).split_whitespace().collect::<String>());
+    let target = target_of(phrase);
     // Chinese a character at a time, as if spaced.
     let text = &fsc_core::lang::spaced(text);
     if target.is_empty() {
@@ -230,7 +232,7 @@ fn match_after(text: &str, phrase: &str, lead: Lead, language: &str) -> Option<(
     let max_leading = match lead {
         Lead::Fillers => MAX_LEADING_WORDS,
         // A Chinese "word" here is one character, so look further back.
-        Lead::Any(n) if text.chars().any(fsc_core::lang::is_han) => n.saturating_mul(3),
+        Lead::Any(n) if text.chars().any(fsc_core::lang::is_unspaced) => n.saturating_mul(3),
         Lead::Any(n) => n,
     };
     // Whisper often writes "Um, custard fish" as "I'm Custard Fish" (2026-12-25),
@@ -251,7 +253,7 @@ fn match_after(text: &str, phrase: &str, lead: Lead, language: &str) -> Option<(
         // The phrase must start here: without this, a short word before it
         // ("dad", "well") fits in the edit budget and slips through.
         if let Some((first, _)) = words.get(start) {
-            let first = sound(first);
+            let first = heard(first, &target);
             let tchars: Vec<char> = target.chars().collect();
             let n = first.chars().count().min(tchars.len());
             // Against phrase beginnings of about the same length, so a
@@ -270,7 +272,7 @@ fn match_after(text: &str, phrase: &str, lead: Lead, language: &str) -> Option<(
         let mut best: Option<(usize, usize)> = None; // (edits, end)
         let mut joined = String::new();
         for (end, (w, _)) in words.iter().enumerate().skip(start).take(target_words + 2) {
-            joined.push_str(&sound(w));
+            joined.push_str(&heard(w, &target));
             let d = levenshtein(&joined, &target)
                 .min(without_vocative(&joined, &target).map_or(usize::MAX, |j| levenshtein(j, &target)));
             // Such a phrase is only this when run together ("Custarfish"),
@@ -345,20 +347,38 @@ impl ByWord {
     /// How many of `words` are the phrase, if they start with it.
     fn find(&self, words: &[(String, usize)]) -> Option<usize> {
         let mut joined = String::new();
-        if words.first().is_some_and(|(w, _)| OTHER_WORDS.contains(&w.as_str()) && sound(w) != self.first) {
+        if words.first().is_some_and(|(w, _)| OTHER_WORDS.contains(&w.as_str()) && heard(w, &self.first) != self.first) {
             return None;
         }
-        for (n, (w, _)) in words.iter().enumerate().take(self.words + 2) {
-            let w = sound(w);
-            if n > 0 && w == self.last {
+        for (n, (said, _)) in words.iter().enumerate().take(self.words + 2) {
+            let w = heard(said, &self.first);
+            // "PC" is Korean's "피시", after more like "커스터드" than "커스텀"
+            // (custom).
+            let pc = said == "pc" && !words[0].0.is_ascii() && levenshtein(&joined, &self.first) <= self.first.len() * 2 / 7;
+            let w = if pc { self.last.clone() } else { w };
+            if let Some(start) = w.strip_suffix(&self.last).filter(|start| n > 0 || !start.is_empty()) {
+                joined.push_str(start);
+                // Run together ("Costerfish", "Кастер Тфиш") it must start as
+                // it should, with no more than a letter of the first word in
+                // the last: "Starfish" and "Cat, starfish" are others.
+                if !start.is_empty() && (!joined.starts_with(&self.first[..1]) || n > 0 && start.len() > 1) {
+                    return None;
+                }
+                // "Customfish", in one.
+                if joined != self.first && OTHER_WORDS.iter().any(|w| sound(w) == joined) {
+                    return None;
+                }
                 let off = levenshtein(&joined, &self.first);
                 if n <= self.words {
-                    return (off <= self.first.len() * 3 / 7).then_some(n + 1);
+                    // "Fiche" is a word of its own in French: "Costaud, fiche-moi la paix".
+                    let most = if said.ends_with("fiche") { 1 } else { 3 };
+                    return (off <= self.first.len() * most / 7).then_some(n + 1);
                 }
-                // In more words than it has ("cus tard fish") it must be
-                // closer, and need them all: "a custard fish" is one.
-                let without = joined.strip_prefix(&sound(&words[0].0)).map_or(usize::MAX, |rest| levenshtein(rest, &self.first));
-                return (off <= self.first.len() / 7 && off < without).then_some(n + 1);
+                // In more words than it has ("cus tard fish", "Къс търт фиш")
+                // it must be closer, and need them all: "a custard fish" is one.
+                let without = joined.strip_prefix(&heard(&words[0].0, &self.first)).map_or(usize::MAX, |rest| levenshtein(rest, &self.first));
+                let most = self.first.len() * if words[0].0.is_ascii() { 1 } else { 2 } / 7;
+                return (off <= most && off < without).then_some(n + 1);
             }
             joined.push_str(&w);
         }
@@ -376,7 +396,7 @@ fn odd_start(words: &[(String, usize)], target: &str, target_words: usize) -> bo
     let nearest = |words: &[(String, usize)]| {
         let mut joined = String::new();
         let edits = words.iter().take(target_words + 2).map(|(w, _)| {
-            joined.push_str(&sound(w));
+            joined.push_str(&heard(w, target));
             levenshtein(&joined, target)
         });
         edits.min().unwrap_or(len)
@@ -414,7 +434,7 @@ fn run_into_next(words: &[(String, usize)], original: &[&str], target: &str, tar
         let cut = (3..word.len().saturating_sub(2))
             .map(|n| {
                 let head: String = word[..n].iter().collect();
-                (levenshtein(&format!("{joined}{}", sound(&head)), target), n)
+                (levenshtein(&format!("{joined}{}", heard(&head, target)), target), n)
             })
             .min_by_key(|&(d, n)| (d, std::cmp::Reverse(n)));
         if let Some((d, n)) = cut
@@ -427,7 +447,7 @@ fn run_into_next(words: &[(String, usize)], original: &[&str], target: &str, tar
             }
             return Some((d, rest));
         }
-        joined.push_str(&sound(w));
+        joined.push_str(&heard(w, target));
         if joined.chars().count() > len {
             break;
         }
@@ -441,6 +461,26 @@ fn normalize(s: &str) -> String {
         .chars()
         .map(|c| if fsc_core::lang::is_word_char(c) { c } else { ' ' })
         .collect()
+}
+
+/// The phrase as it's compared: in one, as it sounds.
+fn target_of(phrase: &str) -> String {
+    let joined = normalize(phrase).split_whitespace().collect::<String>();
+    heard(&joined, &joined)
+}
+
+/// `word` as it sounds, to compare with `target`. In Latin letters if that
+/// is: whisper writes an English phrase in the alphabet of the language it
+/// hears ("Кастерд фиш").
+fn heard(word: &str, target: &str) -> String {
+    let latin = |c: char| !c.is_alphabetic() || matches!(c as u32, 0..=0x024F | 0x1E00..=0x1EFF);
+    if !target.chars().all(latin) {
+        return sound(word);
+    }
+    // "Fish", as French, Spanish and Polish spell the sound of it.
+    let word = sound(&crate::alphabets::latin(word));
+    let fish = ["fiche", "fich", "fisz"].iter().find_map(|f| word.strip_suffix(f));
+    fish.map_or_else(|| word.clone(), |start| format!("{start}fish"))
 }
 
 /// Spellings that sound alike made alike, so whisper's guesses at a made-up
@@ -496,7 +536,8 @@ mod tests {
             "Custard is my favourite.", "Custard with pie.", "Custard first, then the cake.", "Custard dish, please.", "Custard finish.",
             "Custard.", "Fish.", "Just a fish.", "Must have been fish.", "Cod fish for dinner.", "Catfish for dinner.", "Fish and custard.",
             "Mustard fish tonight?", "Crusted fish for dinner.", "Custom fish tanks are expensive.", "We had custard fish for tea.", "A custard fish is a cake.",
-            "Hey, custard is ready.", "Customers first.", "Fish custard pie.",
+            "Hey, custard is ready.", "Customers first.", "Starfish are pretty.", "A starfish.", "Catfish, please.", "Cuttlefish is nice.",
+            "Goldfish need food.", "Codfish.", "Custom PC builds.", "Faster PC, please.", "Just the starfish.", "Cat, starfish.", "Fish custard pie.",
         ] {
             assert_eq!(match_wake(other, new), None, "{other}");
         }
@@ -509,6 +550,53 @@ mod tests {
             assert_eq!(match_wake(other, p), None, "{other}");
         }
         assert_eq!(match_wake_after("so that was that custard fish what's next", new, Lead::Any(6), "en").as_deref(), Some("what's next"));
+    }
+
+    #[test]
+    fn in_other_alphabets() {
+        // As whisper wrote it, mostly its small model (2026-12-27).
+        for (lang, said, rest) in [
+            ("ru", "Кастерд фиш, какая завтра погода?", "какая завтра погода?"),
+            ("ru", "Эй, Кастердфиш, какая завтра погода?", "какая завтра погода?"),
+            ("uk", "Кастер Фіш, яка завтра погода?", "яка завтра погода?"),
+            ("bg", "Къстърт фиш, какво ще е времето?", "какво ще е времето?"),
+            ("bg", "Къстортфиш, какво ще е времето?", "какво ще е времето?"),
+            ("el", "Κάσταρντ φις, τι καιρό θα κάνει;", "τι καιρό θα κάνει;"),
+            ("hi", "कस्टर्ड फिश, कल मौसम कैसा रहेगा?", "कल मौसम कैसा रहेगा?"),
+            ("hi", "कुस्तर्ट फिश कल मौसम कैसा रहेगा?", "कल मौसम कैसा रहेगा?"),
+            ("ko", "커스터드 피쉬 내일 날씨 어때?", "내일 날씨 어때?"),
+            ("ko", "커스텔 피쉬 내일 날씨 어때?", "내일 날씨 어때?"),
+            ("ko", "피스틱스&커스터드 내일 날씨 어때?", "내일 날씨 어때?"),
+            ("ja", "カスタードフィッシュ、明日の天気は?", "明日の天気は?"),
+            ("ja", "カスターフィッシュ 明日の天気は", "明日の天気は"),
+            ("ja", "カスタードフィッシュ、ニュースは?", "ニュースは?"),
+            ("ja", "フィッシュスティックス&カスタード明日の天気は", "明日の天気は"),
+            ("ar", "كاسترد فيش كيف الطقس غدا؟", "كيف الطقس غدا؟"),
+            ("ar", "كسترد فيش كيف الطقس غدا؟", "كيف الطقس غدا؟"),
+            ("bg", "Къс търт фиш, какво ще е времето?", "какво ще е времето?"),
+            ("ru", "Кастер Тфиш, какая завтра погода?", "какая завтра погода?"),
+            ("ko", "커스터드 PC 내일 날씨 어때?", "내일 날씨 어때?"),
+            ("fr", "Custarfiche, quel temps fait-il ?", "quel temps fait-il ?"),
+            ("fr", "Custar fiche, quel temps fait-il ?", "quel temps fait-il ?"),
+            ("es", "Custar fich, ¿qué tiempo hará?", "qué tiempo hará?"),
+            ("pl", "Kustard fisz, jaka będzie pogoda?", "jaka będzie pogoda?"),
+            ("vi", "Costerfish, ngày mai thời tiết thế nào?", "ngày mai thời tiết thế nào?"),
+            ("tr", "Tostart Fiş, yarın hava nasıl?", "yarın hava nasıl?"),
+        ] {
+            assert_eq!(match_wake_after(said, "custard fish", Lead::Fillers, lang).as_deref(), Some(rest), "{said}");
+        }
+        assert_eq!(match_wake_after("Джарвис, включи музыку.", "jarvis", Lead::Fillers, "ru").as_deref(), Some("включи музыку."));
+        assert_eq!(match_wake_after("ジャービス、音楽をかけて", "jarvis", Lead::Fillers, "ja").as_deref(), Some("音楽をかけて"));
+        // Other talk.
+        for (lang, other) in [
+            ("ru", "Кастрюля с рыбой на плите."), ("ru", "Костёр у реки, и рыба."), ("ko", "커스터드 크림빵 하나 주세요."),
+            ("ja", "カスタードクリームが好きです。"), ("ja", "フィッシュバーガーをください。"), ("hi", "फिश करी बना दो।"), ("ar", "كيف حالك اليوم؟"),
+            ("tr", "Fiş nerede?"), ("fr", "Cette fiche est vide."), ("fr", "Custom fiche"), ("fr", "Costaud, fiche-moi la paix."),
+            ("fr", "Castor, fiche le camp."), ("en", "Customfish tanks are expensive."), ("en", "Crustedfish is on the menu."), ("ko", "새 PC 하나 추천해 줘."), ("ko", "커스텀 PC 추천해 줘."),
+            ("el", "Το φις δεν δουλεύει."),
+        ] {
+            assert_eq!(match_wake_after(other, "custard fish", Lead::Fillers, lang), None, "{other}");
+        }
     }
 
     #[test]
@@ -527,6 +615,9 @@ mod tests {
         assert_eq!(match_wake_after("Custard fish, what's fishsticks and custard?", P, Lead::Any(usize::MAX), "en").as_deref(), Some("what's fishsticks and custard?"));
         // A phrase of the user's own is the only one, and may be a little off.
         assert_eq!(match_wake("Computer Ana, what time is it?", "computer anna").as_deref(), Some("what time is it?"));
+        for said in ["Garçon", "Garcon", "Garson"] {
+            assert_eq!(match_wake(&format!("{said}, what time is it?"), "garçon").as_deref(), Some("what time is it?"), "{said}");
+        }
         assert_eq!(match_wake("Custom gear max, hello.", "custom gear max").as_deref(), Some("hello."));
         for said in ["Custard fish, hello.", "Fishsticks and custard, hello."] {
             assert_eq!(match_wake(said, "hey computer"), None, "{said}");
