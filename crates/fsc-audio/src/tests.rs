@@ -384,8 +384,6 @@ fn short_window_hears_as_well() {
     }
 }
 
-/// Only the user's voice wakes it, once it's learned: M5 is the
-/// user, learned from reading a passage; F1 and M1 (and M5 over
 #[test]
 fn talking_over_a_reply_is_read_right() {
     assert!(says_stop("Stop, stop.", "en"));
@@ -529,9 +527,11 @@ fn commands_over_speech() {
     println!("over prompt:  {} right, {} false commands", score[1].0, score[1].1);
 }
 
-/// F1 talking 10 dB quieter) say the phrase too. (Some of the voices are too
-/// alike for this: M1 is 0.42 like M2, M5 0.17 like M1.) Needs the voices
-/// and the speaker model:
+/// Only the user's voice wakes it, once it's learned: the New York man is the
+/// user, learned from reading a passage; F5 and M2 (and he over F5 talking
+/// 10 dB quieter) say the phrase too. Most of the voices are too alike for
+/// this, more than people are: over eight sentences M1 is 0.38 to 0.49 like
+/// M5, these two 0.20 at most like him. Needs the voices and the speaker model:
 /// `cargo test -p fsc-audio --release -- --ignored --nocapture only_my_voice`
 #[test]
 #[ignore]
@@ -542,7 +542,7 @@ fn only_my_voice_wakes_it() {
     let mut vad = Vad::load(env, &models::vad_path()).unwrap();
     let stt = Arc::new(load_stt(&cfg));
     let voice = |name: &str| Tts::load(env, name, 1.0, true).unwrap();
-    let (mut user, mut woman, mut man) = (voice("en-M5-supertonic"), voice("en-F1-supertonic"), voice("en-M1-supertonic"));
+    let (mut user, mut woman, mut man) = (voice("en-NewYorkMan-supertonic"), voice("en-F5-supertonic"), voice("en-M2-supertonic"));
     let say = |tts: &mut Tts, text: &str| {
         let pcm = tts.synth(text).unwrap();
         let mut rs = io::Resampler::new(supertonic::SAMPLE_RATE, MIC_RATE);
