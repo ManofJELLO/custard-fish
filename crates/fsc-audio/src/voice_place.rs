@@ -1,6 +1,7 @@
 //! Where Supertonic's voices run best on this PC, the graphics or the CPU,
-//! kept between starts; and in a file of its own the same for Parakeet. Finding out means loading them for both, so it's done
-//! once for each version of fscd and when the user has the PC analyzed.
+//! kept between starts; and in files of their own the same for Parakeet and
+//! Cohere. Finding out means loading them for both, so it's done once for each
+//! version of fscd and when the user has the PC analyzed.
 //!
 //! It's also what gets fscd past graphics it can't use: some drivers end the
 //! whole program. What's about to be tried is written down first, so the next

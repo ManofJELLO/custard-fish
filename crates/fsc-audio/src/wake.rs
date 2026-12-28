@@ -247,7 +247,7 @@ fn match_after(text: &str, phrase: &str, lead: Lead, language: &str) -> Option<(
         if lead == Lead::Fillers && start > 0 && !(im && start == 2) && !is_filler(&words[start - 1].0, language) {
             break;
         }
-        if let Some(n) = by_word.as_ref().and_then(|b| b.find(&words[start..])) {
+        if let Some(n) = by_word.as_ref().and_then(|b| b.find(&words[start..], language)) {
             return Some((start, after(&words, &original, start + n)));
         }
         // The phrase must start here: without this, a short word before it
@@ -327,9 +327,13 @@ struct ByWord {
     last: String,
 }
 
+/// What whisper and Cohere take a Korean "fish" for, besides "피쉬".
+const KOREAN_FISH: [&str; 7] = ["pc", "피시", "피시의", "피슈", "핏이", "비씨", "비시"];
+
 /// Words close to "custard" that whisper gets right when they're said:
-/// "Mustard fish", "Crusted fish", "Custom fish tanks".
-const OTHER_WORDS: [&str; 3] = ["mustard", "crusted", "custom"];
+/// "Mustard fish", "Crusted fish", "Custom fish tanks"; and "a custom PC" in
+/// Korean, where that sounds like fish.
+const OTHER_WORDS: [&str; 4] = ["mustard", "crusted", "custom", "커스텀"];
 
 impl ByWord {
     fn of(phrase: &str) -> Option<Self> {
@@ -345,7 +349,7 @@ impl ByWord {
     }
 
     /// How many of `words` are the phrase, if they start with it.
-    fn find(&self, words: &[(String, usize)]) -> Option<usize> {
+    fn find(&self, words: &[(String, usize)], language: &str) -> Option<usize> {
         let mut joined = String::new();
         if words.first().is_some_and(|(w, _)| OTHER_WORDS.contains(&w.as_str()) && heard(w, &self.first) != self.first) {
             return None;
@@ -354,8 +358,11 @@ impl ByWord {
             let w = heard(said, &self.first);
             // "PC" is Korean's "피시", after more like "커스터드" than "커스텀"
             // (custom).
-            let pc = said == "pc" && !words[0].0.is_ascii() && levenshtein(&joined, &self.first) <= self.first.len() * 2 / 7;
-            let w = if pc { self.last.clone() } else { w };
+            let korean = KOREAN_FISH.contains(&said.as_str()) && !words[0].0.is_ascii() && levenshtein(&joined, &self.first) <= self.first.len() * 2 / 7;
+            // "Costa Fis" in Vietnamese and "Κάσταρτ Φίξ" in Greek, as Cohere
+            // hears it: they've no "sh".
+            let without_sh = n > 0 && matches!((language, said.as_str()), ("vi", "fis") | ("el", "φίξ" | "φιξ"));
+            let w = if korean || without_sh { self.last.clone() } else { w };
             if let Some(start) = w.strip_suffix(&self.last).filter(|start| n > 0 || !start.is_empty()) {
                 joined.push_str(start);
                 // Run together ("Costerfish", "Кастер Тфиш") it must start as
@@ -576,6 +583,10 @@ mod tests {
             ("bg", "Къс търт фиш, какво ще е времето?", "какво ще е времето?"),
             ("ru", "Кастер Тфиш, какая завтра погода?", "какая завтра погода?"),
             ("ko", "커스터드 PC 내일 날씨 어때?", "내일 날씨 어때?"),
+            ("ko", "커스터드 핏이 내일 날씨 어때?", "내일 날씨 어때?"),
+            ("ko", "커스터드 피시의 서울 인구를 알려줘.", "서울 인구를 알려줘."),
+            ("vi", "Costa Fis mở nhạc đi", "mở nhạc đi"),
+            ("el", "Κάσταρτ Φίξ, τι καιρό θα κάνει;", "τι καιρό θα κάνει;"),
             ("fr", "Custarfiche, quel temps fait-il ?", "quel temps fait-il ?"),
             ("fr", "Custar fiche, quel temps fait-il ?", "quel temps fait-il ?"),
             ("es", "Custar fich, ¿qué tiempo hará?", "qué tiempo hará?"),
@@ -592,7 +603,8 @@ mod tests {
             ("ru", "Кастрюля с рыбой на плите."), ("ru", "Костёр у реки, и рыба."), ("ko", "커스터드 크림빵 하나 주세요."),
             ("ja", "カスタードクリームが好きです。"), ("ja", "フィッシュバーガーをください。"), ("hi", "फिश करी बना दो।"), ("ar", "كيف حالك اليوم؟"),
             ("tr", "Fiş nerede?"), ("fr", "Cette fiche est vide."), ("fr", "Custom fiche"), ("fr", "Costaud, fiche-moi la paix."),
-            ("fr", "Castor, fiche le camp."), ("en", "Customfish tanks are expensive."), ("en", "Crustedfish is on the menu."), ("ko", "새 PC 하나 추천해 줘."), ("ko", "커스텀 PC 추천해 줘."),
+            ("fr", "Castor, fiche le camp."), ("en", "Customfish tanks are expensive."), ("en", "Crustedfish is on the menu."), ("ko", "새 PC 하나 추천해 줘."), ("ko", "커스텀 PC 추천해 줘."), ("ko", "커스텀 피시 추천해 줘."),
+            ("ko", "새 피시 하나 추천해 줘."), ("fr", "Costaud, fis-le."), ("vi", "Cá fis"), ("el", "Ο σταθμός Φιξ είναι κλειστός."),
             ("el", "Το φις δεν δουλεύει."),
         ] {
             assert_eq!(match_wake_after(other, "custard fish", Lead::Fillers, lang), None, "{other}");

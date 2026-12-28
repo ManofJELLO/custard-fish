@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use crate::config::VoiceConfig;
-use crate::model_hashes::{MOONSHINE_REV, PARAKEET_REV, SHA256, SILERO_REV, SPEAKER_REV, SUPERTONIC_REV, WHISPER_REV};
+use crate::model_hashes::{COHERE_REV, MOONSHINE_REV, PARAKEET_REV, SHA256, SILERO_REV, SPEAKER_REV, SUPERTONIC_REV, WHISPER_REV};
 
 pub struct ModelFile {
     /// What it's for, shown while downloading.
@@ -33,7 +33,7 @@ impl ModelFile {
         // A live-text model's files are named alike in each language's folder,
         // and Supertonic's names say little without theirs.
         let folder = self.path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str());
-        let folder = folder.filter(|f| f.contains("-streaming-") || [SUPERTONIC, PARAKEET].contains(f));
+        let folder = folder.filter(|f| f.contains("-streaming-") || [SUPERTONIC, PARAKEET, COHERE].contains(f));
         let key = folder.map_or_else(|| name.to_string(), |f| format!("{f}/{name}"));
         SHA256.iter().find(|(n, _)| *n == key).map(|(_, sha)| *sha)
     }
@@ -87,73 +87,137 @@ pub struct SpeechModels {
     /// For when even those are slow there: `slow_cpu_model`, which then
     /// listens for the wake phrase too.
     pub slow: Option<PathBuf>,
-    /// The folder of the one used on the CPU in place of all these, for the
-    /// languages it knows (`parakeet_hears`), and on a fast GPU for most.
+    /// The folders of those used in place of all these for the languages they
+    /// know (`Ear::of`).
     pub parakeet: Option<PathBuf>,
+    pub cohere: Option<PathBuf>,
+}
+
+impl SpeechModels {
+    /// Where `ear` is, if it may be used.
+    pub fn folder(&self, ear: Ear) -> Option<&PathBuf> {
+        match ear {
+            Ear::Parakeet => self.parakeet.as_ref(),
+            Ear::Cohere => self.cohere.as_ref(),
+        }
+    }
 }
 
 pub fn speech_models(v: &VoiceConfig) -> SpeechModels {
     let cpu = cpu_path(v).map(|p| (p, wake_beside(v, v.cpu_model.trim())));
-    SpeechModels { main: whisper_path(v), wake: wake_path(v), cpu, slow: slow_path(v), parakeet: parakeet_path(v) }
+    SpeechModels { main: whisper_path(v), wake: wake_path(v), cpu, slow: slow_path(v), parakeet: parakeet_path(v), cohere: cohere_path(v) }
+}
+
+/// What hears some languages in whisper's place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ear {
+    /// Most of Europe's.
+    Parakeet,
+    /// Those Asian ones it knows, Arabic and Greek.
+    Cohere,
 }
 
 /// Parakeet Ultra's files, as we make them (`packaging/parakeet`), beside the
 /// one that does most of the work, which each kind of processor has its own of
-/// (`parakeet_encoder`).
+/// (`Ear::encoder`).
 pub const PARAKEET_FILES: [&str; 3] = ["predict.onnx", "join.onnx", "tokens.json"];
+/// Cohere Transcribe 2 Nano's (`packaging/cohere`): the first does most of the
+/// work, on either kind of processor.
+pub const COHERE_FILES: [&str; 4] = ["encoder.onnx", "ready.onnx", "write.onnx", "tokens.json"];
 
-pub fn parakeet_encoder(graphics: bool) -> &'static str {
-    if graphics { "encoder-gpu.onnx" } else { "encoder.onnx" }
-}
-
-/// The folder they're in.
+/// The folders they're in.
 const PARAKEET: &str = "parakeet-ultra";
+const COHERE: &str = "cohere-nano";
 
-/// This much memory, and there's room for it (it takes about 1 GB). A PC sold
+/// This much memory, and there's room for one (they take about 1 GB). A PC sold
 /// with 8 has a little less to show.
-const PARAKEET_GB: u32 = 7;
+const ROOMY_GB: u32 = 7;
 
 /// Where Parakeet goes, if this PC may use it. An empty `cpu_model` asks for
 /// the usual model however slow it is.
 pub fn parakeet_path(v: &VoiceConfig) -> Option<PathBuf> {
-    let roomy = crate::system::memory_gb().is_none_or(|gb| gb >= PARAKEET_GB);
-    (v.parakeet && !v.cpu_model.trim().is_empty() && roomy).then(|| models_dir().join(PARAKEET))
+    (v.parakeet && has_room(v)).then(|| models_dir().join(PARAKEET))
 }
 
-/// Whether Parakeet knows `language` ("de"). It finds out for itself which of
-/// them it hears, so "auto" isn't one: that may be any.
-pub fn parakeet_hears(language: &str) -> bool {
-    const KNOWN: &[&str] = &[
-        "en", "de", "fr", "es", "it", "pt", "nl", "pl", "sv", "da", "fi", "cs", "ru", "uk", "hu", "ro", "el", "bg", "hr", "sk", "sl", "et", "lv",
-        "lt", "mt",
-    ];
-    KNOWN.contains(&language)
+/// The same for Cohere.
+pub fn cohere_path(v: &VoiceConfig) -> Option<PathBuf> {
+    (v.cohere && has_room(v)).then(|| models_dir().join(COHERE))
+}
+
+fn has_room(v: &VoiceConfig) -> bool {
+    !v.cpu_model.trim().is_empty() && crate::system::memory_gb().is_none_or(|gb| gb >= ROOMY_GB)
+}
+
+/// Whether Cohere can be told that `language` is spoken. (It's only used for
+/// those `Ear::of` says.)
+pub fn cohere_knows(language: &str) -> bool {
+    ["en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar"].contains(&language)
 }
 
 /// Whisper's usual model hears `language` better than Parakeet, where there's
-/// a fast GPU for it: words wrong in 50 recordings each, in Greek 13% against
-/// 33%, Swedish 9% and 16%, Danish 16% and 18%. In the other languages Parakeet
-/// knows they're even, 11% each (2026-12-28).
+/// a fast GPU for it: words wrong in 50 recordings each, in Swedish 9% against
+/// 16%, Danish 16% and 18%. In the other languages of Parakeet's they're even
+/// (2026-12-28).
 pub fn whisper_hears_better(language: &str) -> bool {
-    ["el", "sv", "da"].contains(&language)
+    ["sv", "da"].contains(&language)
 }
 
-/// Parakeet's files in `dir`, for the graphics or the CPU. (Not in `required`:
-/// which of them a PC needs, if any, turns out as it starts.)
-pub fn parakeet_files(dir: &std::path::Path, graphics: bool) -> Vec<ModelFile> {
-    let file = |f: &str| ModelFile {
-        label: "speech recognition (Parakeet)",
-        url: Some(format!("https://github.com/ManofJELLO/custard-fish/releases/download/{PARAKEET_REV}/{f}")),
-        path: dir.join(f),
-        optional: true,
-    };
-    [parakeet_encoder(graphics)].into_iter().chain(PARAKEET_FILES).map(file).collect()
-}
+impl Ear {
+    pub const ALL: [Self; 2] = [Self::Parakeet, Self::Cohere];
 
-/// They're all there, and check out (see `verified`).
-pub fn parakeet_ready(dir: &std::path::Path, graphics: bool) -> bool {
-    let files = parakeet_files(dir, graphics);
-    files.iter().all(|m| m.path.exists()) && files.iter().all(verified)
+    /// The one for `language` ("de"). "auto" is for neither: that may be any.
+    /// Greek is Cohere's (7% of the words wrong), though Parakeet has learned
+    /// some (33%).
+    pub fn of(language: &str) -> Option<Self> {
+        match language {
+            "zh" | "ja" | "ko" | "ar" | "vi" | "el" => Some(Self::Cohere),
+            "en" | "de" | "fr" | "es" | "it" | "pt" | "nl" | "pl" | "sv" | "da" | "fi" | "cs" | "ru" | "uk" | "hu" | "ro" | "bg" | "hr" | "sk"
+            | "sl" | "et" | "lv" | "lt" | "mt" => Some(Self::Parakeet),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Parakeet => "Parakeet",
+            Self::Cohere => "Cohere",
+        }
+    }
+
+    /// The setting that turns it off.
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::Parakeet => "voice.parakeet",
+            Self::Cohere => "voice.cohere",
+        }
+    }
+
+    /// The file that does most of the work, for the graphics or the CPU.
+    pub fn encoder(self, graphics: bool) -> &'static str {
+        if self == Self::Parakeet && graphics { "encoder-gpu.onnx" } else { "encoder.onnx" }
+    }
+
+    /// Its files in `dir`, for the graphics or the CPU. (Not in `required`:
+    /// which of them a PC needs, if any, turns out as it starts.)
+    pub fn files(self, dir: &std::path::Path, graphics: bool) -> Vec<ModelFile> {
+        let (label, release, others) = match self {
+            Self::Parakeet => ("speech recognition (Parakeet)", PARAKEET_REV, &PARAKEET_FILES[..]),
+            Self::Cohere => ("speech recognition (Cohere)", COHERE_REV, &COHERE_FILES[1..]),
+        };
+        let file = |f: &str| ModelFile {
+            label,
+            url: Some(format!("https://github.com/ManofJELLO/custard-fish/releases/download/{release}/{f}")),
+            path: dir.join(f),
+            optional: true,
+        };
+        [self.encoder(graphics)].iter().chain(others).map(|f| file(f)).collect()
+    }
+
+    /// They're all there, and check out (see `verified`).
+    pub fn ready(self, dir: &std::path::Path, graphics: bool) -> bool {
+        let files = self.files(dir, graphics);
+        files.iter().all(|m| m.path.exists()) && files.iter().all(verified)
+    }
 }
 
 /// The model for a slow CPU (`voice.slow_cpu_model`): only when it's smaller
@@ -623,23 +687,26 @@ mod tests {
     }
 
     #[test]
-    fn parakeet_is_for_its_languages() {
+    fn each_language_has_its_ear() {
+        use super::Ear;
         use crate::config::VoiceConfig;
-        let dir = |v: VoiceConfig| super::speech_models(&v).parakeet;
-        assert_eq!(dir(VoiceConfig { parakeet: false, ..Default::default() }), None);
+        let dirs = |v: VoiceConfig| Ear::ALL.map(|e| super::speech_models(&v).folder(e).is_some());
+        assert_eq!(dirs(VoiceConfig { parakeet: false, cohere: false, ..Default::default() }), [false, false]);
         // The usual model, however slow it is.
-        assert_eq!(dir(VoiceConfig { cpu_model: "".into(), ..Default::default() }), None);
-        // Of the languages it's spoken in, all but these.
-        let unknown: Vec<_> = crate::lang::LANGUAGES.iter().map(|l| l.code).filter(|c| !super::parakeet_hears(c)).collect();
-        assert_eq!(unknown, ["tr", "zh", "ja", "ko", "ar", "hi", "vi", "id"]);
-        assert!(!super::parakeet_hears("auto"));
-        assert!(["el", "sv", "da"].iter().all(|l| super::parakeet_hears(l) && super::whisper_hears_better(l)));
+        assert_eq!(dirs(VoiceConfig { cpu_model: "".into(), ..Default::default() }), [false, false]);
+        let of = |ear| crate::lang::LANGUAGES.iter().map(|l| l.code).filter(|c| Ear::of(c) == ear).collect::<Vec<_>>();
+        assert_eq!(of(None), ["tr", "hi", "id"]);
+        assert_eq!(of(Some(Ear::Cohere)), ["el", "zh", "ja", "ko", "ar", "vi"]);
+        assert!(of(Some(Ear::Cohere)).iter().all(|l| super::cohere_knows(l)));
+        assert_eq!(Ear::of("auto"), None);
+        assert!(["sv", "da"].iter().all(|l| Ear::of(l) == Some(Ear::Parakeet) && super::whisper_hears_better(l)));
         // Not fetched unless a PC turns out to need it, and checked then.
-        for graphics in [true, false] {
-            let files = super::parakeet_files(std::path::Path::new("models/parakeet-ultra"), graphics);
+        for (ear, graphics) in Ear::ALL.into_iter().flat_map(|e| [(e, true), (e, false)]) {
+            let files = ear.files(&std::path::Path::new("models").join(if ear == Ear::Cohere { "cohere-nano" } else { "parakeet-ultra" }), graphics);
             assert!(files.len() == 4 && files.iter().all(|m| m.optional && m.sha256().is_some()));
+            assert!(files[0].path.ends_with(ear.encoder(graphics)));
         }
-        assert!(super::required(&VoiceConfig::default()).iter().all(|m| !m.label.contains("Parakeet")));
+        assert!(super::required(&VoiceConfig::default()).iter().all(|m| !m.label.contains("Parakeet") && !m.label.contains("Cohere")));
     }
 
     #[test]

@@ -18,9 +18,11 @@
 
 mod alphabets;
 mod barge;
+mod cohere;
 mod cpu;
 mod detector;
 mod echo;
+mod hearing;
 mod io;
 mod later;
 mod learning;
@@ -728,9 +730,10 @@ impl<F: Fn(AudioEvent)> Engine<F> {
     /// This PC turned out to need another model (`Stt::wants`), and it isn't
     /// there: download it, for the next start.
     fn fetch_wanted(&self, path: &std::path::Path) {
-        let parakeet = models::parakeet_path(&self.cfg).filter(|dir| path.starts_with(dir));
-        let mut files = match &parakeet {
-            Some(dir) => models::parakeet_files(dir, path.ends_with(models::parakeet_encoder(true))),
+        let all = models::speech_models(&self.cfg);
+        let ear = models::Ear::ALL.into_iter().find_map(|e| Some((e, all.folder(e).filter(|dir| path.starts_with(dir))?)));
+        let mut files = match ear {
+            Some((ear, dir)) => ear.files(dir, path.ends_with(ear.encoder(true))),
             None => models::required(&self.cfg).into_iter().filter(|m| m.path == path).collect(),
         };
         files.retain(|m| !(m.path.exists() && models::verified(m)));
@@ -742,9 +745,9 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         if FETCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
         }
-        let name = if parakeet.is_some() { "Parakeet".to_string() } else { self.cfg.slow_cpu_model.trim().to_string() };
-        match parakeet {
-            Some(_) => eprintln!("fsc: downloading Parakeet, which hears this language quicker (voice.parakeet)"),
+        let name = ear.map_or_else(|| self.cfg.slow_cpu_model.trim().to_string(), |(ear, _)| ear.name().to_string());
+        match ear {
+            Some((ear, _)) => eprintln!("fsc: downloading {name}, which hears this language quicker ({})", ear.setting()),
             None => eprintln!("fsc: this CPU is slow at hearing speech; downloading the quicker {name} (voice.slow_cpu_model)"),
         }
         std::thread::spawn(move || {

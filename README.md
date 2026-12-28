@@ -73,10 +73,13 @@ you spoke, reads the reply aloud.
   [Parakeet](https://huggingface.co/moondream/parakeet-ultra), which is as accurate as the big
   whisper model and quick with or without a graphics card (`parakeet`). It's downloaded in the
   background after the first start (670 to 760 MB), if your PC has 8 GB of memory; until the
-  start after that, whisper listens. Greek, Swedish and Danish stay with whisper on a fast
-  graphics card, as it hears them better.
-- **Without a fast graphics card** the other languages are heard on the CPU, by a smaller and
-  less accurate model (`cpu_model`). The app times this the first time it starts: if the graphics built
+  start after that, whisper listens. Swedish and Danish stay with whisper on a fast graphics
+  card, as it hears them better.
+- **Chinese, Japanese, Korean, Arabic, Vietnamese and Greek** are heard in the same way by
+  [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
+  (`cohere`, 300 MB).
+- **Without a fast graphics card** the other languages (Turkish, Hindi and Indonesian) are
+  heard on the CPU, by a smaller and less accurate model (`cpu_model`). The app times this the first time it starts: if the graphics built
   into a laptop are too slow it uses the CPU too, and on a slow CPU it goes down to a
   smaller model again (`slow_cpu_model`). `fsc log` says what it chose, and why.
 
@@ -930,7 +933,8 @@ Some settings in the file you might want to change:
 | `[voice] speech_rate` | How fast it talks. |
 | `[voice] cpu_model` | The smaller speech model used when there's no GPU to run on, or it's a slow one: `"small-q8_0"` (default), or `""` to keep `whisper_model` (slow on the CPU, but more accurate). |
 | `[voice] slow_cpu_model` | The smaller one again for a CPU that's slow with `cpu_model`: `"base-q8_0"` (default), or `""` to keep `cpu_model`. It mishears more. |
-| `[voice] parakeet` | Hear the languages it knows with Parakeet instead of whisper (on): English, and the other European languages Custard Fish speaks except Turkish. With a fast GPU, Greek, Swedish and Danish stay with whisper, which hears them better. `false` keeps to whisper for all. An empty `cpu_model` does too. |
+| `[voice] parakeet` | Hear the languages it knows with Parakeet instead of whisper (on): English, and the other European languages Custard Fish speaks except Greek and Turkish. With a fast GPU, Swedish and Danish stay with whisper, which hears them better. `false` keeps to whisper for all of these. An empty `cpu_model` does too. |
+| `[voice] cohere` | The same with Cohere for Chinese, Japanese, Korean, Arabic, Vietnamese and Greek (on). |
 | `[voice] wake_model` | The speech model that listens for the wake phrase: `"small-q8_0"` (default) is fast. `""` uses the full model for it too, slower to notice the phrase. It's only used when it's smaller than `whisper_model`. |
 | `[agent] updates` | Say what it's looking up before it does, and how longer work is going (on). |
 | `[agent] parallel` | How many questions asked while it's busy are worked on at the same time (2). Each uses your agent's allowance as any other. `0`: they wait their turn. |

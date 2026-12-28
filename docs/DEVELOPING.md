@@ -250,26 +250,44 @@ A new database needs `npx wrangler d1 create fsc-reports`, then `d1 execute fsc-
 `crates/fsc-cli/src/report.rs`. `cargo test -p fsc-audio --release -- --ignored reply_`
 checks the same reply against a pretend speaker.
 
-## Parakeet
+## Parakeet and Cohere
 
-`crates/fsc-audio/src/parakeet.rs` runs Parakeet Ultra; `packaging/parakeet/make.py` makes its
-files, which are downloaded from a GitHub release of their own (`PARAKEET_REV`). What decides
-between it and whisper is `Stt::load_knowing`:
+`crates/fsc-audio/src/parakeet.rs` runs Parakeet Ultra and `cohere.rs` Cohere Transcribe 2
+Nano; `packaging/parakeet/make.py` and `packaging/cohere/make.py` make their files, which are
+downloaded from GitHub releases of their own (`PARAKEET_REV`, `COHERE_REV`). Which is for a
+language says `models::Ear::of`, and what decides between that and whisper is
+`Stt::load_knowing`:
 
-1. The languages it hears as well as whisper's big model: Parakeet, on the graphics
-   (`encoder-gpu.onnx`, ONNX Runtime's WebGPU, as Supertonic) or the CPU (`encoder.onnx`).
-   Where it's best is kept in `hearing-place.json`; graphics that end fscd twice are left alone.
-2. Greek, Swedish and Danish: whisper on a fast GPU, else Parakeet.
-3. The rest: whisper.
+1. The languages one hears as well as whisper's big model: that one, on the graphics (ONNX
+   Runtime's WebGPU, as Supertonic) or the CPU. Parakeet has a file for each, Cohere one for
+   both. Where it's best is kept in `hearing-place.json` and `hearing-place-cohere.json`;
+   graphics that end fscd twice are left alone.
+2. Swedish and Danish: whisper on a fast GPU, else Parakeet.
+3. The rest (Turkish, Hindi, Indonesian, and "auto"): whisper.
 
-Its files aren't there at first. Whisper hears then, and how that does says which encoder to
-fetch: the graphics' where whisper is quick on them. A change of language that calls for the
-other model loads it (`Engine::suit`).
+The files aren't there at first. Whisper hears then, and how that does says which of
+Parakeet's encoders to fetch: the graphics' where whisper is quick on them. A change of
+language that calls for another model loads it (`Engine::suit`).
 
 Words wrong in 50 FLEURS recordings each of 24 languages (2026-12-28): 11.0% with whisper's
 large-v3-turbo, 10.9% with Parakeet on the CPU and 10.8% on the graphics. 10 to 15 s of speech
 took 0.23 s with whisper on a Radeon RX 9060 XT, 0.14 s with Parakeet there, and 0.33 s on a
-Ryzen 5800XT. `parakeet::tests::hears_clips` hears recordings of your own.
+Ryzen 5800XT.
+
+Letters wrong in 60 recordings each, and in 100 from other collections (Common Voice, AISHELL,
+Zeroth, ClArTTS, VAIS1000):
+
+| | whisper small, CPU | large-v3-turbo, GPU | Cohere |
+|---|---|---|---|
+| Japanese | 13.2, 13.3 | 4.5, 8.4 | 4.5, 6.2 |
+| Chinese | 24.1, 30.4 | 9.2, 12.4 | 8.7, 8.3 |
+| Korean | 8.1, 11.3 | 5.2, 4.5 | 4.2, 5.6 |
+| Arabic | 10.1, 8.0 | 4.6, 2.8 | 3.1, 1.2 |
+| Vietnamese | 12.5, 6.6 | 5.5, 2.0 | 3.0, 1.4 |
+| Greek | 13.3 | 5.3 | 3.3 |
+
+10 to 13 s of speech took Cohere 0.2 s on that Radeon and 0.4 s on that Ryzen.
+`parakeet::tests::hears_clips` and `cohere::tests::hears_clips` hear recordings of your own.
 
 ## Supertonic's voices
 

@@ -258,6 +258,9 @@ pub struct VoiceConfig {
     /// (`models::whisper_hears_better`). It's 670 to 760 MB, fetched once it's
     /// known which this PC needs.
     pub parakeet: bool,
+    /// The same with Cohere for Chinese, Japanese, Korean, Arabic, Vietnamese
+    /// and Greek. It's 300 MB.
+    pub cohere: bool,
 }
 
 /// What wakes it, unless `voice.wake_phrase` says otherwise.
@@ -297,6 +300,7 @@ impl Default for VoiceConfig {
             cpu_model: "small-q8_0".into(),
             slow_cpu_model: "base-q8_0".into(),
             parakeet: true,
+            cohere: true,
         }
     }
 }

@@ -8,9 +8,14 @@ pub const SPEAKER_REV: &str = "7829dca2f727a909e19d85983779c16db91a8f98";
 pub const SUPERTONIC_REV: &str = "aafc6e32416a594460b32413efc49d7fe4ce6d46";
 pub const MOONSHINE_REV: &str = "quantized_26_11_07";
 pub const PARAKEET_REV: &str = "parakeet-ultra-1";
+pub const COHERE_REV: &str = "cohere-nano-1";
 
 pub static SHA256: &[(&str, &str)] = &[
     ("3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx", "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b"),
+    ("cohere-nano/encoder.onnx", "98f49567a412959406545a3a5ffa1e01ff798eeea9de98f49b41898f6edc70a0"),
+    ("cohere-nano/ready.onnx", "0e53f8971598b944fe9b79aa48a0a2343411d84f607c50113acde57cdc91f3df"),
+    ("cohere-nano/tokens.json", "a11c0696c61b18a9ba761fbce9f3362de84e458f658060e2c92ee264542a6187"),
+    ("cohere-nano/write.onnx", "43d3b62ab00c35626d603eabba7457390ed4c0240615f5058fbba61e30211506"),
     ("ggml-base-q5_1.bin", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"),
     ("ggml-base-q8_0.bin", "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9"),
     ("ggml-base.bin", "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),

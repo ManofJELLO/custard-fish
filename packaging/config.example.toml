@@ -78,6 +78,7 @@ wake_model = "small-q8_0"                # hears the wake phrase, fast (only if 
 cpu_model = "small-q8_0"                 # used instead of whisper_model when there's no GPU, or a slow one (or gpu = false): big models take many seconds on the CPU; "" keeps whisper_model
 slow_cpu_model = "base-q8_0"             # used instead of that when the CPU is slow too (fscd times it as it starts); "" never
 parakeet = true                          # hear most of Europe's languages with Parakeet (up to 760 MB, fetched in the background): quicker than whisper_model and as good, and far better than those two; false: always whisper
+cohere = true                            # the same with Cohere for Chinese, Japanese, Korean, Arabic, Vietnamese and Greek (300 MB)
 language = ""                            # "de", "fr", ... (`fsc language`); empty = your desktop's (tray: Language)
 gpu = true                               # hear and speak on the graphics card
 piper_voice = ""                         # empty = the language's usual one; F1-F5 and M1-M5 in any language, as "en-F1-supertonic" (tray: Voice, `fsc voice`)
