@@ -1,5 +1,9 @@
 package io.github.manofjello.custardfish
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.fsc_phone.Style
@@ -29,7 +34,7 @@ import uniffi.fsc_phone.Style
 fun Header(title: String, back: () -> Unit) = Row(Modifier.fillMaxWidth().height(40.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
     val look = LocalLook.current
     Dots(title, look.text, 9)
-    Push("Back", Modifier.width(104.dp).height(36.dp), size = 11.sp, act = back)
+    Push(tr("Back"), Modifier.width(104.dp).height(36.dp), size = 11.sp, act = back)
 }
 
 @Composable
@@ -47,7 +52,7 @@ private fun Card(title: String, inside: @Composable () -> Unit) {
 fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, back: () -> Unit) {
     val look = LocalLook.current
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 12.dp)) {
-        Box(Modifier.padding(horizontal = 20.dp)) { Header("SETTINGS", back) }
+        Box(Modifier.padding(horizontal = 20.dp)) { Header(tr("SETTINGS"), back) }
         Spacer(Modifier.height(8.dp))
         // What a voice did wrong, in a place of its own: nothing moves for it.
         Words(talk.problem, Modifier.fillMaxWidth().padding(horizontal = 20.dp), 12.sp, look.accentText, most = 1)
@@ -56,50 +61,71 @@ fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, back: () -> Unit) {
             Modifier.weight(1f).fillMaxWidth().fading(scroll).verticalScroll(scroll).padding(20.dp),
             Arrangement.spacedBy(look.gapCards.dp),
         ) {
-            Card("Your computer") {
-                Words(if (talk.paired) talk.computer else "None connected", size = 15.sp)
+            Card(tr("Your computer")) {
+                Words(if (talk.paired) talk.computer else tr("None connected"), size = 15.sp)
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(look.gap.dp)) {
-                    Push("Scan a code", Modifier.weight(1f).height(48.dp), size = 12.sp, act = scan)
+                    Push(tr("Scan a code"), Modifier.weight(1f).height(48.dp), size = 12.sp, act = scan)
                     Forget(Modifier.weight(1f).height(48.dp), talk.paired, talk::unpair)
                 }
             }
-            Card("Talking") {
-                Choice("Send when I go quiet", "Off: only when you tap Send.", talk.sendsItself, talk::sendItself)
-                Choice("Keep listening", "After each answer it listens again, until you pause.", talk.keepsGoing, talk::keepGoing)
-                Choice("Read out typed questions' answers", "", talk.saysTyped, talk::sayTyped)
+            Card(tr("Talking")) {
+                Choice(tr("Send when I go quiet"), tr("Off: only when you tap Send."), talk.sendsItself, talk::sendItself)
+                Choice(tr("Keep listening"), tr("After each answer it listens again, until you pause."), talk.keepsGoing, talk::keepGoing)
+                Choice(tr("Read out typed questions' answers"), "", talk.saysTyped, talk::sayTyped)
                 Choice(
-                    "Let my computer hear me",
+                    tr("Let my computer hear me"),
                     when {
-                        !talk.phoneCan -> "This phone can't hear your language by itself, so your computer does."
-                        !talk.computerCan -> "Your computer needs a newer Custard Fish for this."
-                        else -> "Better with names and in noise. Your voice is sent to it then, and nowhere else."
+                        !talk.computerCan -> tr("Your computer needs a newer Custard Fish for this.")
+                        talk.phoneMay -> tr("This phone doesn't have your language yet, so your computer hears you.")
+                        !talk.phoneCan -> tr("This phone can't hear your language by itself, so your computer does.")
+                        else -> tr("Better with names and in noise. Your voice is sent to it then, and only to it.")
                     },
                     talk.computerHears, talk::letComputerHear, talk.phoneCan && (talk.computerCan || talk.computerHears), lines = 2,
                 )
-                Choice("Listen with my headset", "Off: this phone's microphone, unless you begin with the headset's button.", talk.headset.always, talk.headset::use)
+                Push(tr("Get my language for this phone"), Modifier.fillMaxWidth().padding(vertical = 6.dp).height(48.dp), on = talk.phoneMay, size = 12.sp, lines = 2, act = talk::getLanguage)
+                Choice(tr("Listen with my headset"), tr("Off: this phone's microphone, unless you begin with the headset's button."), talk.headset.always, talk.headset::use)
             }
-            Card("Looks") {
-                val names = listOf(Style.ORIGINAL to "Original", Style.NEUMORPHIC to "Neumorphic", Style.NEUBRUTALISM to "Neubrutalism", Style.ACRYLIC to "Acrylic")
+            Card(tr("Language")) {
+                val own = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                Words(Texts.locale.run { getDisplayName(this).replaceFirstChar { it.titlecase(this) } })
+                val note = if (own) tr("This phone's language, or another just for this app.") else tr("This phone's language. From Android 13 on, this app can have its own.")
+                Words(note, size = 12.sp, color = look.dim)
+                Spacer(Modifier.height(12.dp))
+                val context = LocalContext.current
+                Push(tr("Change it"), Modifier.fillMaxWidth().height(48.dp), on = own, size = 12.sp) {
+                    // (Not every phone has that page.)
+                    runCatching { context.startActivity(Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null))) }
+                        .onFailure { context.startActivity(Intent(Settings.ACTION_LOCALE_SETTINGS)) }
+                }
+            }
+            Card(tr("Looks")) {
+                val names = listOf(Style.ORIGINAL to tr("Original"), Style.NEUMORPHIC to tr("Neumorphic"), Style.NEUBRUTALISM to tr("Neubrutalism"), Style.ACRYLIC to tr("Acrylic"))
                 Spacer(Modifier.height(6.dp))
                 for (two in names.chunked(2)) {
                     Row(Modifier.fillMaxWidth().padding(bottom = look.gap.dp), Arrangement.spacedBy(look.gap.dp)) {
                         for ((style, name) in two) Pick(name, looks.style == style, Modifier.weight(1f)) { looks.pick(style) }
                     }
                 }
-                Choice("This phone's colours", "The accent comes from your wallpaper, in place of red.", looks.phones, looks::usePhones)
+                Choice(tr("This phone's colours"), tr("The accent comes from your wallpaper, in place of red."), looks.phones, looks::usePhones)
             }
-            Card("Voice") {
-                Words("This phone's are the quickest, and nothing is sent for them. Tap one to hear it.", size = 12.sp, color = look.dim)
+            Card(tr("Voice")) {
+                Words(tr("This phone's are the quickest, and nothing is sent for them. Tap one to hear it."), size = 12.sp, color = look.dim)
                 Spacer(Modifier.height(12.dp))
                 for ((row, two) in talk.voices.chunked(2).withIndex()) {
                     Row(Modifier.fillMaxWidth().padding(bottom = look.gap.dp), Arrangement.spacedBy(look.gap.dp)) {
-                        for ((i, name) in two.withIndex()) Pick("Voice ${row * 2 + i + 1}", talk.voice == name, Modifier.weight(1f)) { talk.pick(name) }
+                        for ((i, name) in two.withIndex()) Pick(tr("Voice {n}", "n" to "${row * 2 + i + 1}"), talk.voice == name, Modifier.weight(1f)) { talk.pick(name) }
                         if (two.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Words(if (talk.computerVoices.isEmpty()) "Your computer's voices show here while it's connected." else "Your computer's:", size = 12.sp, color = look.dim)
+                if (talk.voiceless) Words(tr("This phone has no voice for your language. Add one in Android's text-to-speech settings."), size = 13.sp)
+                val theirs = when {
+                    talk.computerVoices.isNotEmpty() -> tr("Your computer's:")
+                    talk.line == Talk.Line.Directly || talk.line == Talk.Line.Relayed -> tr("Your computer has no voice for your language.")
+                    else -> tr("Your computer's voices show here while it's connected.")
+                }
+                Words(theirs, size = 12.sp, color = look.dim)
                 Spacer(Modifier.height(12.dp))
                 for (v in talk.computerVoices) {
                     val picked = talk.voice == v.id
@@ -118,7 +144,7 @@ private fun Forget(modifier: Modifier, on: Boolean, forget: () -> Unit) {
         kotlinx.coroutines.delay(3000)
         sure = false
     }
-    Push(if (sure) "Sure?" else "Forget it", modifier, on = on, size = 12.sp) {
+    Push(if (sure) tr("Sure?") else tr("Forget it"), modifier, on = on, size = 12.sp) {
         if (sure) forget()
         sure = !sure
     }

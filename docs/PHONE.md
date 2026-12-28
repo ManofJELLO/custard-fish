@@ -1,7 +1,7 @@
 # The phone app
 
 Your phone as a remote for Custard Fish on your computer. Being built on the `android-app`
-branch: the computer's end is in fscd, the app's in `android/`. English only so far.
+branch: the computer's end is in fscd, the app's in `android/`.
 
 - `crates/fsc-phone`: the link. `message.rs` is what the two say to each other, `code.rs`
   the pairing code, `computer.rs` the computer's end (feature `computer`), `phone.rs` the
@@ -57,6 +57,27 @@ Before an agent looks something up it says so, and that has to be heard then, no
 answer. Voices speak a sentence once something follows it, and nothing does while the agent
 is at work: so fscd sends the break between the two parts as the tool starts
 (`Question::works`). Meanwhile the app says "Thinking" again.
+
+## Its language
+
+The phone's, or one that Android keeps for this app alone (`res/xml/languages.xml`; the settings
+open that page). `Texts.kt` looks at it each time the app comes into sight.
+
+- What the app says is in `crates/fsc-phone/ui/<code>.toml`, by its English text, as the
+  computer's is: `tr("Send")`. A test in `words.rs` reads the Kotlin files and fails if a language
+  lacks a text, or has one that isn't shown. For a new language: a file there, a line in `words.rs`
+  and one in `languages.xml`.
+- The word at the top is drawn in dots, smaller if it's long. Where the dot font hasn't the letters
+  (Chinese, Korean, Hindi, Vietnamese) it's written.
+- The computer is told the language as they connect (`Hello`). Its agent is told to answer in it, the
+  voices it offers are for it, and it sends the permission question as a whole sentence in it. A
+  language we have no texts for is still heard, answered and spoken, with the app in English.
+- What goes wrong on the computer is sent in English, and the app says it in its language if it's one
+  of `message::ERRORS`.
+- If the phone hasn't a voice for it, the computer's first one speaks; if that has none either, the
+  answer is there to be read.
+- An answer is cut into sentences as on the computer (`fsc_core::speech_text`), with its
+  abbreviations and lists.
 
 ## When the computer hears
 

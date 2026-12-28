@@ -12,8 +12,14 @@ const MAX_LINE: u64 = 256 * 1024;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "say", rename_all = "snake_case")]
 pub enum FromPhone {
-    /// Always first. `secret`: the code's, the first time only.
-    Hello { secret: Option<String>, name: String },
+    /// Always first. `secret`: the code's, the first time only. `language`:
+    /// what its user speaks to it in, a tag ("de-DE"); empty if it doesn't say.
+    Hello {
+        secret: Option<String>,
+        name: String,
+        #[serde(default)]
+        language: String,
+    },
     /// `id`: its own among all this phone ever asked. Asked again after the
     /// connection broke, it goes on where it was: `have` letters (`char`s) of
     /// the answer had come. `voice`: one of the computer's, to say it with;
@@ -67,7 +73,7 @@ pub enum FromPhone {
 #[serde(tag = "say", rename_all = "snake_case")]
 pub enum FromComputer {
     /// The answer to `Hello`: which computer this is, and the voices it can
-    /// lend.
+    /// lend for the phone's language.
     Welcome {
         name: String,
         #[serde(default)]
@@ -85,11 +91,11 @@ pub enum FromComputer {
     /// More of the answer as sound, if it was asked for with a voice: Opus
     /// packets (`sound`), in base64. None at all if the voice can't be had.
     Sound { id: u64, packets: Vec<String> },
-    /// The agent may only go on with `id` if the user allows this. `action`:
-    /// what it wants to do ("run a command"); `detail`: exactly what (the
-    /// command). `whole`: that's all of it; if not, it's too long to be shown
+    /// The agent may only go on with `id` if the user allows this. `question`:
+    /// whether it may, in the phone's language ("May I run a command?");
+    /// `detail`: what it would do, exactly (the command). `whole`: that's all of it; if not, it's too long to be shown
     /// here, and can only be allowed on the computer.
-    Permission { id: u64, ask: String, action: String, detail: String, whole: bool },
+    Permission { id: u64, ask: String, question: String, detail: String, whole: bool },
     /// It isn't asked any more: answered, here or there, or given up on.
     PermissionClosed { ask: String },
     /// What was said so far, as far as it's written.
@@ -108,6 +114,14 @@ pub enum FromComputer {
     Conversation { keys: Vec<u64> },
     Pong { id: u64 },
 }
+
+/// Why there's no answer (`Done::error`), where that's ours to say and not an
+/// agent's: the app says these in its own language.
+pub const STOPPED: &str = "It was stopped on your computer.";
+pub const NOT_READY: &str = "Your computer's speech recognition isn't ready yet.";
+pub const ONLY_ENGLISH: &str = "Your computer's speech recognition only knows English.";
+pub const UNHEARD: &str = "Your computer couldn't hear you.";
+pub const ERRORS: [&str; 4] = [STOPPED, NOT_READY, ONLY_ENGLISH, UNHEARD];
 
 /// A question and its answer, as the computer shows them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,7 +176,7 @@ mod tests {
 
     #[tokio::test]
     async fn messages_read_back() {
-        let said = [FromPhone::Hello { secret: None, name: "Pong".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0, voice: None, heard: 0, early: true, typed: false, unlocked: true }];
+        let said = [FromPhone::Hello { secret: None, name: "Pong".into(), language: "de-DE".into() }, FromPhone::Ask { id: 1, text: "two\nlines".into(), have: 0, voice: None, heard: 0, early: true, typed: false, unlocked: true }];
         let mut wire = Vec::new();
         for m in &said {
             write(&mut wire, m).await.unwrap();

@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use iroh::endpoint::{Connection, presets};
 use iroh::{Endpoint, SecretKey};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::BufReader;
@@ -45,9 +45,10 @@ pub enum Event {
     /// All they said, empty if that's nothing. `Done` follows.
     Said { id: u64, text: String },
     /// The computer's agent may only go on with `id` if they allow this:
-    /// `answer` it. `action`: what it wants to do; `detail`: exactly what.
-    /// Not `whole`: too long for a phone, so it can only be refused here.
-    Permission { id: u64, ask: String, action: String, detail: String, whole: bool },
+    /// `answer` it. `question`: whether it may, to be shown and said;
+    /// `detail`: what it would do, exactly. Not `whole`: too long for a
+    /// phone, so it can only be refused here.
+    Permission { id: u64, ask: String, question: String, detail: String, whole: bool },
     /// It isn't asked any more.
     PermissionClosed { ask: String },
     /// The conversation as the computer has it now, asked here or there.
@@ -88,13 +89,13 @@ pub fn is_code(text: &str) -> bool {
 #[uniffi::export]
 pub fn wait_for_more(text: &str, language: &str) -> u64 {
     use fsc_core::turn_words;
-    let language = language.split(['-', '_']).next().unwrap_or("").to_lowercase();
+    let language = crate::words::of(language).map_or("", |l| l.code);
     // Android ends "What was the" with a question mark, as a guess: go by the
     // words alone. ("Where are you from?" then waits a little longer.)
     let words = text.trim_end().trim_end_matches(['?', '!', '.', '？', '！', '。']);
     let question = text.trim_end().ends_with('?');
-    let count = words.split_whitespace().count();
-    if turn_words::ending(words, &language) == turn_words::Ending::Unfinished {
+    let count = count(words);
+    if turn_words::ending(words, language) == turn_words::Ending::Unfinished {
         // Still thinking.
         3000
     } else if question && count <= 3 {
@@ -109,11 +110,25 @@ pub fn wait_for_more(text: &str, language: &str) -> u64 {
     }
 }
 
+/// Words, or about that where there are no spaces between them.
+fn count(text: &str) -> usize {
+    let unspaced = text.chars().filter(|c| fsc_core::lang::is_unspaced(*c)).count();
+    text.split_whitespace().filter(|w| !w.chars().all(fsc_core::lang::is_unspaced)).count() + unspaced / 2
+}
+
+/// `text` is likely all they'll say, so it's worth asking at once. (One or
+/// two words are hardly ever all of it, or are answered soon enough.)
+#[uniffi::export]
+pub fn may_be_all(text: &str, language: &str) -> bool {
+    count(text) > 2 && wait_for_more(text, language) <= 600
+}
+
 #[derive(uniffi::Object)]
 pub struct Phone {
     _runtime: tokio::runtime::Runtime,
     link: mpsc::UnboundedSender<Do>,
     asked: AtomicU64,
+    language: Arc<Mutex<String>>,
 }
 
 #[uniffi::export]
@@ -124,15 +139,22 @@ impl Phone {
     pub fn new(dir: String, name: String, listener: Arc<dyn Listener>) -> Arc<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("no threads left");
         let (link, todo) = mpsc::unbounded_channel();
-        let dial = Arc::new(Dial { dir: dir.into(), name, endpoint: Default::default(), listener: listener.clone() });
+        let language = Arc::new(Mutex::new(String::new()));
+        let dial = Arc::new(Dial { dir: dir.into(), name, language: language.clone(), endpoint: Default::default(), listener: listener.clone() });
         runtime.spawn(link::run(todo, dial, listener));
         // Numbers from the clock: none comes twice, whatever is forgotten.
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        Arc::new(Self { _runtime: runtime, link, asked: AtomicU64::new(now.as_millis() as u64) })
+        Arc::new(Self { _runtime: runtime, link, asked: AtomicU64::new(now.as_millis() as u64), language })
     }
 
     /// Connect to the computer in this code, or see that it's still there.
-    pub fn connect(&self, code: String) {
+    /// `language`: a tag ("en-US"), for its voices, and its agent.
+    pub fn connect(&self, code: String, language: String) {
+        // (It's told as they connect.)
+        let had = std::mem::replace(&mut *self.language.lock().unwrap_or_else(|e| e.into_inner()), language.clone());
+        if had != language {
+            let _ = self.link.send(Do::Disconnect);
+        }
         let _ = self.link.send(Do::Connect(code));
     }
 
@@ -217,6 +239,7 @@ impl Phone {
 struct Dial {
     dir: PathBuf,
     name: String,
+    language: Arc<Mutex<String>>,
     /// Kept between connections: starting it takes a while.
     endpoint: tokio::sync::OnceCell<Endpoint>,
     listener: Arc<dyn Listener>,
@@ -233,7 +256,8 @@ impl link::Dial for Dial {
         let connection = endpoint.connect(code.computer, crate::ALPN).await?;
         let (mut to, from) = connection.open_bi().await?;
         let mut from = BufReader::new(from);
-        message::write(&mut to, &FromPhone::Hello { secret: Some(code.secret_text()), name: self.name.clone() }).await?;
+        let language = self.language.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        message::write(&mut to, &FromPhone::Hello { secret: Some(code.secret_text()), name: self.name.clone(), language }).await?;
         let (computer, voices, hears) = match message::read(&mut from).await? {
             Some(FromComputer::Welcome { name, voices, hears }) => (name, voices, hears),
             Some(FromComputer::Refused) => return Err(link::Refused.into()),
@@ -304,6 +328,13 @@ mod tests {
         assert_eq!(wait_for_more("What was?", "en-US"), 1300);
         assert_eq!(wait_for_more("What was the cause?", "en-US"), 600);
         assert_eq!(wait_for_more("Wie ist das Wetter und", "de-DE"), 3000);
+    }
+
+    #[test]
+    fn languages_without_spaces_have_words_too() {
+        assert!(may_be_all("今天的天气怎么样", "zh-CN") && !may_be_all("天气", "zh-CN"));
+        assert!(may_be_all("What's the weather like?", "en-US") && !may_be_all("What was the", "en-US") && !may_be_all("Hello there", "en-US"));
+        assert_eq!(wait_for_more("Hva er været og", "nb-NO"), 3000);
     }
 
     #[test]

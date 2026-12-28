@@ -11,6 +11,7 @@ class App : Application() {
         super.onCreate()
         System.loadLibrary("fsc_phone")
         Native.init(this)
+        Texts.look()
         talk = Talk(this)
         looks = Looks(this)
     }

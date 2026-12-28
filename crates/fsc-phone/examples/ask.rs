@@ -3,8 +3,8 @@
 //! `ALLOW=1` allows what it's asked, else it refuses. `EARLY=500`: asks early,
 //! and says 500 ms later that this was it. `TYPED=1`: not spoken.
 //! `KEY=folder`: stays the same phone. QUESTION as `@FILE` is spoken: 16 kHz,
-//! mono, 16 bits, no header. The computer hears it (as `HEAR=de-DE`), and what
-//! that comes to is asked. `KEEP=1`: only the end of the file ends it.
+//! mono, 16 bits, no header. The computer hears it and what that comes
+//! to is asked. `HEAR=de-DE`: the phone's language. `KEEP=1`: only the end of the file ends it.
 
 use fsc_phone::phone::{Event, Listener, Phone};
 use std::sync::{Arc, mpsc};
@@ -55,7 +55,7 @@ fn main() -> anyhow::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let (tx, rx) = mpsc::channel();
     let phone = Phone::new(dir.display().to_string(), "pretend phone".into(), Arc::new(Tell(tx)));
-    phone.connect(std::fs::read_to_string(file)?);
+    phone.connect(std::fs::read_to_string(file)?, std::env::var("HEAR").unwrap_or("en-US".into()));
     let question = match question.strip_prefix('@') {
         Some(file) => &speak(&phone, &rx, &std::fs::read(file)?)?,
         None => question,

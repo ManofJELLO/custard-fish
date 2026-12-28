@@ -134,7 +134,7 @@ impl Controller {
         cfg.voice.language = self.st.language.clone();
         cfg.agent.updates = false; // it's heard once it's done
         let agent = (self.asides_from)(&cfg, id);
-        let mut sent = if let Some(p) = &w.phone { self.phone_note(&w.text, p.typed()) } else { self.context_note(&w.text) };
+        let mut sent = if let Some(p) = &w.phone { self.phone_note(&w.text, p) } else { self.context_note(&w.text) };
         sent.push_str(&self.briefing(w.phone.is_none()));
         if let Some(cut) = w.cut.take() {
             sent.push_str(&cut_note(&cut));

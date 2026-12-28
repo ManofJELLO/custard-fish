@@ -37,7 +37,16 @@ pub enum HeardAfar {
     Quiet,
     /// All of it. Empty: they said nothing.
     Said(String),
-    Failed(String),
+    Failed(Unheard),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Unheard {
+    /// The speech model isn't loaded (yet).
+    NotReady,
+    /// It's one that only knows English.
+    OnlyEnglish,
+    Failed,
 }
 
 pub(crate) type Say = Box<dyn Fn(HeardAfar) + Send>;
@@ -60,6 +69,8 @@ fn samples(d: Duration) -> usize {
 /// The language as Whisper is to be told it.
 fn known(code: &str) -> String {
     let code = code.split(['-', '_']).next().unwrap_or_default().to_lowercase();
+    // (Norwegian has several.)
+    let code = fsc_core::lang::find(&code).map_or(code, |l| l.code.into());
     // (It comes from a phone. One that whisper.cpp doesn't know would be a
     // wrong index there.)
     if !code.is_empty() && code.bytes().all(|b| b.is_ascii_lowercase()) && whisper_rs::get_lang_id(&code).is_some() { code } else { "auto".into() }
@@ -86,7 +97,7 @@ impl Ears {
                 Err(e) => {
                     went_wrong(Problem::Hearing);
                     eprintln!("fsc: couldn't hear the phone: {e:#}");
-                    say(HeardAfar::Failed("its speech recognition failed.".into()));
+                    say(HeardAfar::Failed(Unheard::Failed));
                 }
             }
         };
@@ -101,7 +112,7 @@ impl Ears {
         let stt = &self.stt;
         let language = known(&how.language);
         if stt.model.contains(".en") && language != "en" {
-            say(HeardAfar::Failed("its speech recognition only knows English.".into()));
+            say(HeardAfar::Failed(Unheard::OnlyEnglish));
             return Ok(None);
         }
         let mut pcm: Vec<f32> = Vec::new();

@@ -81,7 +81,7 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
             Dots(talk.says, if (live) look.accentText else look.text, 9)
             Spacer(Modifier.weight(1f))
             New(!locked && talk.turns.isNotEmpty(), talk::beginNew)
-            Push("Settings", Modifier.width(48.dp).height(40.dp), on = !locked, icon = Icon.SETTINGS, act = settings)
+            Push(tr("Settings"), Modifier.width(48.dp).height(40.dp), on = !locked, icon = Icon.SETTINGS, act = settings)
         }
         Spacer(Modifier.height(10.dp))
         // One place for both, two lines high: what's wrong counts for more than which computer it is.
@@ -108,7 +108,7 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(gap), Alignment.CenterVertically) {
             Field(if (talk.hears || talk.state == Talk.State.Held && talk.soFar.isNotEmpty()) talk.soFar else null, typed, Modifier.weight(1f), { typed = it }, send)
-            if (typing) Push("Send", Modifier.size(56.dp), Kind.Main, typed.isNotBlank(), icon = Icon.SEND, act = send)
+            if (typing) Push(tr("Send"), Modifier.size(56.dp), Kind.Main, typed.isNotBlank(), icon = Icon.SEND, act = send)
         }
         if (typing) return@Column
         Spacer(Modifier.height(gap))
@@ -119,7 +119,7 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
             val on = talk.state != Talk.State.Idle
             val small = Modifier.width(64.dp).fillMaxHeight()
             Push(
-                if (held) "Continue" else "Pause",
+                if (held) tr("Continue") else tr("Pause"),
                 small,
                 on = on,
                 touches = touches(talk) { talk.state == Talk.State.Held },
@@ -127,7 +127,7 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
                 act = talk::pause,
             )
             Push(
-                if (sends) "Send" else "Tap to talk",
+                if (sends) tr("Send") else tr("Tap to talk"),
                 Modifier.weight(1f).fillMaxHeight(),
                 if (sends) Kind.Main else Kind.Talk,
                 talk.state != Talk.State.Thinking,
@@ -135,7 +135,7 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
                 touches(talk) { talk.state != Talk.State.Held || talk.soFar.isEmpty() },
                 act = press,
             )
-            Push("Stop", small, on = on, icon = Icon.STOP, act = talk::stop)
+            Push(tr("Stop"), small, on = on, icon = Icon.STOP, act = talk::stop)
         }
         Spacer(Modifier.height(6.dp))
     }
@@ -143,16 +143,17 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
 
 /** Which computer, and how it's reached. */
 private fun where(talk: Talk) = when {
-    !talk.paired -> "No computer connected"
-    !talk.online -> "This phone is offline"
-    else -> talk.computer + when (talk.line) {
+    !talk.paired -> tr("No computer connected")
+    !talk.online -> tr("This phone is offline")
+    talk.line == Talk.Line.NotPaired -> talk.computer
+    else -> talk.computer + " · " + when (talk.line) {
         Talk.Line.NotPaired -> ""
-        Talk.Line.Refused -> " · doesn't know this phone"
-        Talk.Line.Unreachable -> " · asleep or off"
-        Talk.Line.Off -> " · not connected"
-        Talk.Line.Connecting -> " · connecting…"
-        Talk.Line.Directly -> " · connected"
-        Talk.Line.Relayed -> " · connected, by relay"
+        Talk.Line.Refused -> tr("doesn't know this phone")
+        Talk.Line.Unreachable -> tr("asleep or off")
+        Talk.Line.Off -> tr("not connected")
+        Talk.Line.Connecting -> tr("connecting…")
+        Talk.Line.Directly -> tr("connected")
+        Talk.Line.Relayed -> tr("connected, by relay")
     }
 }
 
@@ -164,8 +165,8 @@ private fun New(on: Boolean, begin: () -> Unit) {
         kotlinx.coroutines.delay(3000)
         sure = false
     }
-    val says = if (sure) "Tap again to begin a new conversation" else "New conversation"
-    Push(if (sure) "Sure?" else "New", Modifier.width(72.dp).height(40.dp), size = 11.sp, on = on, says = says) {
+    val says = if (sure) tr("Tap again to begin a new conversation") else tr("New conversation")
+    Push(if (sure) tr("Sure?") else tr("New"), Modifier.width(72.dp).height(40.dp), size = 11.sp, on = on, says = says) {
         if (sure) begin()
         sure = !sure
     }
@@ -176,11 +177,11 @@ private fun Unpaired(scan: () -> Unit) {
     val look = LocalLook.current
     Spacer(Modifier.height(24.dp))
     Column(Modifier.fillMaxWidth().drawn(look.card, look).padding(20.dp), Arrangement.spacedBy(16.dp)) {
-        Words("Connect your computer", size = 20.sp, bold = true)
-        Words("1. On the computer, right-click Custard Fish's icon and choose “Connect a phone…”.")
-        Words("2. Scan the code it shows.")
-        Words("What you ask here goes to your own computer, encrypted, and nowhere else but to its assistant.", size = 13.sp, color = look.dim)
-        Push("Scan the code", Modifier.fillMaxWidth().height(60.dp), Kind.Main, size = 15.sp, act = scan)
+        Words(tr("Connect your computer"), size = 20.sp, bold = true)
+        Words(tr("1. On the computer, right-click Custard Fish's icon and choose “{item}”.", "item" to tr("Connect a phone…")))
+        Words(tr("2. Scan the code it shows."))
+        Words(tr("What you ask here goes to your own computer, encrypted, and nowhere else but to its assistant."), size = 13.sp, color = look.dim)
+        Push(tr("Scan the code"), Modifier.fillMaxWidth().height(60.dp), Kind.Main, size = 15.sp, act = scan)
     }
 }
 
@@ -255,7 +256,7 @@ private fun Field(said: String?, typed: String, modifier: Modifier, change: (Str
                 LaunchedEffect(said, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
                 Words(said.orEmpty(), Modifier.fillMaxWidth().verticalScroll(scroll, enabled = false))
             } else if (typed.isEmpty()) {
-                Words("Ask anything…", color = look.faint)
+                Words(tr("Ask anything…"), color = look.faint)
             }
             Box(Modifier.alpha(if (saying) 0f else 1f)) { field() }
         }
@@ -270,18 +271,18 @@ private fun Permission(ask: Ask, allow: (Ask) -> Unit, deny: () -> Unit) {
     val meant = { answer: () -> Unit -> if (SystemClock.elapsedRealtime() - ask.since > 700) answer() }
     // (Up from the field, which is nearer to the text than a shadow is long.)
     Column(Modifier.fillMaxSize().padding(bottom = 10.dp).drawn(look.card, look).padding(16.dp), Arrangement.spacedBy(10.dp)) {
-        Words("May I ${ask.action}?", size = 17.sp, bold = true, most = 2)
+        Words(ask.question, size = 17.sp, bold = true, most = 2)
         // (Another one's text begins at its top.)
         val scroll = remember(ask) { ScrollState(0) }
         // What's below the edge may be the part that matters. (Before it's laid out, its length is unknown.)
         var read by remember(ask) { mutableStateOf(false) }
         if (scroll.maxValue != Int.MAX_VALUE && !scroll.canScrollForward) SideEffect { read = true }
         Words(ask.detail, Modifier.weight(1f).fillMaxWidth().fading(scroll).verticalScroll(scroll), 14.sp)
-        val more = if (!ask.whole) "That isn't all of it. You can allow it on your computer." else if (!read) "There's more: scroll down to allow it." else ""
+        val more = if (!ask.whole) tr("That isn't all of it. You can allow it on your computer.") else if (!read) tr("There's more: scroll down to allow it.") else ""
         Words(more, Modifier.fillMaxWidth(), 12.sp, look.accentText, most = 1)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(LocalLook.current.gap.dp)) {
-            Push("Deny", Modifier.weight(1f).height(52.dp)) { meant(deny) }
-            Push("Allow once", Modifier.weight(1f).height(52.dp), Kind.Main, ask.whole && read) { meant { allow(ask) } }
+            Push(tr("Deny"), Modifier.weight(1f).height(52.dp)) { meant(deny) }
+            Push(tr("Allow once"), Modifier.weight(1f).height(52.dp), Kind.Main, ask.whole && read) { meant { allow(ask) } }
         }
     }
 }

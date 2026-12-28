@@ -41,7 +41,7 @@ use crate::icon::IconState;
 use crate::outside;
 use crate::phones::{Line, Phones, Question};
 use crate::platform::notify;
-use crate::speech_text::SentenceBuffer;
+use fsc_core::speech_text::SentenceBuffer;
 use crate::style::{self, Palette, Rgb, SystemColors, ThemeMode};
 use crate::tray_menu::{self as tray, TrayUpdate};
 use crate::wait::Wait;
@@ -1970,7 +1970,7 @@ impl Controller {
         }
         let can_wait = self.st.current.as_ref().is_some_and(|c| c.again.is_some());
         self.set_claude(if self.st.asks.is_empty() { Phase::Thinking } else { Phase::Asking });
-        let mut sent = if let Some(p) = &phone { self.phone_note(&text, p.typed()) } else { self.context_note(&text) };
+        let mut sent = if let Some(p) = &phone { self.phone_note(&text, p) } else { self.context_note(&text) };
         sent.push_str(&self.meanwhile(can_wait));
         if let Some(note) = self.st.language_note.take() {
             sent.push_str(&format!("({note})\n\n"));

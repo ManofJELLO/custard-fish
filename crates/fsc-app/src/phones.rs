@@ -10,21 +10,19 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use fsc_audio::{Afar, AudioHandle, HeardAfar, Piece};
+use fsc_audio::{Afar, AudioHandle, HeardAfar, Piece, Unheard as Why};
 use fsc_core::permission::{AskKind, PermissionAsk};
 use fsc_phone::computer::{Computer, Heard, Host, Id, Phone, PhoneId, Said};
-use fsc_phone::message::Voice;
+use fsc_core::lang::{self, Language};
+use fsc_phone::message::{NOT_READY, ONLY_ENGLISH, STOPPED, UNHEARD, Voice};
 use fsc_phone::sound::{Packer, Spoken};
 
 use crate::AppEvent;
-use crate::speech_text::SentenceBuffer;
+use fsc_core::speech_text::SentenceBuffer;
 
 /// A voice lent to a phone is let go of after this long unused: some take
 /// 400 MB.
 const VOICE_KEPT: Duration = Duration::from_secs(10 * 60);
-
-/// What an unanswered question ends with, should the phone show it.
-const DROPPED: &str = "it was stopped on your computer.";
 
 /// Between what an agent says before it does something and after.
 const BREAK: &str = "\n\n";
@@ -32,7 +30,8 @@ const BREAK: &str = "\n\n";
 /// The way to the phones.
 pub trait Line: Send + Sync {
     fn text(&self, id: Id, more: &str);
-    fn permission(&self, id: Id, ask: &PermissionAsk);
+    /// `question`: whether it may, in the phone's language.
+    fn permission(&self, id: Id, question: &str, ask: &PermissionAsk);
     fn permission_closed(&self, id: Id, ask: &str);
     fn done(&self, id: Id, error: Option<String>);
 }
@@ -45,6 +44,8 @@ pub struct Question(Arc<Open>);
 struct Open {
     id: Id,
     line: Arc<dyn Line>,
+    /// What its user speaks, a tag; empty if it didn't say.
+    language: String,
     /// Not spoken: they read the answer.
     typed: bool,
     /// The phone wasn't unlocked: anyone may be asking.
@@ -58,14 +59,20 @@ struct Open {
 impl Drop for Open {
     fn drop(&mut self) {
         if !self.over.load(Ordering::Relaxed) {
-            self.line.done(self.id, Some(DROPPED.into()));
+            // (Should the phone show it.)
+            self.line.done(self.id, Some(STOPPED.into()));
         }
     }
 }
 
 impl Question {
-    pub fn new(id: Id, line: Arc<dyn Line>, typed: bool, locked: bool) -> Self {
-        Self(Arc::new(Open { id, line, typed, locked, begun: AtomicBool::default(), broken: AtomicBool::default(), over: AtomicBool::default() }))
+    pub fn new(id: Id, line: Arc<dyn Line>, language: String, typed: bool, locked: bool) -> Self {
+        Self(Arc::new(Open { id, line, language, typed, locked, begun: AtomicBool::default(), broken: AtomicBool::default(), over: AtomicBool::default() }))
+    }
+
+    /// The phone's language, a tag; and what we know of it.
+    pub fn language(&self) -> (&str, Option<&'static Language>) {
+        (&self.0.language, language(&self.0.language))
     }
 
     pub fn typed(&self) -> bool {
@@ -98,7 +105,12 @@ impl Question {
     }
 
     pub fn permission(&self, ask: &PermissionAsk) {
-        self.0.line.permission(self.0.id, ask);
+        // (In others than English the question goes by the kind of thing it is.)
+        let question = match self.language().1 {
+            Some(l) if !l.is_english() => l.question(ask.kind, &ask.tool),
+            _ => format!("May I {}?", ask.action.trim_end_matches(['.', '?'])),
+        };
+        self.0.line.permission(self.0.id, &plain(&question), ask);
     }
 
     pub fn permission_closed(&self, ask: &str) {
@@ -112,6 +124,11 @@ impl Question {
     }
 }
 
+/// The language of a tag ("de-AT"), if it's one of ours.
+fn language(tag: &str) -> Option<&'static Language> {
+    lang::find(&tag.split(['-', '_']).next()?.to_lowercase())
+}
+
 /// How fscd speaks, for the voices it offers.
 #[derive(Clone, Default, PartialEq)]
 pub struct Speech {
@@ -122,9 +139,11 @@ pub struct Speech {
 }
 
 impl Speech {
-    /// The voices there are for the language, the one in use first.
-    fn voices(&self) -> Vec<Voice> {
-        let mut all: Vec<_> = fsc_core::voices::for_language(&self.language)
+    /// The voices there are for a phone's language (a tag; empty: for ours),
+    /// the one in use first.
+    fn voices(&self, tag: &str) -> Vec<Voice> {
+        let code = if tag.is_empty() { &self.language } else { language(tag).map_or("", |l| l.code) };
+        let mut all: Vec<_> = fsc_core::voices::for_language(code)
             .filter(|v| fsc_core::models::has_voice(v.key))
             .map(|v| Voice { id: v.key.into(), name: v.label.into() })
             .collect();
@@ -154,8 +173,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Host for Fscd {
-    fn voices(&self) -> Vec<Voice> {
-        lock(&self.speech).voices()
+    fn voices(&self, language: &str) -> Vec<Voice> {
+        lock(&self.speech).voices(language)
     }
 
     /// What's said into a phone is only heard here: it's the phone that asks
@@ -207,7 +226,14 @@ impl Fscd {
                 unheard.0.said(id, text);
                 unheard.0.done(id, None);
             }
-            HeardAfar::Failed(why) => unheard.0.done(id, Some(why)),
+            HeardAfar::Failed(why) => {
+                let why = match why {
+                    Why::NotReady => NOT_READY,
+                    Why::OnlyEnglish => ONLY_ENGLISH,
+                    Why::Failed => UNHEARD,
+                };
+                unheard.0.done(id, Some(why.into()));
+            }
         });
     }
 }
@@ -218,7 +244,7 @@ struct Unheard(Computer, Id);
 
 impl Drop for Unheard {
     fn drop(&mut self) {
-        self.0.done(self.1, Some("nothing could be heard.".into()));
+        self.0.done(self.1, Some(UNHEARD.into()));
     }
 }
 
@@ -336,8 +362,8 @@ impl Line for Phones {
         }
     }
 
-    fn permission(&self, id: Id, ask: &PermissionAsk) {
-        self.computer.permission(id, &ask.id, &plain(&ask.action), &readable(ask));
+    fn permission(&self, id: Id, question: &str, ask: &PermissionAsk) {
+        self.computer.permission(id, &ask.id, question, &readable(ask));
     }
 
     fn permission_closed(&self, id: Id, ask: &str) {
@@ -381,7 +407,8 @@ fn speak(todo: &mpsc::Receiver<(Id, Say)>, to: &Computer, speech: &Mutex<Speech>
         let parts = match say {
             Say::Begin(voice) => {
                 let mut sentences = SentenceBuffer::default();
-                sentences.set_language(fsc_core::lang::find(&how.language).unwrap_or_else(fsc_core::lang::english));
+                let speaks = fsc_core::voices::find(&voice).map_or(how.language.as_str(), |v| v.lang);
+                sentences.set_language(lang::find(speaks).unwrap_or_else(lang::english));
                 load(&mut loaded, &voice, how.rate);
                 all.insert(id, Saying { voice, sentences, sound: None });
                 continue;
@@ -468,8 +495,8 @@ pub mod tests {
         fn text(&self, id: Id, more: &str) {
             self.note(format!("{} text {more}", id.number));
         }
-        fn permission(&self, id: Id, ask: &PermissionAsk) {
-            self.note(format!("{} may I {} {}", id.number, ask.id, ask.action));
+        fn permission(&self, id: Id, question: &str, ask: &PermissionAsk) {
+            self.note(format!("{} {} {question}", id.number, ask.id));
         }
         fn permission_closed(&self, id: Id, ask: &str) {
             self.note(format!("{} closed {ask}", id.number));
@@ -486,7 +513,7 @@ pub mod tests {
     #[test]
     fn a_question_always_ends_once() {
         let line = Arc::new(Noted::default());
-        let q = |number| Question::new(Id { phone: phone(1), number }, line.clone(), false, false);
+        let q = |number| Question::new(Id { phone: phone(1), number }, line.clone(), "en-US".into(), false, false);
         let answered = q(1);
         answered.clone().done(None);
         drop(answered);
@@ -495,7 +522,7 @@ pub mod tests {
         drop(dropped);
         assert_eq!(line.took(), ["1 done"]);
         drop(again);
-        assert_eq!(line.took(), [format!("2 done: {DROPPED}")]);
+        assert_eq!(line.took(), [format!("2 done: {STOPPED}")]);
     }
 
     #[test]
@@ -523,7 +550,7 @@ pub mod tests {
     /// The voice in use comes first, and only what's installed is offered.
     #[test]
     fn voices_offered_are_installed() {
-        let voices = Speech { language: "en".into(), voice: "en_GB-alan-medium".into(), rate: 1.0 }.voices();
+        let voices = Speech { language: "en".into(), voice: "en_GB-alan-medium".into(), rate: 1.0 }.voices("");
         assert!(voices.iter().all(|v| fsc_core::models::has_voice(&v.id)));
         if fsc_core::models::has_voice("en_GB-alan-medium") {
             assert_eq!(voices[0].id, "en_GB-alan-medium");

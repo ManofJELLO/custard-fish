@@ -11,23 +11,29 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import java.util.Locale
 import uniffi.fsc_phone.Bars
+import uniffi.fsc_phone.Sentences
+import uniffi.fsc_phone.sample
 
 /** Text to speech with the phone's own voices, sentence by sentence as the answer arrives. */
 class Speaking(context: Context, private val bars: Bars, private val began: () -> Unit, private val lull: (Boolean) -> Unit, private val done: () -> Unit) {
     private var ready = false
     /** The sentences that aren't said yet, by number. */
     private val waiting = LinkedHashMap<String, String>()
-    private val rest = StringBuilder()
+    private var answer = Sentences(Texts.tag)
     private var number = 0
     private var paused = false
     private var complete = false
     var voice by mutableStateOf("")
         private set
+    /** This phone has no voice for their language. */
+    var voiceless by mutableStateOf(false)
+        private set
     private val kept = context.getSharedPreferences("app", Context.MODE_PRIVATE)
+    /** What's picked is picked for the language. (English came first.) */
+    private fun key(what: String) = Texts.locale.language.let { if (it == "en") what else "$what $it" }
     /** The computer's voice that answers in place of this one, by its id. */
-    var computers by mutableStateOf(kept.getString("computer voice", null))
+    var computers by mutableStateOf(kept.getString(key("computer voice"), null))
         private set
 
     // Called on the main thread; its listener below isn't.
@@ -38,14 +44,7 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
         tts.setAudioAttributes(
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
         )
-        tts.language = Locale.getDefault()
-        val here = here()
-        val picked = here.find { it.name == kept.getString("voice", null) }
-        if (picked != null) tts.voice = picked
-        else if (tts.voice == null || tts.voice !in here) here.maxByOrNull { it.quality }?.let { tts.voice = it }
-        voice = tts.voice?.name.orEmpty()
-        // (Not known until now, a moment after the app has started.)
-        voices = here.map { it.name }.filterNot { it.endsWith("-language") }.sorted()
+        voices()
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) {
                 bars.begins(id)
@@ -72,12 +71,33 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
         if (!paused) waiting.forEach(::queue)
     }
 
+    private fun voices() {
+        tts.language = Texts.locale
+        val here = here()
+        val picked = here.find { it.name == kept.getString(key("voice"), null) }
+        if (picked != null) tts.voice = picked
+        else if (tts.voice == null || tts.voice !in here) here.maxByOrNull { it.quality }?.let { tts.voice = it }
+        voiceless = here.isEmpty()
+        voice = if (voiceless) "" else tts.voice?.name.orEmpty()
+        voices = here.map { it.name }.filterNot { it.endsWith("-language") }.sorted()
+    }
+
+    /** They speak another language now, or may have added a voice. */
+    fun look() {
+        computers = kept.getString(key("computer voice"), null)
+        if (ready) voices()
+    }
+
     /** The voices on this phone for its language that need no server. */
     var voices by mutableStateOf(listOf<String>())
         private set
 
-    private fun here() = tts.voices.orEmpty().filter {
-        it.locale == Locale.getDefault() && !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features
+    /** (Of their country, if there are any.) */
+    private fun here(): List<android.speech.tts.Voice> {
+        val all = tts.voices.orEmpty().filter {
+            languageOf(it.locale.toLanguageTag()) == languageOf(Texts.tag) && !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features
+        }
+        return all.filter { it.locale.country == Texts.locale.country }.ifEmpty { all }
     }
 
     /** Use this one from now on, and hear it. */
@@ -87,21 +107,21 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
         tts.voice = v
         voice = name
         computers = null
-        kept.edit().putString("voice", name).remove("computer voice").apply()
-        tts.speak(SAMPLE, TextToSpeech.QUEUE_FLUSH, null, "sample")
+        kept.edit().putString(key("voice"), name).remove(key("computer voice")).apply()
+        tts.speak(sample(Texts.tag), TextToSpeech.QUEUE_FLUSH, null, "sample")
     }
 
     /** The computer is to answer with this one of its voices. */
     fun pickComputers(id: String) {
         stop()
         computers = id
-        kept.edit().putString("computer voice", id).apply()
+        kept.edit().putString(key("computer voice"), id).apply()
     }
 
     /** Back to the phone's own voice. */
     fun phones() {
         computers = null
-        kept.edit().remove("computer voice").apply()
+        kept.edit().remove(key("computer voice")).apply()
     }
 
     private fun one(id: String) {
@@ -115,25 +135,25 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
 
     /** More of the answer: whole sentences are spoken at once. */
     fun add(text: String) {
-        rest.append(text)
-        while (true) {
-            val end = SENTENCE.find(rest)?.range?.last ?: return
-            say(rest.substring(0, end + 1))
-            rest.delete(0, end + 1)
-        }
+        answer.push(text).forEach(::say)
+    }
+
+    /** Something besides the answer, at once. */
+    fun ask(question: String) {
+        answer.flush()?.let(::say)
+        say(question)
     }
 
     /** That was all of it. */
     fun finish() {
-        val last = rest.toString()
-        rest.clear()
+        val last = answer.flush()
         complete = true
-        if (last.isNotBlank()) say(last) else if (waiting.isEmpty()) done()
+        if (last != null) say(last) else if (waiting.isEmpty()) done()
     }
 
     fun stop() {
         later.removeCallbacks(silence)
-        rest.clear()
+        answer = Sentences(Texts.tag)
         waiting.clear()
         complete = false
         paused = false
@@ -163,7 +183,5 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
     companion object {
         /** So long without another word (ms), and they're at work rather than between two sentences. */
         const val LULL = 600L
-        const val SAMPLE = "The cause of World War One was complicated. Alliances, rivalry and nationalism had built up for years, and one shot in Sarajevo set it off."
-        val SENTENCE = Regex("""[.!?…:][)"'”’]?\s|[。！？]|\n""")
     }
 }

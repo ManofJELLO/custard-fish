@@ -26,7 +26,6 @@ mod restart;
 mod screen;
 mod server;
 mod settings;
-mod speech_text;
 #[cfg(windows)]
 mod taskbar;
 #[cfg(target_os = "linux")]

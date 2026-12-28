@@ -20,8 +20,8 @@ fn cjk_end(c: char) -> bool {
 /// Inline code longer than this isn't read out.
 const MAX_INLINE_CODE: usize = 40;
 
-use fsc_core::lang::{self, Language};
-use fsc_core::short_words::{goes_on, is_short_for};
+use crate::lang::{self, Language};
+use crate::short_words::{goes_on, is_short_for};
 
 #[derive(Default)]
 pub struct SentenceBuffer {

@@ -22,6 +22,8 @@ pub mod quiet;
 pub mod sound;
 #[cfg(feature = "phone")]
 pub mod viz;
+#[cfg(feature = "phone")]
+pub mod words;
 
 /// The protocol's name and version. A phone and a computer that don't share
 /// one can't connect.

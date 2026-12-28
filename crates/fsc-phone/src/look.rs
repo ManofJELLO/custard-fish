@@ -389,6 +389,12 @@ pub fn dots(text: &str) -> Vec<Vec<u8>> {
     text.chars().map(|c| fsc_look::dotfont::glyph(c).to_vec()).collect()
 }
 
+/// Every letter of it has its dots.
+#[uniffi::export]
+pub fn draws(text: &str) -> bool {
+    fsc_look::dotfont::draws(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

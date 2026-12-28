@@ -483,14 +483,14 @@ impl<D: Dial> Link<D> {
             FromComputer::Hearing { id, text } if id == a.question.id => self.listener.heard(Event::Hearing { id, text }),
             FromComputer::Quiet { id } if id == a.question.id => self.listener.heard(Event::Quiet { id }),
             FromComputer::Said { id, text } if id == a.question.id => self.listener.heard(Event::Said { id, text }),
-            FromComputer::Permission { id, ask, action, detail, whole } if id == a.question.id => {
+            FromComputer::Permission { id, ask, question, detail, whole } if id == a.question.id => {
                 a.gone.retain(|g| *g != ask);
                 // (Told again over a new line: they see it already. Or have
                 // just answered it.)
                 let answered = self.owed.iter().any(|m| matches!(m, FromPhone::Answer { ask: said, .. } if *said == ask));
                 if !answered && !a.asks.contains(&ask) {
                     a.asks.push(ask.clone());
-                    self.listener.heard(Event::Permission { id, ask, action, detail, whole });
+                    self.listener.heard(Event::Permission { id, ask, question, detail, whole });
                 }
             }
             FromComputer::PermissionClosed { ask } if a.asks.contains(&ask) => {
@@ -608,7 +608,7 @@ mod tests {
                 }
                 FromPhone::Ask { id, .. } if how == Computer::Asks => {
                     quiet = true;
-                    vec![FromComputer::Got { id }, FromComputer::Permission { id, ask: "a".into(), action: "run a command".into(), detail: "ls".into(), whole: true }]
+                    vec![FromComputer::Got { id }, FromComputer::Permission { id, ask: "a".into(), question: "May I run a command?".into(), detail: "ls".into(), whole: true }]
                 }
                 FromPhone::Ask { id, have, .. } => {
                     let rest: String = ANSWER.chars().skip(have).collect();

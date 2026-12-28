@@ -3,6 +3,7 @@ package io.github.manofjello.custardfish
 import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
@@ -18,6 +19,7 @@ import java.io.File
 import java.util.Locale
 import uniffi.fsc_phone.Bars
 import uniffi.fsc_phone.Quiet
+import uniffi.fsc_phone.mayBeAll
 import uniffi.fsc_phone.waitForMore
 
 /**
@@ -135,7 +137,7 @@ class Hearing(
             override fun onError(error: Int) = when {
                 goOn() -> {}
                 error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> say(Heard.Said(all()))
-                else -> say(Heard.Failed("speech recognition failed ($error)"))
+                else -> say(Heard.Failed(tr("This phone's speech recognition failed ({why}).", "why" to "$error")))
             }
 
             override fun onRmsChanged(rms: Float) {}
@@ -191,8 +193,7 @@ class Hearing(
 
     private fun perhaps() {
         val said = all()
-        // (One or two words are hardly ever all of it, or are answered soon enough.)
-        if (listening && !finishing && ends() && said.trim().count { it == ' ' } > 1 && waitForMore(said, language()) <= LIKELY) heard(Heard.Perhaps(said))
+        if (listening && !finishing && ends() && mayBeAll(said, language())) heard(Heard.Perhaps(said))
     }
 
     /** Nothing more came. */
@@ -227,7 +228,7 @@ class Hearing(
 
     override fun listen(file: File?, before: String) {
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            heard(Heard.Failed("this phone has no speech recognition of its own"))
+            heard(Heard.Failed(tr("This phone can't hear your language by itself, so your computer does.")))
             return
         }
         if (listening) stop()
@@ -255,22 +256,44 @@ class Hearing(
         main.removeCallbacksAndMessages(null)
     }
 
-    /** Whether this phone can hear their language by itself. If it can't say, it's tried. */
-    fun knows(told: (Boolean) -> Unit) {
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return told(false)
-        val ours = Locale.forLanguageTag(language()).language
+    /** Whether this phone hears their language by itself: it does, it would with a download, or it can't. */
+    enum class Knows { Yes, Fetchable, No }
+
+    /** If it can't say, it's tried. */
+    fun knows(told: (Knows) -> Unit) {
+        named = null
+        // (Before Android 13 it can't be asked, nor hear with our microphone.)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return told(Knows.No)
         val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         r.checkRecognitionSupport(intent(), context.mainExecutor, object : RecognitionSupportCallback {
             override fun onSupportResult(s: RecognitionSupport) {
-                told(s.installedOnDeviceLanguages.any { Locale.forLanguageTag(it).language == ours })
+                val has = like(s.installedOnDeviceLanguages)
+                val may = like(s.supportedOnDeviceLanguages) ?: like(s.pendingOnDeviceLanguages)
+                named = has ?: may
+                told(if (has != null) Knows.Yes else if (may != null) Knows.Fetchable else Knows.No)
                 r.destroy()
             }
 
             override fun onError(error: Int) {
-                told(true)
+                told(Knows.Yes)
                 r.destroy()
             }
         })
+    }
+
+    /** Have Android download it. (It may ask them first.) */
+    fun fetch() {
+        val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        r.triggerModelDownload(intent())
+        main.postDelayed(r::destroy, 60_000)
+    }
+
+    /** Their language as the recognizer calls it: of their country, if it has that. */
+    private var named: String? = null
+
+    private fun like(names: List<String>): String? {
+        val same = names.filter { languageOf(it) == languageOf(Texts.tag) }
+        return same.find { Locale.forLanguageTag(it).country == Texts.locale.country } ?: same.firstOrNull()
     }
 
     /** Which languages it can do, and which it has. */
@@ -291,7 +314,7 @@ class Hearing(
 
     private fun intent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language())
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, named ?: language())
         // Piece by piece, and on until it's stopped: when they're done is for
         // `onSegmentResults` to say.
         .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
@@ -299,7 +322,7 @@ class Hearing(
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         .putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_LATENCY)
 
-    private fun language() = Locale.getDefault().toLanguageTag()
+    private fun language() = Texts.tag
 
     private fun words(results: Bundle?) =
         results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
@@ -321,6 +344,5 @@ class Hearing(
         private const val STOPPED = 350L
         // It's never quiet: go by the words alone.
         private const val NOISY = 700L
-        private val LIKELY = 600UL
     }
 }

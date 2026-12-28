@@ -1682,7 +1682,7 @@ impl Rig {
     }
 
     fn phone_asks(&mut self, n: u64, text: &str, early: bool) {
-        self.phone(Heard::Ask { id: number(n), text: text.into(), voice: None, early, typed: false, unlocked: true });
+        self.phone(Heard::Ask { id: number(n), text: text.into(), language: "en-US".into(), voice: None, early, typed: false, unlocked: true });
     }
 }
 
@@ -1712,7 +1712,7 @@ fn a_phones_question_is_part_of_the_conversation() {
 #[test]
 fn a_phone_shows_what_was_asked_where() {
     let (mut r, _line) = with_phone(|_| {});
-    r.phone(Heard::Ask { id: number(1), text: "And in France?".into(), voice: None, early: false, typed: true, unlocked: true });
+    r.phone(Heard::Ask { id: number(1), text: "And in France?".into(), language: "en-US".into(), voice: None, early: false, typed: true, unlocked: true });
     let agent = r.told().0;
     assert!(agent[0].contains("reads the answer") && !agent[0].contains("hears"), "{agent:?}");
     r.agent(AgentEvent::TextDelta("Paris.".into()));
@@ -1726,11 +1726,37 @@ fn a_phone_shows_what_was_asked_where() {
     assert!(r.c.said().is_empty());
 }
 
+/// It may speak another language than this computer.
+#[test]
+fn a_phone_is_answered_in_its_language() {
+    let (mut r, line) = with_phone(|_| {});
+    let ask = |n, language: &str| Heard::Ask {
+        id: number(n),
+        text: "Hallo".into(),
+        language: language.into(),
+        voice: None,
+        early: false,
+        typed: false,
+        unlocked: true,
+    };
+    r.phone(ask(1, "de-AT"));
+    assert!(r.told().0[0].contains("reply in German"));
+    r.permission("a");
+    assert_eq!(line.took(), ["1 a Darf ich einen Befehl ausführen?"]);
+    r.agent(done(false));
+    // This one's own needs no word about it.
+    r.phone(ask(2, "en-GB"));
+    assert!(!r.told().0[0].contains("eply in"));
+    r.agent(done(false));
+    r.phone(ask(3, "ja-JP"));
+    assert!(r.told().0[0].contains("Reply in the language they ask in."));
+}
+
 /// Anybody may be asking: the agent is to ask before it changes anything,
 /// also when it's asked beside something else, or has waited.
 #[test]
 fn a_locked_phones_question_is_asked_carefully() {
-    let locked = |n, early| Heard::Ask { id: number(n), text: "Tidy up".into(), voice: None, early, typed: false, unlocked: false };
+    let locked = |n, early| Heard::Ask { id: number(n), text: "Tidy up".into(), language: "en-US".into(), voice: None, early, typed: false, unlocked: false };
     for parallel in [0, 2] {
         let (mut r, mut beside) = at_work_beside(parallel);
         r.c.line = Some(std::sync::Arc::new(Noted::default()));
@@ -1845,7 +1871,7 @@ fn a_phone_answers_its_own_permission_questions() {
     r.phone_asks(1, "List my files", false);
     r.told();
     r.permission("a");
-    assert_eq!(line.took(), ["1 may I a run a command"]);
+    assert_eq!(line.took(), ["1 a May I run a command?"]);
     assert!(!r.c.is_open() && !r.told().1.contains(&"speak"));
     let answer = |n, ask: &str, allow| Heard::Answer { phone: phone(n), ask: ask.into(), allow };
     r.phone(answer(2, "a", true));
@@ -1923,7 +1949,7 @@ fn a_phone_is_answered_beside_longer_work() {
     r.phone_asks(2, "Look it up", false);
     beside();
     r.with(|c| c.aside_event(2, AgentEvent::Permission(ask("x", AskKind::Command, "Command", "run a command", "ls"))));
-    assert_eq!(line.took(), ["2 may I aside-2:x run a command"]);
+    assert_eq!(line.took(), ["2 aside-2:x May I run a command?"]);
     r.phone(Heard::Answer { phone: phone(1), ask: "aside-2:x".into(), allow: false });
     assert_eq!(beside(), ["2: x Deny"]);
     r.phone(Heard::Stop(number(2)));

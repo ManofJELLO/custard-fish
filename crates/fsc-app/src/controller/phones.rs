@@ -143,11 +143,12 @@ impl Controller {
                 page.said = fill("{name} is connected.", &[("name", &p.name)]);
                 notify(&page.said);
             }
-            Heard::Ask { id, text, voice, early, typed, unlocked } => {
+            Heard::Ask { id, text, language, voice, early, typed, unlocked } => {
                 if let (Some(p), Some(voice)) = (&self.phones, voice) {
                     p.answer_aloud(id, voice);
                 }
-                self.phone_ask(id, &text, early, typed, !unlocked);
+                let Some(line) = self.line.clone() else { return };
+                self.phone_ask(Question::new(id, line, language, typed, !unlocked), &text, early);
             }
             Heard::Say { id, text, voice } => {
                 if let Some(p) = &self.phones {
@@ -175,22 +176,29 @@ impl Controller {
 
     /// For the agent, with a question asked on a phone: the time, and that
     /// its user isn't here.
-    pub(super) fn phone_note(&self, question: &str, typed: bool) -> String {
+    pub(super) fn phone_note(&self, question: &str, phone: &Question) -> String {
         if question.starts_with('/') {
             return String::new();
         }
+        let typed = phone.typed();
+        // The agent was told what's spoken at this computer.
+        let speaks = match phone.language() {
+            ("", _) => String::new(),
+            (_, Some(l)) if l.code == self.st.spoken.code && self.st.spoken.whisper == l.code => String::new(),
+            (_, Some(l)) => format!(" They speak {} there: reply in {} unless they ask for another language.", l.name, l.name),
+            (_, None) => " Reply in the language they ask in.".into(),
+        };
         format!(
             "(It's {}. The user {} from their phone and {} the answer there: they may not be at this computer, \
-             nor see its screen.)\n\n",
+             nor see its screen.{speaks})\n\n",
             (self.now)(),
             if typed { "types this" } else { "asks this" },
             if typed { "reads" } else { "hears" },
         )
     }
 
-    fn phone_ask(&mut self, id: Id, text: &str, early: bool, typed: bool, locked: bool) {
-        let Some(line) = self.line.clone() else { return };
-        let phone = Question::new(id, line, typed, locked);
+    fn phone_ask(&mut self, phone: Question, text: &str, early: bool) {
+        let id = phone.id();
         let text = text.trim().to_string();
         if text.is_empty() {
             return phone.done(None);

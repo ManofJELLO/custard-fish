@@ -80,7 +80,7 @@ fn environment() -> ort::Result<ort::environment::Environment> {
     Ok(env.clone().expect("just made"))
 }
 
-pub use afar::{Afar, HeardAfar, Piece};
+pub use afar::{Afar, HeardAfar, Piece, Unheard};
 pub use aloud::Aloud;
 pub use report::report;
 pub use fsc_look::spectrum::BANDS;
@@ -989,7 +989,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                     };
                     ears.start(&models::vad_path(), how, from, say);
                 }
-                _ => say(HeardAfar::Failed("its speech recognition isn't ready.".into())),
+                _ => say(HeardAfar::Failed(Unheard::NotReady)),
             },
             Cmd::Conversation(on) => {
                 self.conversation = on;

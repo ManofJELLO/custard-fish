@@ -64,6 +64,7 @@ import uniffi.fsc_phone.Doing
 import uniffi.fsc_phone.Look
 import uniffi.fsc_phone.Shape
 import uniffi.fsc_phone.dots
+import uniffi.fsc_phone.draws
 import uniffi.fsc_phone.shader
 
 // How everything is drawn. What it looks like is the Rust core's part (`Look`).
@@ -152,11 +153,11 @@ fun style(size: TextUnit, color: UInt, bold: Boolean = false, align: TextAlign =
 
 /** What a button says: capitals, set wide, never cut off. */
 @Composable
-fun Label(text: String, color: UInt, size: TextUnit = 13.sp, modifier: Modifier = Modifier) = BasicText(
-    text.uppercase(),
+fun Label(text: String, color: UInt, size: TextUnit = 13.sp, modifier: Modifier = Modifier, lines: Int = 1) = BasicText(
+    text.uppercase(Texts.locale),
     modifier,
     style(size, color, LocalLook.current.bold, TextAlign.Center).copy(letterSpacing = 2.sp),
-    maxLines = 1,
+    maxLines = lines,
     autoSize = TextAutoSize.StepBased(7.sp, size),
 )
 
@@ -172,6 +173,7 @@ fun Push(
     size: TextUnit = 13.sp,
     touches: MutableInteractionSource? = null,
     says: String = text,
+    lines: Int = 1,
     /** Drawn in place of the words: one of the font's. */
     icon: String? = null,
     act: () -> Unit,
@@ -190,7 +192,7 @@ fun Push(
     ) {
         val at = Modifier.offset(shape.shift.dp, shape.shift.dp)
         if (icon != null) BasicText(icon, at.clearAndSetSemantics { contentDescription = says }, style(24.sp, shape.text))
-        else Label(text, shape.text, size, at.padding(horizontal = 8.dp))
+        else Label(text, shape.text, size, at.padding(horizontal = 8.dp), lines)
     }
 }
 
@@ -225,19 +227,27 @@ fun Modifier.fading(scroll: ScrollState) = fading({ scroll.value.toFloat() }, { 
 
 private val SOFT = 36.dp
 
-/** The popup's lettering: dots, the unlit ones faint. As wide as `room` letters. */
+/**
+ * The popup's lettering: dots, the unlit ones faint. As wide as `room` letters:
+ * a longer word is drawn smaller, and one it hasn't the letters for is written.
+ */
 @Composable
 fun Dots(text: String, color: UInt, room: Int, modifier: Modifier = Modifier) {
     val look = LocalLook.current
     val letters = remember(text) { dots(text) }
-    Canvas(modifier.size((PITCH * (room * 6 - 1)).dp, (PITCH * 7).dp).clearAndSetSemantics { contentDescription = text }) {
-        val pitch = PITCH.dp.toPx()
+    val place = modifier.size((PITCH * (room * 6 - 1)).dp, (PITCH * 7).dp)
+    if (!remember(text) { draws(text) }) return Box(place, Alignment.CenterStart) {
+        BasicText(text, style = style(19.sp, color, true).copy(lineHeight = TextUnit.Unspecified), maxLines = 1, autoSize = TextAutoSize.StepBased(9.sp, 19.sp))
+    }
+    Canvas(place.clearAndSetSemantics { contentDescription = text }) {
+        val pitch = PITCH.dp.toPx() * minOf(1f, (room * 6 - 1f) / (letters.size * 6 - 1))
+        val down = (size.height - pitch * 7) / 2
         letters.forEachIndexed { i, rows ->
             rows.forEachIndexed { row, bits ->
                 for (at in 0..4) {
                     val lit = bits.toInt() and (16 shr at) != 0
                     val c = if (lit) ink(color) else ink(look.text).copy(alpha = 0.1f)
-                    drawCircle(c, pitch * 0.39f, Offset((i * 6 + at + 0.5f) * pitch, (row + 0.5f) * pitch))
+                    drawCircle(c, pitch * 0.39f, Offset((i * 6 + at + 0.5f) * pitch, down + (row + 0.5f) * pitch))
                 }
             }
         }

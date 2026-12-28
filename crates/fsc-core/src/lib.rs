@@ -18,6 +18,7 @@ pub mod phase;
 pub mod remarks;
 pub mod short_words;
 pub mod spawn;
+pub mod speech_text;
 pub mod system;
 pub mod timings;
 pub mod turn_words;

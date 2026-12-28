@@ -82,7 +82,7 @@ class Afar(
         if (id == null || finishing) return
         finishing = true
         close()
-        main.postDelayed({ failed("Your computer took too long to hear that.") }, LAST)
+        main.postDelayed({ failed(tr("Your computer took too long to hear that.")) }, LAST)
     }
 
     override fun stop() {
@@ -122,7 +122,7 @@ class Afar(
                 over()
                 heard(Hearing.Heard.Said(all(e.text)))
             }
-            is Event.Done -> if (e.id == id) failed(e.lost?.let(lost) ?: "Your computer couldn't hear you: ${e.error ?: "it doesn't say why."}")
+            is Event.Done -> if (e.id == id) failed(e.lost?.let(lost) ?: e.error?.let(Texts::of) ?: tr("Your computer couldn't hear you."))
             else -> {}
         }
     }

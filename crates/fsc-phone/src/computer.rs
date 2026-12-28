@@ -67,7 +67,8 @@ pub enum Heard {
     /// This phone has just been paired.
     Paired(Phone),
     /// See `FromPhone::Ask`. Each comes once, however often it's sent.
-    Ask { id: Id, text: String, voice: Option<String>, early: bool, typed: bool, unlocked: bool },
+    /// `language`: the phone's (`FromPhone::Hello`).
+    Ask { id: Id, text: String, language: String, voice: Option<String>, early: bool, typed: bool, unlocked: bool },
     Stands(Id),
     Stop(Id),
     /// Only say this, with that voice.
@@ -93,8 +94,9 @@ pub struct Said {
 
 /// fscd, to a phone.
 pub trait Host: Send + Sync + 'static {
-    /// The voices it can lend, the one in use first.
-    fn voices(&self) -> Vec<Voice>;
+    /// The voices it can lend for this language (a tag; empty: its own), the
+    /// one in use first.
+    fn voices(&self, language: &str) -> Vec<Voice>;
     fn heard(&self, what: Heard);
 }
 
@@ -124,7 +126,7 @@ struct Pairing {
 #[derive(Clone)]
 struct Asking {
     ask: String,
-    action: String,
+    question: String,
     detail: String,
     whole: bool,
 }
@@ -267,10 +269,10 @@ impl Computer {
 
     /// Have the user allow something, or not: `Heard::Answer` says which.
     /// `ask` names it.
-    pub fn permission(&self, id: Id, ask: &str, action: &str, detail: &str) {
+    pub fn permission(&self, id: Id, ask: &str, question: &str, detail: &str) {
         let shown: String = detail.chars().take(LONGEST_DETAIL).collect();
         let whole = shown.len() == detail.len();
-        self.0.give(id, |g| g.asks.push(Asking { ask: ask.into(), action: action.into(), detail: shown, whole }));
+        self.0.give(id, |g| g.asks.push(Asking { ask: ask.into(), question: question.into(), detail: shown, whole }));
     }
 
     pub fn permission_closed(&self, id: Id, ask: &str) {
@@ -540,15 +542,18 @@ async fn serve<T>(
     waiting: T,
 ) -> Result<bool> {
     let hello = tokio::time::timeout(HELLO, message::read(&mut from)).await.context("it said nothing")??;
-    let admitted = matches!(&hello, Some(FromPhone::Hello { secret, name }) if inner.admit(phone, name, secret.as_deref()));
+    let admitted = match hello {
+        Some(FromPhone::Hello { secret, name, language }) if inner.admit(phone, &name, secret.as_deref()) => Some(language),
+        _ => None,
+    };
     drop(waiting);
-    if !admitted {
+    let Some(language) = admitted.map(|l| l.chars().take(20).collect::<String>()) else {
         message::write(to, &FromComputer::Refused).await?;
         return Ok(false);
-    }
+    };
     let mut changed = inner.changed.subscribe();
     let mut given = inner.given.subscribe();
-    message::write(to, &FromComputer::Welcome { name: inner.name.clone(), voices: inner.host.voices(), hears: true }).await?;
+    message::write(to, &FromComputer::Welcome { name: inner.name.clone(), voices: inner.host.voices(&language), hears: true }).await?;
     // Read apart: a read given up halfway would lose half a line.
     let (heard, mut hearing) = mpsc::channel(16);
     let _reading = Abort(tokio::spawn(async move {
@@ -579,7 +584,7 @@ async fn serve<T>(
                     message::write(to, &FromComputer::Refused).await?;
                     return Ok(false);
                 }
-                if let Some(reply) = hear(inner, phone, m, &mut telling) {
+                if let Some(reply) = hear(inner, phone, &language, m, &mut telling) {
                     message::write(to, &reply).await?;
                 }
             }
@@ -647,8 +652,8 @@ impl Telling {
         for a in &g.asks {
             if !self.asks.contains(&a.ask) {
                 self.asks.push(a.ask.clone());
-                let Asking { ask, action, detail, whole } = a.clone();
-                news.push(FromComputer::Permission { id: number, ask, action, detail, whole });
+                let Asking { ask, question, detail, whole } = a.clone();
+                news.push(FromComputer::Permission { id: number, ask, question, detail, whole });
             }
         }
         if g.said.is_none() && g.so_far != self.so_far {
@@ -667,7 +672,7 @@ impl Telling {
 }
 
 /// Do what the phone says. What to say to that at once.
-fn hear(inner: &Inner, phone: EndpointId, m: FromPhone, telling: &mut Option<Telling>) -> Option<FromComputer> {
+fn hear(inner: &Inner, phone: EndpointId, language: &str, m: FromPhone, telling: &mut Option<Telling>) -> Option<FromComputer> {
     let host = &inner.host;
     match m {
         FromPhone::Ask { id: number, text, have, voice, heard, early, typed, unlocked } => {
@@ -675,7 +680,7 @@ fn hear(inner: &Inner, phone: EndpointId, m: FromPhone, telling: &mut Option<Tel
             *telling = Some(Telling::new(id, have, heard));
             if inner.is_new(id) {
                 let text = text.chars().take(LONGEST_QUESTION).collect();
-                host.heard(Heard::Ask { id, text, voice, early, typed, unlocked });
+                host.heard(Heard::Ask { id, text, language: language.into(), voice, early, typed, unlocked });
             } else if !early {
                 // It may have been when it was first asked.
                 host.heard(Heard::Stands(id));
@@ -748,7 +753,8 @@ mod tests {
     struct Fscd(Mutex<Vec<Heard>>);
 
     impl Host for Fscd {
-        fn voices(&self) -> Vec<Voice> {
+        fn voices(&self, language: &str) -> Vec<Voice> {
+            assert_eq!(language, "en-GB");
             vec![Voice { id: "en_GB-alan-medium".into(), name: "Alan (GB)".into() }]
         }
 
@@ -793,7 +799,7 @@ mod tests {
             });
             let (from, to) = tokio::io::split(ours);
             let mut line = Line { from: BufReader::new(from), to };
-            line.say(FromPhone::Hello { secret, name: "Nothing\n Phone".into() }).await;
+            line.say(FromPhone::Hello { secret, name: "Nothing\n Phone".into(), language: "en-GB".into() }).await;
             let hello = line.hears().await;
             if matches!(hello, FromComputer::Welcome { .. }) {
                 line.hears_conversation().await;
@@ -962,7 +968,7 @@ mod tests {
         let id = Id { phone, number: 7 };
         line.say(ask(7, false)).await;
         assert_eq!(line.all().await, [FromComputer::Got { id: 7 }]);
-        assert_eq!(r.fscd.took(), [Heard::Ask { id, text: "What time is it?".into(), voice: None, early: false, typed: false, unlocked: true }]);
+        assert_eq!(r.fscd.took(), [Heard::Ask { id, text: "What time is it?".into(), language: "en-GB".into(), voice: None, early: false, typed: false, unlocked: true }]);
         r.computer.text(id, "Half past é");
         r.computer.sound(id, &vec![vec![1, 2]; PACKETS + 1]);
         let all = line.all().await;
@@ -1030,7 +1036,7 @@ mod tests {
         r.computer.permission(id, "a", "run a command", "ls");
         r.computer.permission(id, "b", "run a command", &"x".repeat(LONGEST_DETAIL + 1));
         let all = line.all().await;
-        assert_eq!(all[0], FromComputer::Permission { id: 1, ask: "a".into(), action: "run a command".into(), detail: "ls".into(), whole: true });
+        assert_eq!(all[0], FromComputer::Permission { id: 1, ask: "a".into(), question: "run a command".into(), detail: "ls".into(), whole: true });
         assert!(matches!(&all[1], FromComputer::Permission { whole: false, .. }));
         // It's told again after a reconnection.
         drop(line);
@@ -1061,7 +1067,7 @@ mod tests {
         line.say(ask(2, true)).await;
         line.say(FromPhone::Stands { id: 2 }).await;
         line.all().await;
-        let early = |n| Heard::Ask { id: id(n), text: "What time is it?".into(), voice: None, early: true, typed: false, unlocked: true };
+        let early = |n| Heard::Ask { id: id(n), text: "What time is it?".into(), language: "en-GB".into(), voice: None, early: true, typed: false, unlocked: true };
         assert_eq!(r.fscd.took(), [early(1), Heard::Stop(id(1)), early(2), Heard::Stands(id(2))]);
     }
 
@@ -1083,7 +1089,7 @@ mod tests {
             let secret = paired.then(|| r.computer.pair().unwrap().secret_text());
             let connection = there.connect(here.addr(), crate::ALPN).await.unwrap();
             let (mut to, from) = connection.open_bi().await.unwrap();
-            message::write(&mut to, &FromPhone::Hello { secret, name: "x".into() }).await.unwrap();
+            message::write(&mut to, &FromPhone::Hello { secret, name: "x".into(), language: "en-GB".into() }).await.unwrap();
             let hello = message::read::<FromComputer>(&mut BufReader::new(from)).await.unwrap().unwrap();
             assert_eq!(matches!(hello, FromComputer::Welcome { .. }), paired, "{hello:?}");
             connection.close(0u32.into(), b"");

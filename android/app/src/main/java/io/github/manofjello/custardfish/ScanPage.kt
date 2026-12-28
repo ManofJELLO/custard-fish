@@ -60,13 +60,13 @@ fun ScanPage(back: () -> Unit, found: (String) -> Unit) {
     LaunchedEffect(Unit) { if (!may) ask.launch(Manifest.permission.CAMERA) }
     var wrong by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(look.gap.dp)) {
-        Header("SCAN", back)
-        Words("On the computer, right-click Custard Fish's icon and choose “Connect a phone…”. Then point this phone at the code.", size = 14.sp, color = look.dim)
+        Header(tr("SCAN"), back)
+        Words(tr("On the computer, right-click Custard Fish's icon and choose “{item}”. Then point this phone at the code.", "item" to tr("Connect a phone…")), size = 14.sp, color = look.dim)
         Box(Modifier.fillMaxWidth().aspectRatio(1f).drawn(look.card, look).padding(12.dp), Alignment.Center) {
             if (may) Camera(Modifier.fillMaxSize().clip(RoundedCornerShape((look.card.radius - 4).coerceAtLeast(0f).dp))) { if (isCode(it)) found(it) else wrong = true }
-            else Push("Allow the camera", Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 24.dp), Kind.Main) { ask.launch(Manifest.permission.CAMERA) }
+            else Push(tr("Allow the camera"), Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 24.dp), Kind.Main) { ask.launch(Manifest.permission.CAMERA) }
         }
-        Words(if (wrong) "That's another kind of code: it isn't Custard Fish's." else "", Modifier, 13.sp, look.accentText, most = 2, least = 2)
+        Words(if (wrong) tr("That's another kind of code: it isn't Custard Fish's.") else "", Modifier, 13.sp, look.accentText, most = 2, least = 2)
     }
 }
 

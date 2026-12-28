@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.File
-import java.util.Locale
 import uniffi.fsc_phone.Bars
 import uniffi.fsc_phone.Doing
 import uniffi.fsc_phone.Event
@@ -22,6 +21,7 @@ import uniffi.fsc_phone.Phone
 import uniffi.fsc_phone.Voice
 import uniffi.fsc_phone.Why
 import uniffi.fsc_phone.sameWords
+import uniffi.fsc_phone.sample
 
 /**
  * A question and its answer so far. `id`: the number it was asked with, if it
@@ -36,7 +36,7 @@ class Turn(question: String, val id: ULong?, var key: ULong? = null) {
 }
 
 /** The computer's agent may only go on if they allow this. */
-class Ask(val ask: String, val action: String, val detail: String, val whole: Boolean) {
+class Ask(val ask: String, val question: String, val detail: String, val whole: Boolean) {
     val since = SystemClock.elapsedRealtime()
 }
 
@@ -75,23 +75,23 @@ class Talk(private val app: Context) {
     val asks = mutableStateListOf<Ask>()
     /** In a word (it's drawn in dots). */
     val says get() = when {
-        !paired -> "HELLO"
-        asks.isNotEmpty() -> "ALLOW?"
-        hushed || state == State.Held -> "PAUSED"
-        state == State.Opening -> "OPENING"
-        state == State.Listening -> if (hearing.finishing) "THINKING" else "LISTENING"
-        state == State.Thinking -> if (line == Line.Connecting) "REACHING" else "THINKING"
-        state == State.Speaking && working -> "THINKING"
-        state == State.Speaking -> "SPEAKING"
-        else -> "READY"
+        !paired -> tr("HELLO")
+        asks.isNotEmpty() -> tr("ALLOW?")
+        hushed || state == State.Held -> tr("PAUSED")
+        state == State.Opening -> tr("OPENING")
+        state == State.Listening -> if (hearing.finishing) tr("THINKING") else tr("LISTENING")
+        state == State.Thinking -> if (line == Line.Connecting) tr("REACHING") else tr("THINKING")
+        state == State.Speaking && working -> tr("THINKING")
+        state == State.Speaking -> tr("SPEAKING")
+        else -> tr("READY")
     }
     /** Under that, when there's something to say: what they can do, or what went wrong. */
     val hint get() = when {
         problem.isNotEmpty() -> problem
-        state == State.Listening && !sendsItself -> "I'm listening until you tap Send."
-        state == State.Held && soFar.isEmpty() -> "The microphone is off."
-        state == State.Held -> "The microphone is off. Nothing is asked yet."
-        hushed -> "Tap Continue to hear the rest."
+        state == State.Listening && !sendsItself -> tr("I'm listening until you tap Send.")
+        state == State.Held && soFar.isEmpty() -> tr("The microphone is off.")
+        state == State.Held -> tr("The microphone is off. Nothing is asked yet.")
+        hushed -> tr("Tap Continue to hear the rest.")
         else -> ""
     }
     /** For the visualiser. */
@@ -172,12 +172,14 @@ class Talk(private val app: Context) {
 
     val headset = Headset(app)
     private val ours = Hearing(app, headset, bars, { sendsItself }, { keepsGoing }, ::heard)
-    private val theirs = Afar(app, headset, bars, { phone }, { Locale.getDefault().toLanguageTag() }, { sendsItself }, { keepsGoing }, ::why, ::heard)
+    private val theirs = Afar(app, headset, bars, { phone }, { Texts.tag }, { sendsItself }, { keepsGoing }, ::why, ::heard)
     /** They'd rather have the computer hear them. */
     private var rather by mutableStateOf(settings.getBoolean("computer hears", false))
     /** This phone can hear their language; the computer can hear for it. */
-    var phoneCan by mutableStateOf(true)
-        private set
+    private var knows by mutableStateOf(Hearing.Knows.Yes)
+    val phoneCan get() = knows == Hearing.Knows.Yes
+    /** Or could with a download. */
+    val phoneMay get() = knows == Hearing.Knows.Fetchable
     var computerCan by mutableStateOf(true)
         private set
     val computerHears get() = rather || !phoneCan
@@ -189,14 +191,24 @@ class Talk(private val app: Context) {
         settings.edit().putBoolean("computer hears", on).apply()
     }
 
-    /** The app came into sight: a language may have been added, or changed. */
-    fun look() = ours.knows { if (it != phoneCan && !hears && !hearing.finishing) phoneCan = it }
+    /** The app came into sight: a language or a voice may have been added, or another one chosen. */
+    fun look() {
+        if (Texts.look()) {
+            stop()
+            problem = ""
+            computerVoices = emptyList()
+        }
+        if (state == State.Idle || state == State.Held) speaking.look()
+        ours.knows { if (it != knows && !hears && !hearing.finishing) knows = it }
+    }
+
+    fun getLanguage() = ours.fetch()
 
     private val speaking = Speaking(app, bars, began = ::voiceBegan, lull = { working = it }, done = ::answered)
     private val playing = Playing(app, bars, began = ::voiceBegan, lull = { working = it }, done = ::answered)
+    private var named by mutableStateOf(settings.getString("computer", null).orEmpty())
     /** What the computer calls itself. */
-    var computer by mutableStateOf(settings.getString("computer", null) ?: "Your computer")
-        private set
+    val computer get() = named.ifEmpty { tr("Your computer") }
     /** The computer's, once it's been connected. */
     var computerVoices by mutableStateOf(emptyList<Voice>())
         private set
@@ -235,7 +247,7 @@ class Talk(private val app: Context) {
         turns.clear()
         latest = null
         problem = ""
-        computer = "Your computer"
+        named = ""
         computerVoices = emptyList()
         settings.edit().remove("computer").apply()
         speaking.phones()
@@ -267,7 +279,7 @@ class Talk(private val app: Context) {
     fun connect() {
         main.removeCallbacksAndMessages(IDLE_TOKEN)
         paired = codeFile.exists()
-        if (paired) phone.connect(codeFile.readText()) else line = Line.NotPaired
+        if (paired) phone.connect(codeFile.readText(), Texts.tag) else line = Line.NotPaired
     }
 
     /** A finger is on a button that listens: hear from now, not from when it's lifted. */
@@ -428,8 +440,9 @@ class Talk(private val app: Context) {
         if (already == null) forget()
         early = null
         problem = ""
-        silent = typed && !saysTyped
-        val id = already?.id ?: phone.ask(text, if (silent) null else speaking.computers, false, silent, !locked())
+        // (Or there's nothing to say it with.)
+        silent = typed && !saysTyped || voiceless && lent == null
+        val id = already?.id ?: phone.ask(text, if (silent) null else lent, false, silent, !locked())
         turn = Turn(text, id).also(turns::add)
         latest = turn
         soFar = ""
@@ -450,7 +463,7 @@ class Talk(private val app: Context) {
     private fun askEarly(text: String) {
         if (early?.let { sameWords(it.text, text) } == true) return
         forget()
-        early = Early(text, phone.ask(text, speaking.computers, true, false, !locked()))
+        early = Early(text, phone.ask(text, lent, true, voiceless && lent == null, !locked()))
         times.remove("early")
         mark("early")
     }
@@ -492,7 +505,7 @@ class Talk(private val app: Context) {
             } else if (h.text.isEmpty()) {
                 forget()
                 state = State.Idle
-                problem = "I didn't hear anything."
+                problem = tr("I didn't hear anything.")
             } else ask(h.text)
             // (Of a paused question, what was heard is kept.)
             is Hearing.Heard.Failed -> when {
@@ -519,10 +532,10 @@ class Talk(private val app: Context) {
             is Event.Connected -> {
                 // (Which way is known in a moment.)
                 line = Line.Relayed
-                computer = e.computer
+                named = e.computer
                 computerVoices = e.voices
                 computerCan = e.hears
-                if (!e.hears) theirs.failed("Your computer needs a newer Custard Fish to hear you.")
+                if (!e.hears) theirs.failed(tr("Your computer needs a newer Custard Fish to hear you."))
                 settings.edit().putString("computer", e.computer).apply()
                 mark("connected")
                 // It's back: what couldn't be sent can be now.
@@ -535,7 +548,7 @@ class Talk(private val app: Context) {
             is Event.Text -> if (e.id == asking) {
                 mark("answer")
                 turn?.let { it.answer += e.text }
-                if (speaking.computers == null && !silent) speaking.add(e.text)
+                if (lent == null && !silent) speaking.add(e.text)
             }
             is Event.Sound -> if (e.id == asking) {
                 sampling = false
@@ -543,9 +556,9 @@ class Talk(private val app: Context) {
             }
             is Event.Permission -> if (e.id == asking) {
                 mark("permission")
-                asks.add(Ask(e.ask, e.action, e.detail, e.whole))
+                asks.add(Ask(e.ask, e.question, e.detail, e.whole))
                 // They may not be looking.
-                if (!hushed && !silent) speaking.add("I need your OK to ${e.action}. ")
+                if (!hushed && !silent) speaking.ask(e.question)
             }
             is Event.PermissionClosed -> asks.removeAll { it.ask == e.ask }
             is Event.Done -> if (e.id != asking) theirs.linkHeard(e) else {
@@ -559,13 +572,13 @@ class Talk(private val app: Context) {
                 val error = e.error
                 when {
                     lost != null -> unanswered(lost)
-                    error != null -> failed(error.replaceFirstChar(Char::uppercase))
+                    error != null -> failed(Texts.of(error).replaceFirstChar(Char::uppercase))
                     // It's there to be read.
                     silent -> { turn?.over = true; hushed = false; state = State.Idle }
                     playing.any -> playing.finish()
-                    sample -> problem = "Your computer couldn't use this voice."
+                    sample -> problem = tr("Your computer couldn't use this voice.")
                     // Better in the phone's voice than not at all.
-                    speaking.computers != null -> { speaking.add(turn?.answer.orEmpty()); speaking.finish() }
+                    lent != null && !voiceless -> { speaking.add(turn?.answer.orEmpty()); speaking.finish() }
                     else -> speaking.finish()
                 }
             }
@@ -602,17 +615,17 @@ class Talk(private val app: Context) {
     private var unreached = false
 
     private fun why(why: Why) = when {
-        !online -> "This phone has no internet connection."
-        why == Why.REFUSED -> "$computer doesn't know this phone. Connect it again in the settings."
-        why == Why.NOT_PAIRED -> "No computer is connected yet."
-        else -> "I can't reach $computer: it's asleep or off."
+        !online -> tr("This phone has no internet connection.")
+        why == Why.REFUSED -> tr("{computer} doesn't know this phone. Connect it again in the settings.", "computer" to computer)
+        why == Why.NOT_PAIRED -> tr("No computer is connected yet.")
+        else -> tr("I can't reach {computer}: it's asleep or off.", "computer" to computer)
     }
 
     /** The computer never answered. What was asked is still theirs to send. */
     private fun unanswered(why: Why) {
         val asked = turn
         val again = asked != null && asked.answer.isEmpty()
-        failed(why(why) + if (again) " Tap Send to ask again." else "")
+        failed(why(why) + if (again) " " + tr("Tap Send to ask again.") else "")
         unreached = true
         if (!again) return
         turns.remove(asked)
@@ -646,7 +659,11 @@ class Talk(private val app: Context) {
     }
 
     /** The voice that answers: one of the phone's, or the computer's by its id. */
-    val voice get() = speaking.computers ?: speaking.voice
+    val voice get() = lent ?: speaking.voice
+
+    /** The computer's voice that answers: one they've picked, or where this phone has none for their language. */
+    private val lent get() = speaking.computers ?: if (voiceless) computerVoices.firstOrNull()?.id else null
+    val voiceless get() = speaking.voiceless
 
     val voices get() = speaking.voices
 
@@ -664,7 +681,7 @@ class Talk(private val app: Context) {
         speaking.pickComputers(voice.id)
         connect()
         sampling = true
-        asking = phone.say(Speaking.SAMPLE, voice.id)
+        asking = phone.say(sample(Texts.tag), voice.id)
     }
 
     fun locked() = app.getSystemService(KeyguardManager::class.java).isKeyguardLocked
