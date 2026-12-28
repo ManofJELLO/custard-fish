@@ -195,7 +195,7 @@ once a week; `fetch_voice_test_models` downloads what they need. Locally:
 
 ```sh
 FSC_TEST_MODEL=small-q8_0 FSC_TEST_PACED=1 cargo test -p fsc-audio --release -- \
-  --ignored --test-threads 1 fetch_voice_test_models turn_ends only_my_voice_wakes_it
+  --ignored --test-threads 1 fetch_voice_test_models turn_ends only_my_voice
 ```
 
 `FSC_TEST_VOICE` gives `wake_detector_end_to_end` another voice than the configured one.

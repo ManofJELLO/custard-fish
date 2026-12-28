@@ -205,7 +205,8 @@ pub struct VoiceConfig {
     /// TV, someone across the room). Lower ignores more; 0 ignores nobody.
     pub ignore_quieter_by: f32,
     /// Once the user's voice is learned, whose voice wakes FSC and goes on
-    /// with a conversation. The talk key works for anyone.
+    /// with a conversation. The talk key works for anyone, who can then go on
+    /// with the conversation too.
     pub only_my_voice: OnlyMyVoice,
     /// Take FSC's own voice out of what the mic hears, so the wake phrase is
     /// heard over a reply on speakers.

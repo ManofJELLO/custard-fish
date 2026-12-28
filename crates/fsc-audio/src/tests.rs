@@ -1931,3 +1931,88 @@ fn a_question_is_transcribed_once() {
     }
     assert_eq!(more, 0, "transcribed again");
 }
+
+#[test]
+fn who_began_it_goes_on_with_it() {
+    let by = |likes: &[Option<f32>]| {
+        let mut c = Caller::default();
+        for like in likes {
+            c.asks(Later::ready(*like));
+        }
+        c.guest()
+    };
+    // Begun with the wake phrase, or by the user: only they go on with it.
+    assert!(!by(&[]) && !by(&[Some(0.6)]));
+    // By someone else, or too briefly to tell.
+    assert!(by(&[Some(0.1)]) && by(&[None]));
+    // A guest who joins in with the talk key, and the user speaking after one.
+    assert!(by(&[Some(0.6), Some(0.1)]) && by(&[Some(0.1), Some(0.6)]));
+
+    let mut e = Engine::new(VoiceConfig::default(), |_| {});
+    e.conversation = true;
+    e.caller.asks(Later::ready(Some(0.1)));
+    assert!(e.caller.guest());
+    e.command(Cmd::Conversation(false));
+    assert!(!e.caller.guest(), "the next conversation is the user's again");
+    // A question that came in after hanging up.
+    e.caller.asks(Later::ready(Some(0.1)));
+    e.command(Cmd::Conversation(true));
+    assert!(!e.caller.guest());
+}
+
+/// Someone else than the user asks with the talk key, and goes on. Needs
+/// the models and voices of `only_my_voice_wakes_it`.
+#[test]
+#[ignore]
+fn only_my_voice_lets_a_guest_go_on() {
+    let _paced = pace_if_asked();
+    let cfg = test_cfg();
+    let env = test_env();
+    let (send, events) = mpsc::channel();
+    let mut e = Engine::new(cfg.clone(), move |ev| {
+        let _ = send.send(ev);
+    });
+    e.stt = Some(Arc::new(load_stt(&cfg)));
+    e.vad = Some(Vad::load(env, &models::vad_path()).unwrap());
+    e.conversation = true;
+    let say = |voice: &str, text: &str| {
+        let mut tts = Tts::load(env, voice, 1.0, false).unwrap();
+        let mut out = vec![0.001; MIC_RATE as usize / 2];
+        io::Resampler::new(tts.sample_rate(), MIC_RATE).push(&tts.synth(text).unwrap(), &mut out);
+        out.extend(vec![0.001; MIC_RATE as usize * 4]);
+        out
+    };
+    let (user, guest) = ("en_US-ryan-high", "en_GB-alan-medium");
+    let speaker = Arc::new(std::sync::Mutex::new(speaker::Speaker::load(env, &models::speaker_path()).unwrap()));
+    let passage = say(
+        user,
+        "Every morning I make a cup of tea and look out of the window. Some days the garden is full of birds, and some \
+         days it rains so hard that I can barely see the fence. I like to plan the day before anyone else is awake: what \
+         to cook, who to call, and which jobs can wait until tomorrow.",
+    );
+    let print = speaker::learn(&mut speaker.lock().unwrap(), &passage).unwrap();
+    e.known = Some(Arc::new(speaker::Known { speaker, print }));
+    // What was heard of it: nothing if the voice was ignored.
+    let ask = |e: &mut Engine<_>, voice: &str, text: &str, follow_up: bool| {
+        e.held = None;
+        e.begin_listening(Mic::heard(&[]), follow_up, Vec::new(), true, false);
+        for chunk in say(voice, text).chunks(MIC_RATE as usize / 50) {
+            tick();
+            let Some(l) = e.listening.as_mut() else { break };
+            l.mic = Mic::heard(chunk);
+            e.step_listen();
+        }
+        e.listening = None;
+        events.try_iter().find_map(|ev| if let AudioEvent::Transcript(t) = ev { Some(t) } else { None })
+    };
+    for (first, second, taken) in [(guest, guest, true), (guest, user, true), (user, guest, false), (user, user, true)] {
+        assert!(ask(&mut e, first, "What time is it in Paris right now?", false).is_some(), "the talk key works for anyone");
+        for question in ["How long should I boil an egg?", "And what's the weather like there tomorrow?"] {
+            let heard = ask(&mut e, second, question, true);
+            eprintln!("{first} asked, then {second}: {heard:?}");
+            assert_eq!(heard.is_some(), taken);
+        }
+        e.command(Cmd::Conversation(false));
+        e.conversation = true;
+    }
+}

@@ -732,8 +732,9 @@ where you usually talk to it. Any words in any language will do. From then on:
 - Only your voice wakes it. When someone else says the phrase, the popup stays shut.
 - In a conversation, it only takes follow-ups in your voice, and says **IGNORING ANOTHER
   VOICE** when it skips one.
-- The talk key works for anyone. Answers under a second long, like "yes", are always
-  taken: they're too short to tell.
+- The talk key works for anyone, and whoever starts a conversation with it can carry it
+  on: if that wasn't your voice, anyone's counts until the conversation ends.
+- Answers under a second long, like "yes", are always taken: they're too short to tell.
 
 It works best with one voice at a time: with a TV as loud as you, it may not know it's
 you. The log says how like yours each voice was, from 0 to 1. Yours is usually above 0.5,

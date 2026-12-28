@@ -45,6 +45,43 @@ pub(crate) struct Listening {
     pub(crate) unsure: Option<Vec<String>>,
 }
 
+/// Whether someone else than the user began this conversation. The talk key
+/// works for anyone, so then anyone's voice goes on with it too: with only
+/// the first question taken, most of a guest's others were ignored
+/// (2026-12-27).
+#[derive(Default)]
+pub(crate) struct Caller {
+    /// How like the user's voice the talk key's question was, on its way.
+    asked: Option<Later<Option<f32>>>,
+    guest: bool,
+}
+
+impl Caller {
+    /// The talk key's question, being compared with the user's voice.
+    pub(crate) fn asks(&mut self, like: Later<Option<f32>>) {
+        self.guest(); // the one before it, if that's in
+        self.asked = Some(like);
+    }
+
+    /// Anyone's voice goes: it was a guest's, or too short to tell, or that
+    /// isn't known yet. It stays so if the user speaks as well.
+    pub(crate) fn guest(&mut self) -> bool {
+        let Some(like) = self.asked.as_mut().map(Later::try_recv) else { return self.guest };
+        let like = match like {
+            Err(mpsc::TryRecvError::Empty) => return true,
+            Err(mpsc::TryRecvError::Disconnected) => None,
+            Ok(like) => like,
+        };
+        self.asked = None;
+        if like.is_none_or(|v| v < speaker::SAME) && !self.guest {
+            self.guest = true;
+            let how = like.map_or("too short to tell whose voice".into(), |v| format!("not the user's voice, {v:.2} like theirs"));
+            eprintln!("fsc: asked with the talk key ({how}): anyone's voice goes until this conversation ends");
+        }
+        self.guest
+    }
+}
+
 /// Dictating, a pause this long ends it (the key ends it sooner): people
 /// stop to think.
 pub(crate) const DICTATE_PAUSE: Duration = Duration::from_secs(4);
