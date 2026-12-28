@@ -263,6 +263,10 @@ was meant for "Send" does nothing.
 - Kill the app's process a few times and Android stops starting it as the assistant: holding
   power does nothing until it's installed again (`dumpsys voiceinteraction`: `mService=null`).
 - One `SpeechRecognizer`, kept: made anew for each question it's still busy with the last.
+- `checkRecognitionSupport` ends a `startListening` that begins at the same time, with error 11, and
+  that recognizer then never hears again. The held power button did both at once, and no question
+  got through. So it's never asked while the phone hears or is about to, and a listening that fails
+  before its first word is begun once more, with a new recognizer and all that was said.
 - With a recording, and at times without, the final result is empty: the words came in
   `onPartialResults` and `onSegmentResults`.
 - Android wants an assistant to have a `RecognitionService` of its own. Other apps keep

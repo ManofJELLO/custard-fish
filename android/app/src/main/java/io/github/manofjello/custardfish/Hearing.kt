@@ -63,6 +63,13 @@ class Hearing(
         private set
     // How often in a row the recognizer was started again for nothing.
     private var again = 0
+    // How often it failed before it had heard a word.
+    private var failed = 0
+    // Android is being asked what it can hear. It ends whatever else it does for that.
+    private var asking: SpeechRecognizer? = null
+    private val checks = Handler(context.mainLooper)
+    // What has to happen, whatever else does.
+    private val rest = Handler(context.mainLooper)
     private val pieces = ArrayList<String>()
     private var piece = ""
 
@@ -135,7 +142,7 @@ class Hearing(
             }
 
             override fun onError(error: Int) = when {
-                goOn() -> {}
+                goOn() || retry(error) -> {}
                 error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> say(Heard.Said(all()))
                 else -> say(Heard.Failed(tr("This phone's speech recognition failed ({why}).", "why" to "$error")))
             }
@@ -170,10 +177,25 @@ class Hearing(
         return true
     }
 
-    private fun start(from: Microphone) {
+    /** Its service was busy or went away: once more, with all that was said. */
+    private fun retry(error: Int): Boolean {
+        val open = microphone
+        if (error != SpeechRecognizer.ERROR_SERVER_DISCONNECTED && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY) return false
+        if (!listening || spoke || open == null || failed >= 3) return false
+        failed += 1
+        // (This one won't hear anything any more.)
+        recognizer?.destroy()
+        recognizer = null
+        main.postDelayed({ if (listening && microphone === open) start(open, anew = true) }, 200L * failed)
+        return true
+    }
+
+    private fun start(from: Microphone, anew: Boolean = false) {
+        // (`knows` starts it when it's done. Nothing is lost: the microphone is on.)
+        if (asking != null) return
         val r = recognizer ?: make().also { recognizer = it }
         r.startListening(
-            intent().putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, from.pour())
+            intent().putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, from.pour(anew))
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, Microphone.RATE)
                 .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1),
@@ -241,6 +263,7 @@ class Hearing(
         piece = ""
         worded = SystemClock.elapsedRealtime()
         again = 0
+        failed = 0
         open(file)
         looking.removeCallbacksAndMessages(null)
         look()
@@ -259,24 +282,44 @@ class Hearing(
     /** Whether this phone hears their language by itself: it does, it would with a download, or it can't. */
     enum class Knows { Yes, Fetchable, No }
 
-    /** If it can't say, it's tried. */
-    fun knows(told: (Knows) -> Unit) {
-        named = null
+    /** If it can't say, it's tried. Never while it hears, or is about to (`soon`): that would end it. */
+    fun knows(soon: Boolean, told: (Knows) -> Unit) {
+        checks.removeCallbacksAndMessages(null)
+        if (named?.let(::languageOf) != languageOf(Texts.tag)) named = null
         // (Before Android 13 it can't be asked, nor hear with our microphone.)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return told(Knows.No)
+        if (soon || listening || microphone != null || asking != null) {
+            checks.postDelayed({ knows(false, told) }, 1000)
+            return
+        }
         val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        asking = r
+        // (It doesn't always answer.)
+        var over = false
+        val done = {
+            if (!over) {
+                over = true
+                r.destroy()
+                // (Android takes a moment to be done with it.)
+                rest.postDelayed({
+                    asking = null
+                    microphone?.let { if (listening) start(it) }
+                }, 200)
+            }
+        }
+        rest.postDelayed(done, 1000)
         r.checkRecognitionSupport(intent(), context.mainExecutor, object : RecognitionSupportCallback {
             override fun onSupportResult(s: RecognitionSupport) {
                 val has = like(s.installedOnDeviceLanguages)
                 val may = like(s.supportedOnDeviceLanguages) ?: like(s.pendingOnDeviceLanguages)
                 named = has ?: may
                 told(if (has != null) Knows.Yes else if (may != null) Knows.Fetchable else Knows.No)
-                r.destroy()
+                done()
             }
 
             override fun onError(error: Int) {
                 told(Knows.Yes)
-                r.destroy()
+                done()
             }
         })
     }
@@ -285,7 +328,12 @@ class Hearing(
     fun fetch() {
         val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         r.triggerModelDownload(intent())
-        main.postDelayed(r::destroy, 60_000)
+        rest.postDelayed({ letGo(r) }, 60_000)
+    }
+
+    /** Not while it hears: that could end it, too. */
+    private fun letGo(r: SpeechRecognizer) {
+        if (listening) rest.postDelayed({ letGo(r) }, 1000) else r.destroy()
     }
 
     /** Their language as the recognizer calls it: of their country, if it has that. */

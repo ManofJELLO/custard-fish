@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
 import uniffi.fsc_phone.Bars
@@ -25,6 +26,8 @@ import uniffi.fsc_phone.Quiet
 class Microphone(private val file: File?, private val headset: Headset?, private val quiet: Quiet, private val bars: Bars?, private val opened: () -> Unit) {
     // An empty one: that's all.
     private val sound = LinkedBlockingQueue<ByteArray>()
+    // The first few seconds of it, once they've been given away.
+    private val given = ConcurrentLinkedQueue<ByteArray>()
     @Volatile private var open = true
     @Volatile private var poured = 0
 
@@ -75,9 +78,9 @@ class Microphone(private val file: File?, private val headset: Headset?, private
 
     /**
      * Everything since it was opened, and on until it's closed. Again, once a
-     * recognizer has given up: what came since.
+     * recognizer has given up: what came since. `anew`: it failed, so all of it.
      */
-    fun pour(): ParcelFileDescriptor {
+    fun pour(anew: Boolean = false): ParcelFileDescriptor {
         val (from, to) = ParcelFileDescriptor.createPipe()
         poured += 1
         val mine = poured
@@ -85,11 +88,13 @@ class Microphone(private val file: File?, private val headset: Headset?, private
             // The recognizer closes its end once it has heard enough.
             runCatching {
                 ParcelFileDescriptor.AutoCloseOutputStream(to).use { out ->
+                    if (anew) given.toList().forEach(out::write)
                     while (poured == mine) {
                         val some = sound.peek() ?: run { Thread.sleep(5); null } ?: continue
                         if (some.isEmpty()) break
                         out.write(some)
                         sound.poll()
+                        if (given.size < 250) given.add(some)
                     }
                 }
             }

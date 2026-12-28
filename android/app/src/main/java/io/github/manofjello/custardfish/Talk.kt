@@ -211,7 +211,14 @@ class Talk(private val app: Context) {
             computerVoices = emptyList()
         }
         if (state == State.Idle || state == State.Held) speaking.look()
-        ours.knows { if (it != knows && !hears && !hearing.finishing) knows = it }
+        // What it said last time goes for a question that can't wait for the answer.
+        val kept = "knows ${Texts.tag}"
+        val take = { k: Hearing.Knows -> if (k != knows && !hears && !hearing.finishing) knows = k }
+        take(Hearing.Knows.entries.find { it.name == settings.getString(kept, null) } ?: Hearing.Knows.Yes)
+        ours.knows(soon = called != null) {
+            settings.edit().putString(kept, it.name).apply()
+            take(it)
+        }
     }
 
     fun getLanguage() = ours.fetch()
