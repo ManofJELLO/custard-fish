@@ -250,6 +250,27 @@ A new database needs `npx wrangler d1 create fsc-reports`, then `d1 execute fsc-
 `crates/fsc-cli/src/report.rs`. `cargo test -p fsc-audio --release -- --ignored reply_`
 checks the same reply against a pretend speaker.
 
+## Parakeet
+
+`crates/fsc-audio/src/parakeet.rs` runs Parakeet Ultra; `packaging/parakeet/make.py` makes its
+files, which are downloaded from a GitHub release of their own (`PARAKEET_REV`). What decides
+between it and whisper is `Stt::load_knowing`:
+
+1. The languages it hears as well as whisper's big model: Parakeet, on the graphics
+   (`encoder-gpu.onnx`, ONNX Runtime's WebGPU, as Supertonic) or the CPU (`encoder.onnx`).
+   Where it's best is kept in `hearing-place.json`; graphics that end fscd twice are left alone.
+2. Greek, Swedish and Danish: whisper on a fast GPU, else Parakeet.
+3. The rest: whisper.
+
+Its files aren't there at first. Whisper hears then, and how that does says which encoder to
+fetch: the graphics' where whisper is quick on them. A change of language that calls for the
+other model loads it (`Engine::suit`).
+
+Words wrong in 50 FLEURS recordings each of 24 languages (2026-12-28): 11.0% with whisper's
+large-v3-turbo, 10.9% with Parakeet on the CPU and 10.8% on the graphics. 10 to 15 s of speech
+took 0.23 s with whisper on a Radeon RX 9060 XT, 0.14 s with Parakeet there, and 0.33 s on a
+Ryzen 5800XT. `parakeet::tests::hears_clips` hears recordings of your own.
+
 ## Supertonic's voices
 
 Supertonic 3 (`fsc-audio/src/supertonic.rs`) makes all of FSC's speech since 0.38. Up to

@@ -252,9 +252,11 @@ pub struct VoiceConfig {
     /// Used instead when that's still slow: a low-end or old processor.
     /// Only when it's smaller again; empty: never.
     pub slow_cpu_model: String,
-    /// Without a fast GPU, hear the languages it knows (most of Europe's)
-    /// with Parakeet, not `cpu_model`: better, and quicker. It's 650 MB, and
-    /// fetched once a PC turns out to need it.
+    /// Hear the languages it knows (most of Europe's) with Parakeet, not
+    /// whisper: as well as `whisper_model` and quicker, and far better than
+    /// `cpu_model`. On a fast GPU not those whisper hears better
+    /// (`models::whisper_hears_better`). It's 670 to 760 MB, fetched once it's
+    /// known which this PC needs.
     pub parakeet: bool,
 }
 

@@ -1,6 +1,6 @@
 //! Speech to text with whisper.cpp, on the GPU through Vulkan (AMD, Intel and
-//! NVIDIA alike), else on the CPU: there Parakeet hears the languages it knows
-//! (`parakeet`).
+//! NVIDIA alike), else on the CPU; and with Parakeet, on either, for the
+//! languages it knows (`parakeet`).
 
 use anyhow::{Context, Result, anyhow};
 use std::cell::Cell;
@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use fsc_core::models::{self, SpeechModels};
 use fsc_core::timings::{self, Problem, Step, took, went_wrong};
 use crate::parakeet::Parakeet;
+use crate::supertonic::On;
+use crate::voice_place::Place;
 use crate::speeds::{self, FineCpu, SlowCpu, SlowGpu, Speeds};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
@@ -31,7 +33,8 @@ pub struct Stt {
     /// The file name of the model that hears what's said.
     pub model: String,
     /// The CPU is slow enough for `voice.slow_cpu_model`, or Parakeet would do
-    /// better than whisper, and it isn't downloaded: where it goes.
+    /// better than whisper, and it isn't downloaded: where it goes (for
+    /// Parakeet, its encoder).
     pub wants: Option<PathBuf>,
     /// See `speech_first`.
     speech_first: AtomicBool,
@@ -51,9 +54,12 @@ pub struct Stt {
     /// The GPU's models, the small one (if any) and the main one, if it may
     /// be used.
     gpu_try: Option<(Option<PathBuf>, PathBuf)>,
-    /// Parakeet's there for the languages it knows, on the CPU, and as far as
-    /// is known this PC can run it.
+    /// Parakeet's there for the languages it knows, and as far as is known this
+    /// PC can run it.
     has_parakeet: bool,
+    /// This PC has no GPU that's fast enough for whisper. (`false`: it has, or
+    /// that's not known, as whisper wasn't needed.)
+    no_fast_gpu: bool,
 }
 
 /// What does the hearing.
@@ -153,6 +159,9 @@ unsafe extern "C" fn stopped(stop: *mut std::ffi::c_void) -> bool {
 /// built-in graphics can be slower than its processor.
 const SLOW_SMALL_ON_GPU: Duration = Duration::from_millis(600);
 const SLOW_ON_GPU: Duration = Duration::from_millis(3000);
+/// Over this, Parakeet on the graphics is compared with the CPU: those built
+/// into a processor may be the slower of the two.
+const PARAKEET_QUICK: Duration = Duration::from_millis(200);
 pub(crate) const SLOW_ON_CPU: Duration = Duration::from_millis(2000);
 
 /// The longest a check for the wake phrase waits for the voice.
@@ -350,21 +359,57 @@ fn load_on_gpu(m: &SpeechModels, known: bool) -> Result<std::result::Result<(Mod
     Ok(Ok((main, wake)))
 }
 
-/// Parakeet, if this PC is quick enough for it.
-fn load_parakeet(dir: &Path) -> Option<Model> {
-    let model = match timed(Step::StartMainModel, || Parakeet::load(dir)) {
-        Ok(p) => Model::new(file_name(dir), Engine::Parakeet(Box::new(Mutex::new(p))), true, None),
-        Err(e) => {
-            eprintln!("fsc: Parakeet didn't load ({e:#}); whisper hears instead (voice.parakeet)");
+/// Parakeet from `dir`, where it runs best. `None`: its files aren't there, or
+/// this PC can't run it or is too slow for it. `graphics`: it may use them,
+/// going by what `file` says of this PC and keeping there what's found out.
+fn load_parakeet(dir: &Path, graphics: bool, file: Option<&Path>) -> Option<Model> {
+    let load = |on, limit| {
+        let model = match timed(Step::StartMainModel, || Parakeet::load(dir, on)) {
+            Ok(p) => Model::new(file_name(dir), Engine::Parakeet(Box::new(Mutex::new(p))), on == On::Cpu, None),
+            Err(e) => {
+                eprintln!("fsc: Parakeet didn't load: {e:#}");
+                return None;
+            }
+        };
+        let t = timed(Step::StartMainTest, || model.time(limit, false, &AtomicBool::new(false)));
+        if t > SLOW_ON_CPU {
+            eprintln!("fsc: Parakeet takes {:.1}s for a word on the {}", t.as_secs_f32(), if on == On::Cpu { "CPU" } else { "graphics" });
             return None;
         }
+        Some((model, t))
     };
-    let t = timed(Step::StartMainTest, || model.time(SLOW_ON_CPU, false, &AtomicBool::new(false)));
-    if t > SLOW_ON_CPU {
-        eprintln!("fsc: Parakeet takes {:.1}s here for a word; whisper hears instead (voice.parakeet)", t.as_secs_f32());
-        return None;
+    let mut place = Place::read(file);
+    let mut on_graphics = None;
+    if graphics && models::parakeet_ready(dir, true) {
+        if place.graphics_end_it() {
+            eprintln!("fsc: Parakeet leaves the graphics alone: fscd ended each time it tried them");
+        } else if place.best() != Some(On::Cpu) {
+            // Some drivers end the whole program.
+            place.trying();
+            on_graphics = load(On::Graphics, PARAKEET_QUICK);
+            place.tried();
+        }
+    }
+    let on_cpu = match &on_graphics {
+        // (Once found the best, slow now is a game, say.)
+        Some((_, t)) if *t <= PARAKEET_QUICK || place.best() == Some(On::Graphics) => None,
+        _ if models::parakeet_ready(dir, false) => load(On::Cpu, SLOW_ON_CPU),
+        _ => None,
+    };
+    let compared = on_cpu.is_some();
+    let (model, t) = match (on_graphics, on_cpu) {
+        (Some(g), Some(c)) => if g.1 <= c.1 { g } else { c },
+        (g, c) => g.or(c)?,
+    };
+    if graphics && (!model.on_cpu && (compared || t <= PARAKEET_QUICK) || model.on_cpu && compared && place.best().is_none()) {
+        place.found(if model.on_cpu { On::Cpu } else { On::Graphics });
     }
     Some(model)
+}
+
+/// Where Parakeet runs best on this PC, beside `file`, which says how fast it is.
+fn parakeet_place(file: &Path) -> PathBuf {
+    file.with_file_name("hearing-place.json")
 }
 
 /// What may be said on its own in `language`, in a word or two: the answers to
@@ -497,7 +542,18 @@ impl Stt {
         let key = file.map(|_| speeds::key(m, &gpu_name())).unwrap_or_default();
         let known = file.map(|f| Speeds::read(f, &key)).unwrap_or_default();
         let mut speeds = known.clone();
-        let on_gpu = if !gpu {
+        // What Parakeet hears as well as whisper does on a fast GPU, it hears
+        // whatever this PC has. The rest it knows, only without one.
+        let wanted = m.parakeet.as_ref().filter(|_| models::parakeet_hears(language));
+        let graphics = gpu && !gpus.is_empty() && cfg!(feature = "voice-gpu");
+        let place = file.map(parakeet_place);
+        let try_parakeet = |dir: &PathBuf| load_parakeet(dir, graphics, place.as_deref());
+        let first = wanted.filter(|_| !models::whisper_hears_better(language));
+        let mut parakeet = first.and_then(try_parakeet);
+        let no_gpu = !gpu || gpus.is_empty() || known.gpu.as_ref().is_some_and(|g| g.sure);
+        let on_gpu = if parakeet.is_some() {
+            Err((String::new(), if !gpu { "turned off" } else if gpus.is_empty() { "none found" } else { "slower than the CPU, or not usable" }))
+        } else if !gpu {
             Err(("voice.gpu is off".to_string(), "turned off"))
         } else if gpus.is_empty() {
             Err(("no Vulkan GPU found (is your graphics driver's Vulkan package installed?)".into(), "none found"))
@@ -512,29 +568,40 @@ impl Stt {
                 }
             })
         };
-        let gpu_problem = on_gpu.as_ref().err().map(|(_, short)| *short);
+        let gpu_problem = on_gpu.as_ref().err().map(|(_, short)| *short).filter(|_| parakeet.as_ref().is_none_or(|p| p.on_cpu));
+        let no_fast_gpu = no_gpu || parakeet.is_none() && on_gpu.is_err();
+        let tried = first.is_some() || wanted.is_some() && on_gpu.is_err();
+        // It isn't there: which of its files this PC needs.
+        let missing = |fast_gpu: bool| {
+            let graphics = graphics && fast_gpu;
+            let dir = wanted.filter(|dir| !models::parakeet_files(dir, graphics).iter().all(|m| m.path.exists()))?;
+            Some(dir.join(models::parakeet_encoder(graphics)))
+        };
         let (main, wake, path, wants) = match on_gpu {
             Ok((main, wake)) => {
                 // It was only busy last time, if it was slow.
                 (speeds.gpu, speeds.gpu_fine) = (None, true);
                 eprintln!("fsc: speech recognition runs on the GPU: {}", gpu_name());
-                (main, wake, m.main.clone(), None)
+                (main, wake, m.main.clone(), first.and_then(|_| missing(true)))
+            }
+            Err(_) if parakeet.is_some() => {
+                let (main, dir) = (parakeet.take().expect("it's there"), wanted.expect("so it was wanted"));
+                eprintln!("fsc: speech is heard by Parakeet (voice.parakeet), on the {}", if main.on_cpu { "CPU" } else { "graphics" });
+                (main, None, dir.clone(), None)
             }
             Err((why, _)) => {
                 eprintln!("fsc: speech recognition runs on the CPU: {why}");
                 eprintln!("fsc: its CPU code uses {}, with {} threads", crate::cpu::features(), crate::cpu::threads());
-                let wanted = m.parakeet.as_ref().filter(|_| models::parakeet_hears(language));
-                let parakeet = wanted.filter(|dir| models::parakeet_ready(dir)).and_then(|dir| Some((load_parakeet(dir)?, dir)));
+                let parakeet = wanted.filter(|_| first.is_none()).and_then(|dir| Some((try_parakeet(dir)?, dir)));
                 let (main, wake, path, wants) = match parakeet {
                     Some((model, dir)) => (model, None, dir.clone(), None),
                     None => {
                         let (main, wake, path, wants) = load_on_cpu(m, &mut speeds)?;
-                        let missing = wanted.filter(|dir| !models::parakeet_files(dir).iter().all(|m| m.path.exists()));
-                        (main, wake, path, missing.cloned().or(wants))
+                        (main, wake, path, missing(false).or(wants))
                     }
                 };
                 if main.is_parakeet() {
-                    eprintln!("fsc: speech is heard by Parakeet (voice.parakeet)");
+                    eprintln!("fsc: speech is heard by Parakeet (voice.parakeet), on the {}", if main.on_cpu { "CPU" } else { "graphics" });
                 } else if path != m.main {
                     eprintln!("fsc: speech is heard by the smaller {} (voice.cpu_model; \"\" keeps {})", file_name(&path), file_name(&m.main));
                 } else if m.cpu.is_some() {
@@ -582,8 +649,10 @@ impl Stt {
             retired: AtomicBool::new(false),
             has_smaller,
             gpu_try: gpu.then(|| (m.wake.clone(), m.main.clone())),
-            // (For one it knows it would be in use, if it could.)
-            has_parakeet: parakeet || (!models::parakeet_hears(language) && m.parakeet.as_deref().is_some_and(models::parakeet_ready)),
+            // (Tried, it would be in use if it could.)
+            has_parakeet: parakeet
+                || !tried && m.parakeet.as_deref().is_some_and(|dir| models::parakeet_ready(dir, false) || graphics && models::parakeet_ready(dir, true)),
+            no_fast_gpu,
         })
     }
 
@@ -592,6 +661,7 @@ impl Stt {
     pub fn analyze(m: &SpeechModels, language: &str, gpu: bool, wake_phrase: &str, file: Option<&Path>) -> Result<Self> {
         if let Some(f) = file {
             let _ = std::fs::remove_file(f);
+            let _ = std::fs::remove_file(parakeet_place(f));
         }
         ANALYZING.set(true);
         let done = Self::load_knowing(m, language, gpu, wake_phrase, file);
@@ -780,10 +850,11 @@ impl Stt {
         *self.language.lock().unwrap_or_else(|e| e.into_inner()) = language.to_string();
     }
 
-    /// These are the models for `language`: Parakeet for one it knows (on the
-    /// CPU), whisper for another.
+    /// These are the models for `language`: Parakeet for one it knows, unless
+    /// there's a fast GPU and whisper hears it better there; whisper for another.
     pub fn suits(&self, language: &str) -> bool {
-        !self.main.on_cpu || self.main.is_parakeet() == (self.has_parakeet && models::parakeet_hears(language))
+        let parakeet = models::parakeet_hears(language) && (self.no_fast_gpu || !models::whisper_hears_better(language));
+        self.main.is_parakeet() == (self.has_parakeet && parakeet)
     }
 
     fn languages(&self) -> (String, String) {

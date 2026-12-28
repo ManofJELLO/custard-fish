@@ -64,16 +64,19 @@ you spoke, reads the reply aloud.
 - **An account with one of the agents** (see [Choosing an agent](#choosing-an-agent)).
   Claude Code is the default. OpenCode needs no account at all.
 - **For voice:** a microphone, and speakers or headphones. Typing works without either.
-- **About 1.2 GB of disk** for the speech models.
+- **About 2 GB of disk** for the speech models.
 - **On Linux, a graphics card with Vulkan drivers** makes speech recognition fast: AMD
   (`vulkan-radeon`), Intel (`vulkan-intel`) or NVIDIA (`nvidia-utils`, or `vulkan-nouveau`
   with the open driver). On Debian and Ubuntu, AMD and Intel's come in
   `mesa-vulkan-drivers`, and NVIDIA's driver packages include theirs.
-- **Without a fast graphics card** speech is heard on the CPU, by a smaller and less
-  accurate model (`cpu_model`), or in English and most other European languages by
-  [Parakeet](https://huggingface.co/moondream/parakeet-ultra), which is quick there and hears
-  better (670 MB, downloaded once your PC turns out to need it, if it has 8 GB of memory;
-  `parakeet`). The app times this the first time it starts: if the graphics built
+- **English and most other European languages** are heard by
+  [Parakeet](https://huggingface.co/moondream/parakeet-ultra), which is as accurate as the big
+  whisper model and quick with or without a graphics card (`parakeet`). It's downloaded in the
+  background after the first start (670 to 760 MB), if your PC has 8 GB of memory; until the
+  start after that, whisper listens. Greek, Swedish and Danish stay with whisper on a fast
+  graphics card, as it hears them better.
+- **Without a fast graphics card** the other languages are heard on the CPU, by a smaller and
+  less accurate model (`cpu_model`). The app times this the first time it starts: if the graphics built
   into a laptop are too slow it uses the CPU too, and on a slow CPU it goes down to a
   smaller model again (`slow_cpu_model`). `fsc log` says what it chose, and why.
 
@@ -679,9 +682,7 @@ language, or English if that isn't on the list.
 Arabic, Bulgarian, Croatian, Estonian, Greek, Japanese, Latvian, Lithuanian, Slovak and
 Slovenian are new. Neither they nor Chinese, Korean, Hindi, Vietnamese and Indonesian have
 been tried by people who speak them, only with synthetic voices, and their translations
-haven't been checked by one. Vietnamese answers often weren't recognised that way. Without a
-fast graphics card, when a smaller speech model listens, Latvian and Lithuanian come out with
-about one letter in seven wrong. If you speak any of these, a report of how it does for you
+haven't been checked by one. Vietnamese answers often weren't recognised that way. If you speak any of these, a report of how it does for you
 would help.
 
 On Linux, install `noto-fonts-cjk` for Chinese, Japanese and Korean text in the popup, and
@@ -929,7 +930,7 @@ Some settings in the file you might want to change:
 | `[voice] speech_rate` | How fast it talks. |
 | `[voice] cpu_model` | The smaller speech model used when there's no GPU to run on, or it's a slow one: `"small-q8_0"` (default), or `""` to keep `whisper_model` (slow on the CPU, but more accurate). |
 | `[voice] slow_cpu_model` | The smaller one again for a CPU that's slow with `cpu_model`: `"base-q8_0"` (default), or `""` to keep `cpu_model`. It mishears more. |
-| `[voice] parakeet` | Without a fast GPU, hear the languages it knows with Parakeet instead of those two (on): English, and the other European languages Custard Fish speaks except Turkish. `false` keeps to whisper. |
+| `[voice] parakeet` | Hear the languages it knows with Parakeet instead of whisper (on): English, and the other European languages Custard Fish speaks except Turkish. With a fast GPU, Greek, Swedish and Danish stay with whisper, which hears them better. `false` keeps to whisper for all. An empty `cpu_model` does too. |
 | `[voice] wake_model` | The speech model that listens for the wake phrase: `"small-q8_0"` (default) is fast. `""` uses the full model for it too, slower to notice the phrase. It's only used when it's smaller than `whisper_model`. |
 | `[agent] updates` | Say what it's looking up before it does, and how longer work is going (on). |
 | `[agent] parallel` | How many questions asked while it's busy are worked on at the same time (2). Each uses your agent's allowance as any other. `0`: they wait their turn. |

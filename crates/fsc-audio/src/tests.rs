@@ -6,9 +6,10 @@ pub(crate) fn test_env() -> &'static ort::environment::Environment {
 
 /// The usual settings, or with `FSC_TEST_MODEL=small-q8_0` that model
 /// alone, on the CPU: as a PC without a fast GPU hears. `parakeet`: with that,
-/// and whisper where it doesn't know the language.
+/// and whisper where it doesn't know the language. `usual`: as on this PC.
 fn test_cfg() -> VoiceConfig {
     match std::env::var("FSC_TEST_MODEL") {
+        Ok(model) if model == "usual" => VoiceConfig::default(),
         Ok(model) if model == "parakeet" => VoiceConfig { gpu: false, ..Default::default() },
         Ok(model) => VoiceConfig { whisper_model: model, gpu: false, wake_model: "".into(), cpu_model: "".into(), slow_cpu_model: "".into(), ..Default::default() },
         Err(_) => VoiceConfig::default(),
@@ -46,7 +47,8 @@ fn load_stt(cfg: &VoiceConfig) -> Stt {
 fn fetch_voice_test_models() {
     let cfg = test_cfg();
     let mut files = models::required(&cfg);
-    files.extend(models::parakeet_path(&cfg).filter(|_| !cfg.gpu).iter().flat_map(|dir| models::parakeet_files(dir)));
+    // (On a GPU, only if asked for: most tests have whisper there.)
+    files.extend(models::parakeet_path(&cfg).filter(|_| !cfg.gpu).iter().flat_map(|dir| models::parakeet_files(dir, false)));
     files.push(models::speaker_file());
     for m in files.iter().filter(|m| !models::verified(m)) {
         eprintln!("fetching {}", m.path.display());
@@ -69,7 +71,7 @@ fn the_model_goes_with_the_language() {
     // There, but it won't run: whisper does it, and that's not tried over and over.
     let broken = std::env::temp_dir().join(format!("fsc-broken-parakeet-{}", std::process::id())).join("parakeet-other");
     std::fs::create_dir_all(&broken).unwrap();
-    for f in models::PARAKEET_FILES {
+    for f in models::PARAKEET_FILES.into_iter().chain([true, false].map(models::parakeet_encoder)) {
         std::fs::write(broken.join(f), "{}").unwrap();
     }
     let stt = Stt::load(&models::SpeechModels { parakeet: Some(broken.clone()), ..models.clone() }, "en", false, &cfg.wake_phrase).unwrap();
@@ -78,6 +80,61 @@ fn the_model_goes_with_the_language() {
     // Turned off, or with nothing but whisper there, nothing changes with the language.
     let stt = Stt::load(&models::SpeechModels { parakeet: None, ..models }, "ja", false, &cfg.wake_phrase).unwrap();
     assert!(stt.suits("en"));
+}
+
+/// With a fast GPU too, but for the languages whisper hears better there.
+#[test]
+#[ignore = "needs the models and a fast GPU"]
+fn a_fast_gpu_has_whisper_for_some_languages() {
+    let cfg = VoiceConfig::default();
+    let models = models::speech_models(&cfg);
+    let load = |language| Stt::load(&models, language, true, &cfg.wake_phrase).unwrap();
+    let stt = load("en");
+    assert_eq!((stt.model.as_str(), &stt.wants, stt.on_gpu()), ("parakeet-ultra", &None, cfg!(feature = "voice-gpu")));
+    assert!(stt.suits("de") && !stt.suits("el") && !stt.suits("ja"));
+    drop(stt);
+    let stt = load("el");
+    assert!(stt.model.starts_with("ggml-") && stt.on_gpu() && stt.wants.is_none());
+    assert!(stt.suits("sv") && stt.suits("ja") && !stt.suits("en"));
+    // Not downloaded yet: whisper, and it says what to get.
+    let nowhere = models::SpeechModels { parakeet: Some("/nowhere/parakeet-ultra".into()), ..models.clone() };
+    let stt = Stt::load(&nowhere, "en", true, &cfg.wake_phrase).unwrap();
+    assert!(stt.model.starts_with("ggml-") && stt.suits("en"));
+    let encoder = models::parakeet_encoder(cfg!(feature = "voice-gpu"));
+    assert_eq!(stt.wants.as_deref(), Some(std::path::Path::new("/nowhere/parakeet-ultra").join(encoder).as_path()));
+}
+
+/// The voice and Parakeet share the graphics: neither may spoil the other's work.
+#[test]
+#[ignore = "needs the models"]
+fn it_hears_while_it_speaks() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let cfg = VoiceConfig::default();
+    let stt = Stt::load(&models::speech_models(&cfg), "en", true, &cfg.wake_phrase).unwrap();
+    let mut tts = Tts::load(test_env(), "en-NewYorkMan-supertonic", 1.0, true).unwrap();
+    println!("hears on the {}, speaks on {:?}", if stt.on_gpu() { "graphics" } else { "CPU" }, tts.on());
+    let mut pcm = Vec::new();
+    io::Resampler::new(supertonic::SAMPLE_RATE, MIC_RATE).push(&tts.synth("What is the weather like in London today?").unwrap(), &mut pcm);
+    let hear = || stt.hear(Listen::Said, &pcm, &AtomicBool::new(false)).unwrap();
+    let alone = hear();
+    assert!(alone.contains("weather like in London"), "{alone:?}");
+    let done = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            for i in 0..60 {
+                assert!(!tts.synth(&format!("This is sentence number {i}, said while something else is heard.")).unwrap().is_empty());
+            }
+            done.store(true, Ordering::SeqCst);
+        });
+        let (mut times, mut slowest) = (0, Duration::ZERO);
+        while !done.load(Ordering::SeqCst) {
+            let t = Instant::now();
+            assert_eq!(hear(), alone);
+            (times, slowest) = (times + 1, slowest.max(t.elapsed()));
+        }
+        println!("heard {times} times meanwhile, at most {slowest:.2?} each");
+        assert!(times > 5);
+    });
 }
 
 /// Supertonic says what FSC itself says, in each of its languages; whisper,

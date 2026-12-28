@@ -2,7 +2,7 @@
 """Make the files Parakeet is downloaded as (crates/fsc-audio/src/parakeet.rs):
 
     python3 -m venv /tmp/v && /tmp/v/bin/pip install onnx numpy
-    /tmp/v/bin/python packaging/parakeet/make.py WORK    # 2.5 GB to download, 700 MB made
+    /tmp/v/bin/python packaging/parakeet/make.py WORK    # 2.5 GB to download, 1.4 GB made
 
 They go to WORK/parakeet-ultra, and their SHA-256 to packaging/parakeet/sha256.txt,
 for packaging/release/model_hashes.py.
@@ -18,6 +18,10 @@ changed here:
   in half the time.
 - Its 1x1 convolutions are written as the matrix products they are, so that
   goes for them too.
+- The encoder is made a second time for graphics cards, which ONNX Runtime
+  gives no such sums: also in 8 bits, with a scale for every 32 numbers. It
+  hears as well as the other. (In 4 bits it would be 310 MB smaller, but gets
+  11.4% of the words wrong, not 10.8%.)
 - What writes the words is split in two, so that what it expects next is
   worked out once for each word, not at each step.
 
@@ -73,12 +77,33 @@ def table(tensor, folder):
     return np.memmap(folder / at["location"], kind, "r", int(at.get("offset", 0)), tuple(tensor.dims))
 
 
-def compress(graph, folder):
+def in_blocks(w):
+    """A table for MatMulNBits: turned, and in blocks of 32 numbers with a
+    scale and a zero each."""
+    w = np.asarray(w).T.astype("float32")
+    rows, columns = w.shape
+    w = np.pad(w, ((0, 0), (0, -columns % 32))).reshape(rows, -1, 32)
+    low, high = np.minimum(w.min(2), 0), np.maximum(w.max(2), 0)
+    scale = np.maximum((high - low) / 255, 1e-12).astype("float32")
+    zero = np.clip(np.rint(-low / scale), 0, 255).astype("uint8")
+    small = np.clip(np.rint(w / scale[..., None]) + zero[..., None], 0, 255).astype("uint8")
+    return small, scale.reshape(-1), zero.reshape(-1)
+
+
+def compress(graph, folder, graphics=False):
     """The fixed tables of matrix products in 8 bits, the rest put in whole."""
     tables = {t.name: t for t in graph.initializer}
     nodes, new, done, counted = [], [], set(), set()
 
-    def product(x, name, numbers, out):
+    def product_on_graphics(x, name, numbers, out):
+        w = numbers()
+        if name not in done:
+            new.extend(numpy_helper.from_array(a, name + end) for a, end in zip(in_blocks(w), (".q", ".s", ".z")))
+            done.add(name)
+        nodes.append(helper.make_node("MatMulNBits", [x, name + ".q", name + ".s", name + ".z"], [out], domain="com.microsoft",
+                                      K=w.shape[0], N=w.shape[1], bits=8, block_size=32))
+
+    def product_on_cpu(x, name, numbers, out):
         if name not in done:
             w = np.asarray(numbers())
             low, high = np.minimum(w.min(0), 0), np.maximum(w.max(0), 0)
@@ -97,6 +122,7 @@ def compress(graph, folder):
             helper.make_node("Mul", [out + ".f", out + ".s"], [out]),
         ])
 
+    product = product_on_graphics if graphics else product_on_cpu
     for n in graph.node:
         w = tables.get(n.input[1]) if len(n.input) > 1 else None
         if n.op_type == "MatMul" and w is not None and len(w.dims) == 2:
@@ -127,10 +153,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     fetch(work)
 
-    encoder = onnx.load(work / "encoder-model.onnx", load_external_data=False)
-    print(compress(encoder.graph, work), "tables made smaller")
-    onnx.save(encoder, out / "encoder.onnx")
-    del encoder
+    for name, graphics in ("encoder.onnx", False), ("encoder-gpu.onnx", True):
+        encoder = onnx.load(work / "encoder-model.onnx", load_external_data=False)
+        print(name, compress(encoder.graph, work, graphics), "tables made smaller")
+        if graphics:
+            encoder.opset_import.append(helper.make_opsetid("com.microsoft", 1))
+        onnx.save(encoder, out / name)
+        del encoder
 
     writer = onnx.load(work / "decoder_joint-model.onnx")
     for n in writer.graph.node:

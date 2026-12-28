@@ -88,7 +88,7 @@ pub struct SpeechModels {
     /// listens for the wake phrase too.
     pub slow: Option<PathBuf>,
     /// The folder of the one used on the CPU in place of all these, for the
-    /// languages it knows (`parakeet_hears`).
+    /// languages it knows (`parakeet_hears`), and on a fast GPU for most.
     pub parakeet: Option<PathBuf>,
 }
 
@@ -97,8 +97,14 @@ pub fn speech_models(v: &VoiceConfig) -> SpeechModels {
     SpeechModels { main: whisper_path(v), wake: wake_path(v), cpu, slow: slow_path(v), parakeet: parakeet_path(v) }
 }
 
-/// Parakeet Ultra's files, as we make them (`packaging/parakeet`).
-pub const PARAKEET_FILES: [&str; 4] = ["encoder.onnx", "predict.onnx", "join.onnx", "tokens.json"];
+/// Parakeet Ultra's files, as we make them (`packaging/parakeet`), beside the
+/// one that does most of the work, which each kind of processor has its own of
+/// (`parakeet_encoder`).
+pub const PARAKEET_FILES: [&str; 3] = ["predict.onnx", "join.onnx", "tokens.json"];
+
+pub fn parakeet_encoder(graphics: bool) -> &'static str {
+    if graphics { "encoder-gpu.onnx" } else { "encoder.onnx" }
+}
 
 /// The folder they're in.
 const PARAKEET: &str = "parakeet-ultra";
@@ -124,21 +130,29 @@ pub fn parakeet_hears(language: &str) -> bool {
     KNOWN.contains(&language)
 }
 
-/// Parakeet's files in `dir`. (Not in `required`: only a PC that turns out to
-/// have no fast GPU needs them.)
-pub fn parakeet_files(dir: &std::path::Path) -> Vec<ModelFile> {
-    let file = |f: &&str| ModelFile {
-        label: "speech recognition without a GPU (Parakeet)",
+/// Whisper's usual model hears `language` better than Parakeet, where there's
+/// a fast GPU for it: words wrong in 50 recordings each, in Greek 13% against
+/// 33%, Swedish 9% and 16%, Danish 16% and 18%. In the other languages Parakeet
+/// knows they're even, 11% each (2026-12-28).
+pub fn whisper_hears_better(language: &str) -> bool {
+    ["el", "sv", "da"].contains(&language)
+}
+
+/// Parakeet's files in `dir`, for the graphics or the CPU. (Not in `required`:
+/// which of them a PC needs, if any, turns out as it starts.)
+pub fn parakeet_files(dir: &std::path::Path, graphics: bool) -> Vec<ModelFile> {
+    let file = |f: &str| ModelFile {
+        label: "speech recognition (Parakeet)",
         url: Some(format!("https://github.com/ManofJELLO/custard-fish/releases/download/{PARAKEET_REV}/{f}")),
         path: dir.join(f),
         optional: true,
     };
-    PARAKEET_FILES.iter().map(file).collect()
+    [parakeet_encoder(graphics)].into_iter().chain(PARAKEET_FILES).map(file).collect()
 }
 
 /// They're all there, and check out (see `verified`).
-pub fn parakeet_ready(dir: &std::path::Path) -> bool {
-    let files = parakeet_files(dir);
+pub fn parakeet_ready(dir: &std::path::Path, graphics: bool) -> bool {
+    let files = parakeet_files(dir, graphics);
     files.iter().all(|m| m.path.exists()) && files.iter().all(verified)
 }
 
@@ -609,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn parakeet_is_for_the_cpu_and_its_languages() {
+    fn parakeet_is_for_its_languages() {
         use crate::config::VoiceConfig;
         let dir = |v: VoiceConfig| super::speech_models(&v).parakeet;
         assert_eq!(dir(VoiceConfig { parakeet: false, ..Default::default() }), None);
@@ -619,9 +633,12 @@ mod tests {
         let unknown: Vec<_> = crate::lang::LANGUAGES.iter().map(|l| l.code).filter(|c| !super::parakeet_hears(c)).collect();
         assert_eq!(unknown, ["tr", "zh", "ja", "ko", "ar", "hi", "vi", "id"]);
         assert!(!super::parakeet_hears("auto"));
+        assert!(["el", "sv", "da"].iter().all(|l| super::parakeet_hears(l) && super::whisper_hears_better(l)));
         // Not fetched unless a PC turns out to need it, and checked then.
-        let files = super::parakeet_files(std::path::Path::new("models/parakeet-ultra"));
-        assert!(files.iter().all(|m| m.optional && m.sha256().is_some()));
+        for graphics in [true, false] {
+            let files = super::parakeet_files(std::path::Path::new("models/parakeet-ultra"), graphics);
+            assert!(files.len() == 4 && files.iter().all(|m| m.optional && m.sha256().is_some()));
+        }
         assert!(super::required(&VoiceConfig::default()).iter().all(|m| !m.label.contains("Parakeet")));
     }
 

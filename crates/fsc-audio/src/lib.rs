@@ -728,9 +728,12 @@ impl<F: Fn(AudioEvent)> Engine<F> {
     /// This PC turned out to need another model (`Stt::wants`), and it isn't
     /// there: download it, for the next start.
     fn fetch_wanted(&self, path: &std::path::Path) {
-        let parakeet = self.cfg.parakeet && models::parakeet_path(&self.cfg).is_some_and(|p| p == path);
-        let mut files = if parakeet { models::parakeet_files(path) } else { models::required(&self.cfg) };
-        files.retain(|m| m.path.starts_with(path) && !(m.path.exists() && models::verified(m)));
+        let parakeet = models::parakeet_path(&self.cfg).filter(|dir| path.starts_with(dir));
+        let mut files = match &parakeet {
+            Some(dir) => models::parakeet_files(dir, path.ends_with(models::parakeet_encoder(true))),
+            None => models::required(&self.cfg).into_iter().filter(|m| m.path == path).collect(),
+        };
+        files.retain(|m| !(m.path.exists() && models::verified(m)));
         if files.is_empty() {
             return;
         }
@@ -739,9 +742,11 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         if FETCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
         }
-        let name = if parakeet { "Parakeet".to_string() } else { self.cfg.slow_cpu_model.trim().to_string() };
-        let why = if parakeet { "voice.parakeet" } else { "voice.slow_cpu_model" };
-        eprintln!("fsc: this CPU is slow at hearing speech; downloading the quicker {name} ({why})");
+        let name = if parakeet.is_some() { "Parakeet".to_string() } else { self.cfg.slow_cpu_model.trim().to_string() };
+        match parakeet {
+            Some(_) => eprintln!("fsc: downloading Parakeet, which hears this language quicker (voice.parakeet)"),
+            None => eprintln!("fsc: this CPU is slow at hearing speech; downloading the quicker {name} (voice.slow_cpu_model)"),
+        }
         std::thread::spawn(move || {
             match files.iter().try_for_each(|m| models::download(m, |_, _| {})) {
                 Ok(_) => eprintln!("fsc: {name} downloaded: used from the next start"),

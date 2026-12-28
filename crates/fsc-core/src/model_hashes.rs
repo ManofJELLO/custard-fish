@@ -44,6 +44,7 @@ pub static SHA256: &[(&str, &str)] = &[
     ("ggml-tiny.en-q5_1.bin", "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b"),
     ("ggml-tiny.en-q8_0.bin", "5bc2b3860aa151a4c6e7bb095e1fcce7cf12c7b020ca08dcec0c6d018bb7dd94"),
     ("ggml-tiny.en.bin", "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"),
+    ("parakeet-ultra/encoder-gpu.onnx", "77b69626aad05bdd599ab159c51dfcbdde7ecd2544705363bca6bd44416920c1"),
     ("parakeet-ultra/encoder.onnx", "3716129e7c8f818e8451643aa4007375f012bda855b92b5d5ebbb46d61b6a9ca"),
     ("parakeet-ultra/join.onnx", "e47b537cf31d0aa278a76dfc4c57315b0c7fb8fe69956716f7d611ea5c1b5241"),
     ("parakeet-ultra/predict.onnx", "8260df39702215ee7c50e8e24c9f6fe3479970faacbea6b66cb61114d8fcdac0"),

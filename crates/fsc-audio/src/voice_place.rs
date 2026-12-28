@@ -1,5 +1,5 @@
 //! Where Supertonic's voices run best on this PC, the graphics or the CPU,
-//! kept between starts. Finding out means loading them for both, so it's done
+//! kept between starts; and in a file of its own the same for Parakeet. Finding out means loading them for both, so it's done
 //! once for each version of fscd and when the user has the PC analyzed.
 //!
 //! It's also what gets fscd past graphics it can't use: some drivers end the
@@ -84,7 +84,7 @@ impl Place {
             std::fs::write(file, b)
         });
         if let Err(e) = written {
-            eprintln!("fsc: couldn't keep where the voice runs best ({}): {e}", file.display());
+            eprintln!("fsc: couldn't keep where that runs best ({}): {e}", file.display());
         }
     }
 }

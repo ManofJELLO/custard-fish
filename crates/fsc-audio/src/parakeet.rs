@@ -1,19 +1,21 @@
 //! Speech to text with Parakeet Ultra (Moondream's further training of
-//! NVIDIA's Parakeet TDT 0.6B v3): for the CPU, where it hears most European
-//! languages better than whisper's small model and in under half the time.
+//! NVIDIA's Parakeet TDT 0.6B v3). It hears most European languages as well as
+//! whisper's big model does, on the graphics in half the time and on the CPU
+//! too in well under a second.
 //!
 //! An encoder turns the sound into a row of 1024 numbers every 80 ms. The
 //! writer then goes along them: at each it writes a token (a piece of a word)
 //! or none, and says how far to go on. It can't be told the language, or what
 //! to expect, so a lone "oui" may come out as "Ui": see `known`.
 
+use crate::supertonic::On;
 use anyhow::{Context, Result, anyhow, ensure};
 use ort::session::{RunOptions, Session};
 use ort::value::Tensor;
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -69,7 +71,10 @@ struct Known {
 }
 
 pub struct Parakeet {
+    dir: PathBuf,
     encoder: Session,
+    /// Where that runs. (The rest is small, and always on the CPU.)
+    on: On,
     predict: Session,
     join: Session,
     options: RunOptions,
@@ -80,6 +85,25 @@ pub struct Parakeet {
     /// Nothing written yet.
     start: Written,
     known: HashMap<String, Arc<Known>>,
+}
+
+/// The encoder in `dir`, which does nearly all the work.
+fn encoder(dir: &Path, on: On) -> Result<Session> {
+    let path = dir.join(fsc_core::models::parakeet_encoder(on == On::Graphics));
+    if on == On::Cpu {
+        return session(&path, crate::cpu::hearing_threads());
+    }
+    let loading = || format!("loading {}", path.display());
+    #[cfg(not(feature = "voice-gpu"))]
+    return Err(anyhow!("built without the graphics for it")).with_context(loading);
+    #[cfg(feature = "voice-gpu")]
+    Session::builder(crate::onnx()?)?
+        .with_intra_threads(1)
+        .map_err(|e| anyhow!("{e}"))?
+        .with_execution_providers([ort::ep::WebGPU::default().build().error_on_failure()])
+        .map_err(|e| anyhow!("{e}"))?
+        .commit_from_file(&path)
+        .with_context(loading)
 }
 
 /// A model from its file, for the CPU.
@@ -98,9 +122,9 @@ fn session(path: &Path, threads: usize) -> Result<Session> {
 }
 
 impl Parakeet {
-    /// The model in `dir`.
-    pub fn load(dir: &Path) -> Result<Self> {
-        let [encoder, predict, join, tokens] = fsc_core::models::PARAKEET_FILES.map(|f| dir.join(f));
+    /// The model in `dir`, to run there.
+    pub fn load(dir: &Path, on: On) -> Result<Self> {
+        let [predict, join, tokens] = fsc_core::models::PARAKEET_FILES.map(|f| dir.join(f));
         let read = std::fs::read_to_string(&tokens).with_context(|| format!("reading {}", tokens.display()))?;
         let Tokens { pieces, merges } = serde_json::from_str(&read).with_context(|| format!("reading {}", tokens.display()))?;
         let numbers = pieces.iter().enumerate().map(|(i, p)| (p.clone(), i)).collect();
@@ -110,7 +134,9 @@ impl Parakeet {
         let mut options = RunOptions::new()?;
         options.set("memory.enable_memory_arena_shrinkage", "cpu:0")?;
         let mut all = Self {
-            encoder: session(&encoder, crate::cpu::hearing_threads())?,
+            dir: dir.to_path_buf(),
+            encoder: encoder(dir, on)?,
+            on,
             predict: session(&predict, 1)?,
             join: session(&join, 1)?,
             options,
@@ -130,7 +156,16 @@ impl Parakeet {
     pub fn hear(&mut self, pcm: &[f32], known: &[&str], stop: &AtomicBool) -> Result<String> {
         let wanted = || if stop.load(Ordering::Relaxed) { Err(anyhow!("not wanted any more")) } else { Ok(()) };
         wanted()?;
-        let heard = self.encode(pcm)?;
+        let heard = match self.encode(pcm) {
+            // The graphics can go at any time: a driver that restarts, a
+            // laptop that wakes up, a game that takes all of its memory.
+            Err(e) if self.on == On::Graphics => {
+                eprintln!("fsc: Parakeet has trouble with the graphics: {e:#}");
+                self.recover()?;
+                self.encode(pcm)?
+            }
+            heard => heard?,
+        };
         wanted()?;
         let tokens = self.greedy(&heard, stop)?;
         let text = self.text(&tokens);
@@ -140,6 +175,14 @@ impl Parakeet {
         }
         wanted()?;
         Ok(self.likeliest(&heard, &tokens, known)?.unwrap_or(text))
+    }
+
+    /// Go on with the CPU, or afresh on the graphics without the file for that.
+    fn recover(&mut self) -> Result<()> {
+        let on = if fsc_core::models::parakeet_ready(&self.dir, false) { On::Cpu } else { On::Graphics };
+        self.encoder = encoder(&self.dir, on)?;
+        self.on = on;
+        Ok(())
     }
 
     /// `HEARD` numbers for every 80 ms.
@@ -479,12 +522,14 @@ mod tests {
 
     /// `FSC_CLIPS` lists files of raw f32 at 16 kHz: a language and a path on
     /// each line. Prints what's heard, for comparing with the makers' way.
+    /// `FSC_ON=gpu`, with the feature voice-gpu, has the graphics do it.
     #[test]
     #[ignore = "needs Parakeet, and clips"]
     fn hears_clips() {
         let dir = fsc_core::models::parakeet_path(&Default::default()).unwrap();
         let t = std::time::Instant::now();
-        let mut p = Parakeet::load(&dir).unwrap();
+        let on = if std::env::var("FSC_ON").is_ok_and(|on| on == "gpu") { On::Graphics } else { On::Cpu };
+        let mut p = Parakeet::load(&dir, on).unwrap();
         println!("loaded in {:.2}s", t.elapsed().as_secs_f32());
         let (mut spent, mut said) = (0.0, 0.0);
         for line in std::fs::read_to_string(std::env::var("FSC_CLIPS").unwrap()).unwrap().lines() {
