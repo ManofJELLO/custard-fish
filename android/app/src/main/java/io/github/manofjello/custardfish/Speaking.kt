@@ -158,6 +158,8 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
         complete = false
         paused = false
         tts.stop()
+        // (Android fetches one when it's first asked for, and doesn't say when it's there.)
+        if (voiceless && ready) voices()
     }
 
     /** Hold it, or go on: Android can't pause, so from the start of the sentence it was at. */
