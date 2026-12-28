@@ -200,7 +200,9 @@ pub fn parse_answer(text: &str, lang: &Language) -> Option<Answer> {
     }
     let mut s = format!(" {} ", words.join(" "));
     let has = |s: &str, list: &[String]| list.iter().any(|w| s.contains(&format!(" {w} ")));
-    if question_starts.iter().any(|q| s.starts_with(&format!(" {q} "))) {
+    // Unless it's the start of a longer answer: "どうぞ" (go ahead) isn't "どう" (how).
+    let longer = |q: &String| consent.iter().chain(&always_words).any(|p| p.starts_with(&format!("{q} ")) && s.starts_with(&format!(" {p} ")));
+    if question_starts.iter().any(|q| s.starts_with(&format!(" {q} ")) && !longer(q)) {
         return None;
     }
     if has(&s, &hedges) {
@@ -298,6 +300,11 @@ mod tests {
             ("ja", "はい、お願いします。", Some(Answer::Once)),
             ("ja", "いいですよ", Some(Answer::Once)),
             ("ja", "オーケー", Some(Answer::Once)),
+            ("ja", "どうぞ。", Some(Answer::Once)),
+            ("ja", "いつも許可して。", Some(Answer::Always)),
+            ("ja", "どうして？", None),
+            ("ja", "どうなるの", None),
+            ("ja", "いつ終わる", None),
             ("ja", "はい、もう聞かないで。", Some(Answer::Always)),
             ("ja", "いいえ。", Some(Answer::Deny)),
             ("ja", "いや、だめ。", Some(Answer::Deny)),

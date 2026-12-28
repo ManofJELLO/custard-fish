@@ -151,7 +151,20 @@ pub fn report(cfg: &VoiceConfig) -> anyhow::Result<()> {
     let env = ort::init().with_name("fsc-report").build()?;
     let mut vad = Vad::load(&env, &models::vad_path())?;
 
-    let name = cfg.voice();
+    let Some(name) = crate::test_voice(cfg) else {
+        // Hearing can be timed all the same, with a sound that isn't speech.
+        println!("voice      none speaks this language, and there's no other here to try");
+        let t = Instant::now();
+        let stt = Stt::load(&models::speech_models(cfg), &cfg.spoken().whisper, cfg.gpu, &cfg.wake_phrase)?;
+        println!("hearing    loaded in {:.1}s", secs(t));
+        let hum: Vec<f32> = (0..MIC_RATE * 3).map(|i| 0.05 * (i as f32 * 0.09).sin() * (i as f32 * 0.0011).sin()).collect();
+        for _ in 0..3 {
+            let t = Instant::now();
+            stt.transcribe(&hum)?;
+            println!("           a sound of 3s: {:.2}s", secs(t));
+        }
+        return Ok(());
+    };
     let t = Instant::now();
     let mut tts = Tts::load_knowing(&env, &name, cfg.speech_rate, cfg.gpu, crate::voice_place_file().as_deref())?;
     println!("voice      {name}, loaded in {:.1}s", secs(t));

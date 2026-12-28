@@ -1,5 +1,5 @@
 //! The voices offered for each language: Supertonic 3's ten, which each speak
-//! 29 of FSC's languages (`SUPERTONIC`), and FSC's own for it (`OWN`), which
+//! 31 of FSC's languages (`SUPERTONIC`), and FSC's own for it (`OWN`), which
 //! are built in. They're named "en-F1-supertonic", so a voice's name always
 //! starts with its language.
 
@@ -47,12 +47,13 @@ pub fn usual(code: &str) -> Option<&'static str> {
 }
 
 /// What speaks in place of a voice from before 0.38, when they were Piper's
-/// ("en_GB-alan-medium"): a woman's for a woman's.
+/// ("en_GB-alan-medium"), or of one of our own in a language it doesn't
+/// speak: a woman's for a woman's.
 pub fn in_place_of(old: &str, code: &str) -> Option<&'static str> {
-    const WOMEN: [&str; 28] = [
+    const WOMEN: [&str; 30] = [
         "alba", "alma", "amy", "anna", "berta", "cori", "daniela", "gosia", "hfc_female", "hifi_tts_92", "huayan", "irina", "jenny_dioco",
         "kasandra", "kathleen", "kerstin", "kristin", "kss", "lessac", "lisa", "ljspeech", "nathalie", "paola", "priyamvada", "serena",
-        "siwis", "tetiana", "vais1000",
+        "siwis", "tetiana", "vais1000", "BritishWoman", "NewYorkWoman",
     ];
     let woman = WOMEN.contains(&old.split('-').nth(1)?);
     styled(code, if woman { "F5" } else { "M5" })
@@ -119,5 +120,27 @@ mod tests {
         assert_eq!(in_place_of("uk_UA-tetiana-high", "uk"), Some("uk-F5-supertonic"));
         assert_eq!(in_place_of("zh_CN-huayan-medium", "zh"), None);
         assert_eq!(in_place_of("alan", "en"), None);
+        assert_eq!(in_place_of("en-BritishWoman-supertonic", "fr"), Some("fr-F5-supertonic"));
+        assert_eq!(in_place_of("en-NewYorkMan-supertonic", "fr"), Some("fr-M5-supertonic"));
+    }
+
+    #[test]
+    fn a_voice_for_what_is_spoken() {
+        let voice = |language: &str, voice: &str| crate::config::voice_for(&crate::lang::resolve(language), voice);
+        assert_eq!(voice("fr", "en-F2-supertonic"), "fr-F2-supertonic");
+        assert_eq!(voice("zh", "en-F2-supertonic"), "");
+        // Not listed: any voice will do, and an old one's language is kept.
+        assert_eq!(voice("auto", "de-F2-supertonic"), "de-F2-supertonic");
+        assert_eq!(voice("auto", "de_DE-thorsten-medium"), "de-M5-supertonic");
+        assert_eq!(voice("auto", ""), "en-M5-supertonic");
+        assert_eq!(voice("th", ""), "en-M5-supertonic");
+        // Norwegian was listed until 0.38.
+        assert_eq!(crate::lang::resolve("nb").whisper, "no");
+        for l in ["no", "nb"] {
+            assert_eq!(voice(l, "no_NO-talesyntese-medium"), "");
+            assert_eq!(voice(l, ""), "");
+            assert_eq!(voice(l, "da-F1-supertonic"), "da-F1-supertonic", "picked for it since");
+        }
+        assert_eq!(voice("en", "no_NO-talesyntese-medium"), "en-M5-supertonic");
     }
 }

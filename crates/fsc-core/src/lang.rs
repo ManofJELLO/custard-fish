@@ -283,6 +283,8 @@ fn resolve_with(setting: &str, locale: &str) -> Spoken {
     let setting = setting.to_lowercase();
     match find(&setting) {
         Some(lang) => Spoken { whisper: lang.code.into(), code: lang.code },
+        // Norwegian, listed until 0.38: whisper has only "no" for Bokmål.
+        None if setting == "nb" => Spoken { whisper: "no".into(), code: "en" },
         None => Spoken { whisper: setting, code: "en" },
     }
 }
@@ -1616,7 +1618,7 @@ pub static LANGUAGES: [Language; 32] = [
             ],
             question_starts: &["何", "なに", "なん", "なぜ", "どうして", "どう", "どこ", "誰", "だれ", "いつ", "どの", "どれ"],
             consent: &[
-                "うん", "ええ", "いい", "いいよ", "いいですよ", "いいね", "オーケー", "オッケー", "オーケーです", "了解", "了解です", "許可", "許可する",
+                "うん", "ええ", "いい", "いいよ", "いいですよ", "いいね", "オーケー", "オッケー", "オーケーです", "了解", "了解です", "許可", "許可する", "許可して",
                 "許可します", "お願い", "お願いします", "どうぞ", "もちろん", "もちろんです", "やって", "やってください", "実行", "実行して", "続けて",
                 "進めて", "構いません", "かまいません", "そうして", "そうです", "そう", "イエス", "承認", "ok",
             ],

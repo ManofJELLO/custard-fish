@@ -2520,7 +2520,8 @@ impl Controller {
         // A voice chosen for the old language doesn't carry over. Saved by
         // name (not left empty) so tools reading the config, like
         // HyprCustard, see which files it needs.
-        let piper_voice = config::voice_for(&spoken, &self.st.piper_voice);
+        // With none for the new language, it's kept for the next.
+        let piper_voice = Some(config::voice_for(&spoken, &self.st.piper_voice)).filter(|v| !v.is_empty()).unwrap_or(self.st.piper_voice.clone());
         let saved = Config::save_value("voice", "language", &setting)
             .and_then(|()| Config::save_value("voice", "piper_voice", &piper_voice));
         let st = &mut self.st;

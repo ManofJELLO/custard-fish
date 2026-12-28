@@ -65,11 +65,12 @@ fn cut(sentence: &str, pace: Pace, buffered: f32) -> Option<usize> {
     sentence.char_indices().enumerate().find_map(|(i, (at, c))| {
         let said = i + 1;
         let rest = total - said;
-        // Not the comma in "3,000".
-        let pauses = sentence[at + c.len_utf8()..].starts_with(' ');
+        // Not the comma in "3,000". Japanese has no space after its own.
+        let pauses = c == '、' || sentence[at + c.len_utf8()..].starts_with(' ');
         // 0.7: the rest may take longer than usual.
         let in_time = work * rest as f32 <= speech * said as f32 * 0.7;
-        (matches!(c, ',' | ';' | ':') && pauses && said >= LEAST_PART && rest >= LEAST_PART && in_time).then_some(at + c.len_utf8())
+        (matches!(c, ',' | ';' | ':' | '،' | '؛' | '、') && pauses && said >= LEAST_PART && rest >= LEAST_PART && in_time)
+            .then_some(at + c.len_utf8())
     })
 }
 
@@ -471,6 +472,13 @@ mod tests {
         // Too slow for any: whole, rather than a pause inside it.
         assert_eq!(said_first(0.4, 0.0), None);
         assert_eq!(cut("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.", pace(2.0), 0.0), None);
+        // Japanese and Arabic have commas of their own.
+        for (start, rest) in [
+            ("明日の東京は朝からよく晴れて気温も上がり、", "午後は少し風が強くなるでしょう。"),
+            ("سيكون الطقس غدا مشمسا في الصباح،", " ثم تهب رياح خفيفة بعد الظهر."),
+        ] {
+            assert_eq!(cut(&format!("{start}{rest}"), pace(2.0), 0.0), Some(start.len()), "{start}");
+        }
     }
 
     #[test]

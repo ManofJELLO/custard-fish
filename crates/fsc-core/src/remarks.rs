@@ -54,6 +54,11 @@ pub fn adds(text: &str, language: &str) -> bool {
         let w = normalise(w, sp);
         n.strip_prefix(&w).is_some_and(|rest| if sp { !rest.is_empty() } else { rest.starts_with(' ') })
     };
+    // Japanese "あと、" is "also,"; "あと何分" is "how many minutes left" and
+    // "あとで" is "later". The comma tells.
+    if text.trim_start().strip_prefix("あと").is_some_and(|rest| rest.starts_with(char::is_alphanumeric)) {
+        return false;
+    }
     let fillers = lang::find(language).map_or(&[][..], |l| l.wake_fillers);
     let mut n = normalise(text, sp);
     loop {
@@ -83,6 +88,9 @@ mod tests {
         assert!(adds("Außerdem noch für Sonntag.", "de"));
         assert!(adds("还有明天的天气", "zh") && !adds("还有", "zh"));
         assert!(adds("あと、日曜日も調べて", "ja") && !adds("日曜日はどう？", "ja"));
+        for t in ["あと何分で会議？", "あとで電話して", "あと5分？"] {
+            assert!(!adds(t, "ja"), "{t}");
+        }
         assert!(adds("وأيضاً يوم الأحد", "ar") && !adds("كيف الطقس؟", "ar"));
         // A plain "and" begins the next question.
         assert!(!adds("और पेरू की राजधानी क्या है?", "hi") && adds("और हाँ, रविवार भी देखो", "hi"));

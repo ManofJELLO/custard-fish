@@ -400,6 +400,12 @@ fn talking_over_a_reply_is_read_right() {
     assert!(sounds_like_ours("the plumber comes between two", &spoken));
     assert!(!sounds_like_ours("what about the plumber on Friday?", &spoken));
     assert!(!sounds_like_ours("plumber", &spoken));
+    let spoken = ["明日の東京は朝から晴れるでしょう。", "午後は風が強くなります。"];
+    assert!(sounds_like_ours("明日の東京は朝から晴れるでしょう", &spoken));
+    assert!(sounds_like_ours("東京は朝から晴れる", &spoken));
+    assert!(!sounds_like_ours("明日の東京の気温は何度？", &spoken));
+    assert!(!sounds_like_ours("明後日の大阪はどうなりますか？", &spoken));
+    assert!(!sounds_like_ours("そうです", &spoken));
     // There's a question in it, or only "stop".
     assert!(only_stop("Stop, stop, stop!", "en"));
     assert!(only_stop("No, wait.", "en"));

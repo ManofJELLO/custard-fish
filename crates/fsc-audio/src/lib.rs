@@ -1867,6 +1867,20 @@ impl<F: Fn(AudioEvent)> Engine<F> {
     }
 }
 
+/// The voice for trying things out: the one in use or, for a language that
+/// has none, an English one if it's here.
+pub(crate) fn test_voice(cfg: &VoiceConfig) -> Option<String> {
+    let voice = cfg.voice();
+    if !voice.is_empty() {
+        return Some(voice);
+    }
+    let english = fsc_core::voices::usual("en")?;
+    models::has_voice(english).then(|| {
+        println!("No voice speaks this language: trying it with an English one.");
+        english.to_string()
+    })
+}
+
 /// `fscd --self-test`: speak a sentence with the voice in use, transcribe it back with
 /// whisper, and report timings. Exercises the models and the GPU
 /// without touching the microphone or speakers.
@@ -1883,7 +1897,12 @@ pub fn self_test(cfg: &VoiceConfig) -> anyhow::Result<()> {
     println!("vad      loaded in {:.2}s", t.elapsed().as_secs_f32());
 
     let t = Instant::now();
-    let voice = cfg.voice();
+    let Some(voice) = test_voice(cfg) else {
+        Stt::load(&models::speech_models(cfg), &cfg.spoken().whisper, cfg.gpu, &cfg.wake_phrase)?;
+        println!("whisper  loaded in {:.2}s (gpu: {})", t.elapsed().as_secs_f32(), cfg.gpu);
+        println!("voice    none speaks this language, and there's no other here to try the rest with");
+        return Ok(());
+    };
     let mut tts = Tts::load_knowing(&env, &voice, cfg.speech_rate, cfg.gpu, voice_place_file().as_deref())?;
     println!("voice    loaded in {:.2}s", t.elapsed().as_secs_f32());
 

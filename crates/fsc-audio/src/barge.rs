@@ -372,11 +372,21 @@ pub(crate) fn only_stop(text: &str, language: &str) -> bool {
     !left && stopped.trim() != fsc_core::lang::lower(text.trim())
 }
 
-/// Most of `heard` is words from `spoken`: our own voice coming back.
+/// Most of `heard` is words from `spoken`: our own voice coming back. Written
+/// without spaces (Japanese, Chinese), it's pairs of letters instead: single
+/// ones are in any sentence.
 pub(crate) fn sounds_like_ours(heard: &str, spoken: &[&str]) -> bool {
-    let heard = words_of(heard);
-    let ours: std::collections::HashSet<String> = spoken.iter().flat_map(|s| words_of(s)).collect();
-    if heard.len() < 3 || ours.is_empty() {
+    let unspaced = heard.chars().any(fsc_core::lang::is_unspaced);
+    let parts = |s: &str| -> Vec<String> {
+        if !unspaced {
+            return words_of(s);
+        }
+        let letters: Vec<char> = fsc_core::lang::lower(s).chars().filter(|c| c.is_alphanumeric()).collect();
+        letters.windows(2).map(|p| p.iter().collect()).collect()
+    };
+    let heard = parts(heard);
+    let ours: std::collections::HashSet<String> = spoken.iter().flat_map(|s| parts(s)).collect();
+    if heard.len() < if unspaced { 5 } else { 3 } || ours.is_empty() {
         return false;
     }
     let same = heard.iter().filter(|w| ours.contains(*w)).count();

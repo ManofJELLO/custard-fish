@@ -308,7 +308,11 @@ impl VoiceConfig {
     }
 }
 
-/// The voice `spoken` uses with `piper_voice` set as given.
+/// The voice `spoken` uses with `piper_voice` set as given. For a language
+/// that isn't listed ("auto", "th") that's any voice, and in place of one from
+/// before 0.38, one that speaks what it spoke: nothing, if none does. Nor is
+/// there one for Norwegian, which was listed until then: an English voice
+/// reading it is worse than none.
 pub fn voice_for(spoken: &crate::lang::Spoken, piper_voice: &str) -> String {
     use crate::voices;
     let (chosen, code) = (piper_voice.trim(), spoken.code);
@@ -316,6 +320,13 @@ pub fn voice_for(spoken: &crate::lang::Spoken, piper_voice: &str) -> String {
     if voices::find(chosen).is_some_and(|v| !listed || v.lang == code) {
         return chosen.to_string();
     }
+    let old = chosen.split(['_', '-']).next().unwrap_or("");
+    let code = match spoken.whisper.as_str() {
+        _ if listed => code,
+        "no" => "no",
+        _ if chosen.contains('_') => old,
+        _ => code,
+    };
     let voice = voices::in_language(chosen, code).or_else(|| voices::in_place_of(chosen, code)).or_else(|| voices::usual(code));
     voice.unwrap_or_default().to_string()
 }
