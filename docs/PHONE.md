@@ -102,6 +102,15 @@ The app reads the code with the camera (`ScanPage.kt`: CameraX and ZXing, on the
 deliberately doesn't open `custardfish:` links: any web page or app could send one, and
 connect the phone to somebody else's computer.
 
+## The relay
+
+Where no direct way can be found (some mobile and company networks), the connection goes through a
+relay: a server that both ends call. It sees their addresses and how much they send, but can't read
+it. iroh's public ones are used, which are meant for trying things out and come without a promise.
+`[phone] relay` names another, run with iroh's `iroh-relay`. fscd then uses only that one (from its
+next start), and so does a phone paired from then on: the code has its address. Phones that were
+paired before find the computer there, too, as iroh looks up where it is now.
+
 ## A headset
 
 Answers go to a Bluetooth headset by themselves. Its microphone is used when the conversation
@@ -131,7 +140,10 @@ phone's own hears, so no word is lost.
   the question isn't asked. What is always allowed still is, such as reading and web searches,
   and the agents' own folder can be written to. An agent of one's own (`[acp]`) is put in the
   mode it starts in, which may not ask: its owner has to know.
-
+- With **Talk while locked** off (`Talk.whileLocked`; on unless they change it), a locked phone shows
+  nothing of the conversation and asks nothing. The held power button then brings up Android's
+  unlocking first, and listens after it. An answer that was asked for before goes on being said,
+  and can be paused and stopped.
 - Other apps can't draw over this one (`setHideOverlayWindows`), so none can hide what "Allow once"
   is about. The phone's key is left out of backups and of what's copied to a new phone.
 

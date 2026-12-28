@@ -99,5 +99,5 @@ jobs:
           cargo test --release --locked -p fsc-audio -- --ignored fetch_voice_test_models
           cargo test --release --locked -p fsc-audio -- --ignored --test-threads 1 --nocapture \
             short_words_over_speech commands_over_speech the_phrase_is_heard_without_the_prompt \
-            a_short_pause_hears_the_phrase_as_well only_my_voice_wakes_it turn_ends_when_they_sound_done \
+            a_short_pause_hears_the_phrase_as_well only_my_voice turn_ends_when_they_sound_done \
             wake_detector_end_to_end a_question_is_transcribed_once

@@ -3371,6 +3371,7 @@ impl Controller {
             self.st.conversation = true;
             self.audio.set_conversation(true);
         }
+        self.audio.woken();
         // "Custard fish, yes" to a permission question.
         if let (Some(id), Some(c)) = (self.st.asks.first().map(|a| a.ask.id.clone()), &command)
             && permission::parse_answer(c, self.st.spoken.language()).is_some()
@@ -3394,7 +3395,10 @@ impl Controller {
                     self.ask_or_queue(c, true, along);
                 }
             },
-            None => self.listen_inner(false, false),
+            None => {
+                self.listen_inner(false, false);
+                self.audio.woken();
+            }
         }
     }
 

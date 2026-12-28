@@ -734,8 +734,9 @@ where you usually talk to it. Any words in any language will do. From then on:
 - Only your voice wakes it. When someone else says the phrase, the popup stays shut.
 - In a conversation, it only takes follow-ups in your voice, and says **IGNORING ANOTHER
   VOICE** when it skips one.
-- The talk key works for anyone. Answers under a second long, like "yes", are always
-  taken: they're too short to tell.
+- The talk key works for anyone, and whoever starts a conversation with it can carry it
+  on: if that wasn't your voice, anyone's counts until the conversation ends.
+- Answers under a second long, like "yes", are always taken: they're too short to tell.
 
 It works best with one voice at a time: with a TV as loud as you, it may not know it's
 you. The log says how like yours each voice was, from 0 to 1. Yours is usually above 0.5,
@@ -926,6 +927,7 @@ Some settings in the file you might want to change:
 | `[agent] session_idle_minutes` | Minutes without a message before a new conversation starts. |
 | `[context] window` | Send the window you were in (app and title) and the text you'd selected with each question. Off by default. |
 | `[context] screen_tool` | The agent's request to look at your screen: `"ask"` (default) asks each time, `"always"` doesn't, `"off"` takes the tool away. |
+| `[phone] relay` | The address of an [iroh relay](https://docs.iroh.computer/iroh-services/relays/self-hosted) of your own, for when the phone app can't reach this computer directly. `""` (default) uses iroh's public ones. No relay can read what it passes on. |
 
 The settings file lists them all, with explanations (on Linux it's also at
 `/usr/share/custard-fish/config.example.toml`).

@@ -585,7 +585,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             let wanted = Wanted::default();
             let stop = wanted.stop();
             let (audio, pre) = (o.audio.clone(), o.pre);
-            let known = self.known.clone().filter(|_| self.cfg.only_my_voice != OnlyMyVoice::Off);
+            let known = self.known.clone().filter(|_| self.cfg.only_my_voice != OnlyMyVoice::Off && !self.caller.guest());
             // Leaning it toward commands and nods hears a lone word better,
             // but makes noise a "yeah": not while that would answer a question.
             let how = if self.asking { Listen::Said } else { Listen::Over };

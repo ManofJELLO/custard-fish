@@ -11,8 +11,8 @@
 //! and the phone fetches the rest over the next.
 
 use anyhow::{Context, Result};
-use iroh::endpoint::{Connection, Incoming, presets};
-use iroh::{Endpoint, EndpointId, SecretKey};
+use iroh::endpoint::{Connection, Incoming};
+use iroh::{EndpointId, RelayUrl, SecretKey};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -155,6 +155,8 @@ struct Inner {
     name: String,
     today: fn() -> String,
     host: Arc<dyn Host>,
+    /// In place of iroh's own ones.
+    relay: Option<RelayUrl>,
     key: SecretKey,
     phones: Mutex<Vec<Phone>>,
     pairing: Mutex<Option<Pairing>>,
@@ -174,20 +176,22 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Computer {
     /// Inside a tokio runtime. `file` keeps the key and the phones; `name`:
-    /// this computer's, as phones show it. `today`: the date.
-    pub fn start(file: PathBuf, name: String, today: fn() -> String, host: Arc<dyn Host>) -> Result<Self> {
-        let computer = Self::new(file, name, today, host)?;
+    /// this computer's, as phones show it. `today`: the date. `relay`: the one
+    /// to use, if not iroh's.
+    pub fn start(file: PathBuf, name: String, today: fn() -> String, relay: Option<RelayUrl>, host: Arc<dyn Host>) -> Result<Self> {
+        let computer = Self::new(file, name, today, relay, host)?;
         tokio::spawn(listen(computer.0.clone()));
         Ok(computer)
     }
 
-    fn new(file: PathBuf, name: String, today: fn() -> String, host: Arc<dyn Host>) -> Result<Self> {
+    fn new(file: PathBuf, name: String, today: fn() -> String, relay: Option<RelayUrl>, host: Arc<dyn Host>) -> Result<Self> {
         let (key, phones) = load(&file)?;
         Ok(Self(Arc::new(Inner {
             file,
             name,
             today,
             host,
+            relay,
             key,
             phones: Mutex::new(phones),
             pairing: Mutex::new(None),
@@ -206,7 +210,7 @@ impl Computer {
     pub fn pair(&self) -> Result<Code> {
         // The key has to last as long as the pairing.
         self.0.save()?;
-        let code = Code::new(self.0.key.public())?;
+        let code = Code::new(self.0.key.public(), self.0.relay.clone())?;
         *lock(&self.0.pairing) = Some(Pairing { code: code.clone(), until: Instant::now() + CODE_LASTS });
         self.0.changed();
         Ok(code)
@@ -451,7 +455,7 @@ async fn listen(inner: Arc<Inner>) {
             }
             continue;
         }
-        let bound = Endpoint::builder(presets::N0).secret_key(inner.key.clone()).alpns(vec![crate::ALPN.to_vec()]).bind().await;
+        let bound = crate::endpoint(inner.relay.as_ref()).secret_key(inner.key.clone()).alpns(vec![crate::ALPN.to_vec()]).bind().await;
         let endpoint = match bound {
             Ok(e) => e,
             Err(e) => {
@@ -460,7 +464,8 @@ async fn listen(inner: Arc<Inner>) {
                 continue;
             }
         };
-        eprintln!("fsc: phones can connect");
+        let by = inner.relay.as_ref().map(|r| format!(" (relay: {r})")).unwrap_or_default();
+        eprintln!("fsc: phones can connect{by}");
         while wanted(&inner) {
             let until = inner.pairing_until();
             tokio::select! {
@@ -828,7 +833,7 @@ mod tests {
     }
 
     fn again(file: &Path, fscd: &Arc<Fscd>) -> Computer {
-        Computer::new(file.into(), "desk".into(), || "2026-12-27".into(), fscd.clone()).unwrap()
+        Computer::new(file.into(), "desk".into(), || "2026-12-27".into(), None, fscd.clone()).unwrap()
     }
 
     struct Line {
@@ -1111,7 +1116,7 @@ mod tests {
     #[tokio::test]
     async fn over_a_real_connection() {
         let r = Rig::new("real");
-        let local = |key: SecretKey| Endpoint::builder(presets::Minimal).secret_key(key).alpns(vec![crate::ALPN.to_vec()]).bind();
+        let local = |key: SecretKey| iroh::Endpoint::builder(iroh::endpoint::presets::Minimal).secret_key(key).alpns(vec![crate::ALPN.to_vec()]).bind();
         let (here, there) = (local(r.computer.0.key.clone()).await.unwrap(), local(SecretKey::generate()).await.unwrap());
         let inner = r.computer.0.clone();
         let accepting = here.clone();

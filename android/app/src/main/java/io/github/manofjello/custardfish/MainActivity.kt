@@ -2,8 +2,10 @@ package io.github.manofjello.custardfish
 
 import android.Manifest
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.os.Bundle
@@ -43,6 +45,14 @@ class MainActivity : ComponentActivity() {
     /** The phone can blur what's behind a window. (Not while it saves its battery.) */
     private var blurs by mutableStateOf(false)
     private val blurring = Consumer<Boolean> { blurs = it }
+    /** Unlocked while this is in front of the lock screen. */
+    private val unlocked = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = lookAtLock()
+    }
+
+    private fun lookAtLock() {
+        locked = talk.locked() && !Trial.unlocked
+    }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -79,7 +89,7 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize().background(if (ground.alpha < 1 && !blurs) ground.copy(alpha = 0.93f) else ground)) {
                     // Whoever holds a locked phone can only talk.
                     when (if (locked) Page.Talk else page) {
-                        Page.Talk -> TalkPage(talk, locked, ::button, ::allow, scan = { page = Page.Scan }) { page = Page.Settings }
+                        Page.Talk -> TalkPage(talk, locked, ::button, ::unlock, ::allow, scan = { page = Page.Scan }) { page = Page.Settings }
                         Page.Settings -> {
                             BackHandler { page = Page.Talk }
                             SettingsPage(talk, looks, scan = { page = Page.Scan }) { page = Page.Talk }
@@ -130,22 +140,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        locked = talk.locked() && !Trial.unlocked
+        lookAtLock()
         talk.connect()
         if (talk.called != null) {
             page = Page.Talk
-            if (talk.paired) listen() else talk.called = null
+            when {
+                !talk.paired -> talk.called = null
+                locked && !talk.whileLocked -> unlock()
+                else -> listen()
+            }
         }
     }
 
     override fun onStart() {
         super.onStart()
         talk.windows += 1
+        registerReceiver(unlocked, IntentFilter(Intent.ACTION_USER_PRESENT))
         talk.look()
     }
 
     override fun onStop() {
         super.onStop()
+        unregisterReceiver(unlocked)
         // The held power button opens another window than the icon does, and
         // that one is listening by the time this one goes.
         talk.windows -= 1
@@ -163,15 +179,24 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Whoever holds a locked phone may ask, but not allow. */
-    private fun allow(ask: Ask) {
+    private fun allow(ask: Ask) = unlocking { talk.answer(ask, true) }
+
+    /** To talk, where that needs it. (But what's still being answered, or was begun, isn't dropped for it.) */
+    private fun unlock() {
+        val asked = talk.called != null
+        talk.called = null
+        unlocking { if (asked || talk.state == Talk.State.Idle) listen() }
+    }
+
+    private fun unlocking(then: () -> Unit) {
         getSystemService(KeyguardManager::class.java).requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-            override fun onDismissSucceeded() {
-                locked = talk.locked()
-                if (!locked) talk.answer(ask, true)
-            }
+            override fun onDismissSucceeded() = go()
             // (Not locked.)
-            override fun onDismissError() {
-                if (!talk.locked()) talk.answer(ask, true)
+            override fun onDismissError() = go()
+
+            private fun go() {
+                locked = talk.locked()
+                if (!locked) then()
             }
         })
     }

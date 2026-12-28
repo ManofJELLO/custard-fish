@@ -7,7 +7,7 @@
 //! connects anew and asks for the rest.
 
 use anyhow::{Context, Result, bail};
-use iroh::endpoint::{Connection, presets};
+use iroh::endpoint::Connection;
 use iroh::{Endpoint, SecretKey};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -251,9 +251,9 @@ impl link::Dial for Dial {
         let code: Code = code.parse()?;
         let endpoint = self
             .endpoint
-            .get_or_try_init(|| async { anyhow::Ok(Endpoint::builder(presets::N0).secret_key(key(&self.dir)?).bind().await?) })
+            .get_or_try_init(|| async { anyhow::Ok(crate::endpoint(code.relay.as_ref()).secret_key(key(&self.dir)?).bind().await?) })
             .await?;
-        let connection = endpoint.connect(code.computer, crate::ALPN).await?;
+        let connection = endpoint.connect(code.address(), crate::ALPN).await?;
         let (mut to, from) = connection.open_bi().await?;
         let mut from = BufReader::new(from);
         let language = self.language.lock().unwrap_or_else(|e| e.into_inner()).clone();

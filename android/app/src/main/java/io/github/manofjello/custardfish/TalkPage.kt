@@ -61,9 +61,11 @@ import androidx.compose.ui.unit.sp
 /** The conversation, as the computer's popup has it, and three buttons that are always in the same places. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Unit, scan: () -> Unit, settings: () -> Unit) {
+fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, unlock: () -> Unit, allow: (Ask) -> Unit, scan: () -> Unit, settings: () -> Unit) {
     val look = LocalLook.current
     val gap = look.gap.dp
+    // Until it's unlocked there's nothing to read and nothing to ask.
+    val shut = locked && !talk.whileLocked
     var typed by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     // The keyboard needs the room; it's there because they tapped the field.
@@ -78,7 +80,7 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
         Row(Modifier.fillMaxWidth().height(40.dp), Arrangement.spacedBy(gap), Alignment.CenterVertically) {
             val live = talk.hears || talk.asks.isNotEmpty()
-            Dots(talk.says, if (live) look.accentText else look.text, 9)
+            Dots(if (shut && talk.paired) tr("LOCKED") else talk.says, if (live) look.accentText else look.text, 9)
             Spacer(Modifier.weight(1f))
             New(!locked && talk.turns.isNotEmpty(), talk::beginNew)
             Push(tr("Settings"), Modifier.width(48.dp).height(40.dp), on = !locked, icon = Icon.SETTINGS, act = settings)
@@ -87,7 +89,7 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
         // One place for both, two lines high: what's wrong counts for more than which computer it is.
         val wrong = talk.problem.isNotEmpty()
         val polite = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
-        Words(talk.hint.ifEmpty { where(talk) }, polite, 12.sp, if (wrong) look.accentText else look.dim, most = 2, least = 2)
+        Words(if (shut) where(talk) else talk.hint.ifEmpty { where(talk) }, polite, 12.sp, if (wrong && !shut) look.accentText else look.dim, most = 2, least = 2)
         Spacer(Modifier.height(8.dp))
         if (!talk.paired) return@Column Unpaired(scan)
         if (!typing) {
@@ -98,6 +100,7 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
             Spacer(Modifier.height(gap))
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (shut) return@Box
             // Whoever holds a locked phone sees only what was asked on it last.
             val turns = if (locked) listOfNotNull(talk.latest) else talk.turns
             val ask = talk.asks.firstOrNull()
@@ -107,7 +110,8 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(gap), Alignment.CenterVertically) {
-            Field(if (talk.hears || talk.state == Talk.State.Held && talk.soFar.isNotEmpty()) talk.soFar else null, typed, Modifier.weight(1f), { typed = it }, send)
+            if (shut) Spacer(Modifier.height(56.dp))
+            else Field(if (talk.hears || talk.state == Talk.State.Held && talk.soFar.isNotEmpty()) talk.soFar else null, typed, Modifier.weight(1f), { typed = it }, send)
             if (typing) Push(tr("Send"), Modifier.size(56.dp), Kind.Main, typed.isNotBlank(), icon = Icon.SEND, act = send)
         }
         if (typing) return@Column
@@ -121,19 +125,19 @@ fun TalkPage(talk: Talk, locked: Boolean, press: () -> Unit, allow: (Ask) -> Uni
             Push(
                 if (held) tr("Continue") else tr("Pause"),
                 small,
-                on = on,
+                on = on && !(shut && talk.state == Talk.State.Held),
                 touches = touches(talk) { talk.state == Talk.State.Held },
                 icon = if (held) Icon.GO_ON else Icon.PAUSE,
                 act = talk::pause,
             )
             Push(
-                if (sends) tr("Send") else tr("Tap to talk"),
+                if (shut) tr("Unlock to talk") else if (sends) tr("Send") else tr("Tap to talk"),
                 Modifier.weight(1f).fillMaxHeight(),
-                if (sends) Kind.Main else Kind.Talk,
-                talk.state != Talk.State.Thinking,
+                if (sends && !shut) Kind.Main else Kind.Talk,
+                shut || talk.state != Talk.State.Thinking,
                 16.sp,
                 touches(talk) { talk.state != Talk.State.Held || talk.soFar.isEmpty() },
-                act = press,
+                act = if (shut) unlock else press,
             )
             Push(tr("Stop"), small, on = on, icon = Icon.STOP, act = talk::stop)
         }

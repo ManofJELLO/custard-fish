@@ -170,6 +170,18 @@ class Talk(private val app: Context) {
         settings.edit().putBoolean("says typed", on).apply()
     }
 
+    /** Whoever holds a locked phone may ask something. */
+    var whileLocked by mutableStateOf(settings.getBoolean("while locked", true))
+        private set
+
+    fun talkWhileLocked(on: Boolean) {
+        whileLocked = on
+        settings.edit().putBoolean("while locked", on).apply()
+    }
+
+    /** Nothing can be asked until it's unlocked. */
+    private fun shut() = !whileLocked && locked()
+
     val headset = Headset(app)
     private val ours = Hearing(app, headset, bars, { sendsItself }, { keepsGoing }, ::heard)
     private val theirs = Afar(app, headset, bars, { phone }, { Texts.tag }, { sendsItself }, { keepsGoing }, ::why, ::heard)
@@ -284,6 +296,7 @@ class Talk(private val app: Context) {
 
     /** A finger is on a button that listens: hear from now, not from when it's lifted. */
     fun press() {
+        if (shut()) return
         when (state) {
             // (A voice's sample, more of which may still be on its way.)
             State.Idle -> stop()
@@ -303,6 +316,7 @@ class Talk(private val app: Context) {
 
     /** The big button: talk, or send what's been said. */
     fun big() {
+        if (shut()) return
         val now = SystemClock.elapsedRealtime()
         when (state) {
             // Tapped twice, it isn't to send nothing.
@@ -328,7 +342,7 @@ class Talk(private val app: Context) {
                 state = State.Held
                 hearing.finish()
             }
-            State.Held -> goOn()
+            State.Held -> if (!shut()) goOn()
             State.Thinking, State.Speaking -> {
                 hushed = !hushed
                 playing.pause(hushed)
@@ -352,6 +366,7 @@ class Talk(private val app: Context) {
 
     /** Listen for a question, dropping whatever goes on. */
     fun listen() {
+        if (shut()) return
         stop()
         connect()
         problem = ""
@@ -379,7 +394,7 @@ class Talk(private val app: Context) {
     private fun next() {
         if (state != State.Speaking) return
         // Out of sight, it doesn't listen.
-        if (hushed || windows == 0) hold() else listen()
+        if (hushed || windows == 0 || shut()) hold() else listen()
     }
 
     /** The conversation waits for them, with nothing said yet. */
@@ -412,7 +427,7 @@ class Talk(private val app: Context) {
 
     /** They typed it: the answer is to be read. */
     fun type(text: String) {
-        if (text.isBlank()) return
+        if (text.isBlank() || shut()) return
         stop()
         problem = ""
         began = SystemClock.elapsedRealtime()

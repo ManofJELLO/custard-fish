@@ -113,6 +113,9 @@ local = false                 # with memory_path set they're kept in that folder
 window = false                # send the window you were in (app and title) and any text you'd selected with each question
 screen_tool = "ask"           # the agent's tool to look at your screen: "ask" each time, "always", or "off"
 
+[phone]
+relay = ""                    # away from home: a relay of your own ("https://relay.example.com"); "" uses iroh's public ones. None can read what it passes on
+
 [keys]                        # on Linux, run `fsc setup-keys` after changing these
 type = "alt+a"                # open the popup to type ("alt" is Option on a Mac; "" for none)
 talk = "alt+shift+a"          # hold to talk, or tap and just talk

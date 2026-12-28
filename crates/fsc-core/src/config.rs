@@ -19,6 +19,7 @@ pub struct Config {
     pub keys: KeysConfig,
     pub history: HistoryConfig,
     pub context: ContextConfig,
+    pub phone: PhoneConfig,
     pub updates: UpdatesConfig,
 }
 
@@ -86,6 +87,15 @@ impl Default for HistoryConfig {
     fn default() -> Self {
         Self { save: false, keep: 25, local: false }
     }
+}
+
+/// The phone app (`fsc_phone`).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct PhoneConfig {
+    /// The address of a relay of one's own, for when a phone can't be
+    /// reached directly. Empty: iroh's public ones.
+    pub relay: String,
 }
 
 /// The global keys. On macOS and Windows fscd binds them itself; on Linux
@@ -205,7 +215,8 @@ pub struct VoiceConfig {
     /// TV, someone across the room). Lower ignores more; 0 ignores nobody.
     pub ignore_quieter_by: f32,
     /// Once the user's voice is learned, whose voice wakes FSC and goes on
-    /// with a conversation. The talk key works for anyone.
+    /// with a conversation. The talk key works for anyone, who can then go on
+    /// with the conversation too.
     pub only_my_voice: OnlyMyVoice,
     /// Take FSC's own voice out of what the mic hears, so the wake phrase is
     /// heard over a reply on speakers.

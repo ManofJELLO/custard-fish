@@ -267,12 +267,13 @@ pub struct Phones {
 
 impl Phones {
     /// Inside a tokio runtime.
-    pub fn start(speech: Speech, audio: AudioHandle, events: async_channel::Sender<AppEvent>) -> Result<Arc<Self>> {
+    pub fn start(relay: &str, speech: Speech, audio: AudioHandle, events: async_channel::Sender<AppEvent>) -> Result<Arc<Self>> {
         let file = fsc_core::paths::phones().context("no folder to keep the phones in")?;
+        let relay = (!relay.is_empty()).then(|| fsc_phone::relay(relay)).transpose().context("[phone] relay")?;
         let speech = Arc::new(Mutex::new(speech));
         let today = || crate::log::now("%Y-%m-%d");
         let host = Arc::new(Fscd { events, speech: speech.clone(), audio, computer: OnceLock::new(), hearing: Mutex::default() });
-        let computer = Computer::start(file, fsc_core::system::computer_name(), today, host.clone())?;
+        let computer = Computer::start(file, fsc_core::system::computer_name(), today, relay, host.clone())?;
         let _ = host.computer.set(computer.clone());
         let (say, todo) = mpsc::channel();
         let (to, how) = (computer.clone(), speech.clone());

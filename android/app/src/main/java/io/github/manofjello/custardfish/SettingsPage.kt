@@ -72,6 +72,7 @@ fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, back: () -> Unit) {
             Card(tr("Talking")) {
                 Choice(tr("Send when I go quiet"), tr("Off: only when you tap Send."), talk.sendsItself, talk::sendItself)
                 Choice(tr("Keep listening"), tr("After each answer it listens again, until you pause."), talk.keepsGoing, talk::keepGoing)
+                Choice(tr("Talk while locked"), tr("Anyone who has this phone can ask then. Off: unlock it first."), talk.whileLocked, talk::talkWhileLocked)
                 Choice(tr("Read out typed questions' answers"), "", talk.saysTyped, talk::sayTyped)
                 Choice(
                     tr("Let my computer hear me"),

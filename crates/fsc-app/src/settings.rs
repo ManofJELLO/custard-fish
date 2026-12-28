@@ -394,6 +394,7 @@ pub fn needs_restart(running: &Config, file: &Config) -> bool {
         || running.memory() != file.memory()
         // Turned off, it's refused at once; its tool comes back at a start.
         || (running.context.screen_tool == ScreenTool::Off && file.context.screen_tool != ScreenTool::Off)
+        || running.phone != file.phone
         || (cfg!(windows) && running.updates.check != file.updates.check)
         // On Linux the desktop holds them.
         || (!cfg!(target_os = "linux") && running.keys != file.keys)
@@ -594,6 +595,7 @@ mod tests {
         };
         assert!(!due(|_| {}));
         assert!(due(|c| c.ui.theme = ThemePref::Light));
+        assert!(due(|c| c.phone.relay = "https://relay.example.com".into()));
         assert!(due(|c| c.agent.memory = Some(false)));
         assert!(!due(|c| c.agent.memory = Some(true))); // as it is by default
         assert!(!due(|c| c.voice.conversation = false));

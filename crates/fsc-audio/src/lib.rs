@@ -185,6 +185,8 @@ enum Cmd {
     /// While on, the mic stays open between utterances (headset stays in
     /// its two-way profile), like a phone call.
     Conversation(bool),
+    /// It was the wake phrase that began it, or what's listened for now.
+    Woken,
     /// End the utterance now (push-to-talk released) and transcribe it.
     Finish,
     /// Abandon the utterance.
@@ -281,6 +283,11 @@ impl AudioHandle {
     /// `Transcript`. `finish` ends it.
     pub fn dictate(&self) {
         let _ = self.tx.send(Cmd::Listen { follow_up: false, dictate: true, working: false });
+    }
+    /// The wake phrase was heard and taken: after `set_conversation`, and
+    /// after `listen` if there was nothing but the phrase.
+    pub fn woken(&self) {
+        let _ = self.tx.send(Cmd::Woken);
     }
     pub fn set_conversation(&self, on: bool) {
         let _ = self.tx.send(Cmd::Conversation(on));
@@ -527,6 +534,8 @@ struct Engine<F> {
     live: LiveModel,
     /// The user's voice, once learned.
     known: Option<Arc<speaker::Known>>,
+    /// Whether this conversation is theirs, or someone else's.
+    caller: Caller,
     learning: Option<Learning>,
     speaking: Option<Speaking>,
     /// For the UI: `AudioHandle::saying`.
@@ -637,6 +646,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             unsaid: Vec::new(),
             starting: false,
             known: None,
+            caller: Caller::default(),
             learning: None,
             speaking: None,
             saying: Saying::default(),
@@ -992,6 +1002,10 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                 _ => say(HeardAfar::Failed(Unheard::NotReady)),
             },
             Cmd::Conversation(on) => {
+                if on != self.conversation {
+                    // (On too: a question can still come in after hanging up.)
+                    self.caller = Caller::default();
+                }
                 self.conversation = on;
                 if on {
                     // Warm, continuously running output for the whole call.
@@ -1009,6 +1023,15 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                         self.park_mic(h.mic);
                     }
                     self.idle_player();
+                }
+            }
+            Cmd::Woken => {
+                if !self.conversation {
+                    self.caller = Caller::default();
+                }
+                self.caller.woke();
+                if let Some(l) = self.listening.as_mut() {
+                    l.pressed = false;
                 }
             }
             Cmd::Listen { follow_up, dictate, working } => {
@@ -1041,7 +1064,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                     // The talk key, while it waits for a follow-up: whoever
                     // pressed it is who to listen to, however quiet.
                     l.gate.open();
-                    l.anyone = true;
+                    (l.anyone, l.pressed) = (true, true);
                     // Not for long, though: a reply waits for it.
                     (l.working, l.follow_up) = (false, false);
                     l.live = l.live.map(|_| Instant::now());
@@ -1250,7 +1273,8 @@ impl<F: Fn(AudioEvent)> Engine<F> {
     }
 
     fn step_listen(&mut self) {
-        let known = self.known.clone().filter(|_| self.cfg.only_my_voice != OnlyMyVoice::Off);
+        let guest = self.caller.guest();
+        let known = self.known.clone().filter(|_| self.cfg.only_my_voice != OnlyMyVoice::Off && !guest);
         let Some(l) = self.listening.as_mut() else { return };
         let fresh = l.mic.drain();
         // Asked even before it's live: a stream to rebuild is rebuilt then too.
@@ -1447,7 +1471,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
 
     fn hear_out(&mut self, l: Listening) {
         let ours = l.speech_start.and_then(|s| l.over_ours(s)).map(|(ours, until)| (ours.to_string(), until));
-        let Listening { mic, mut pcm, speech_start, last_speech, follow_up, gate, ahead, dictate, working, unsure, .. } = l;
+        let Listening { mic, mut pcm, speech_start, last_speech, follow_up, pressed, gate, ahead, dictate, working, unsure, .. } = l;
         pcm.extend(mic.drain());
         if dictate {
             // Nothing to answer: the mic goes back to the wake phrase.
@@ -1490,6 +1514,18 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                 );
                 if let Some(w) = waited {
                     eprintln!("fsc: begun in the pause, so that held it up for {:.2}s", w.as_secs_f32());
+                }
+                // Asked with the talk key: by the user? Found out while the
+                // agent answers, so nothing waits for it. If that was too
+                // short to tell, what's said next may.
+                if !dictate && !text.trim().is_empty() && (pressed || self.caller.unsure()) && let Some(known) = self.known.clone() {
+                    if !self.conversation {
+                        self.caller = Caller::default();
+                    }
+                    let theirs = pcm[ours.as_ref().map_or(a, |(_, until)| (*until).clamp(a, b))..b].to_vec();
+                    if let Ok(like) = Later::spawn("fsc-caller", move || known.like(&theirs)) {
+                        self.caller.asks(like);
+                    }
                 }
                 // (Over our speech, that's how loud we are as well.)
                 if !text.trim().is_empty() && !dictate && ours.is_none() {
@@ -1591,6 +1627,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             gate: Gate::new(self.cfg.ignore_quieter_by, if follow_up { self.user } else { near::Voice::default() }),
             working: false,
             anyone: !follow_up,
+            pressed: !follow_up && !dictate,
             going_on: 0,
             pause: 0,
             told_quiet: false,
@@ -1757,7 +1794,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         let (Some(vad), Some(stt)) = (self.vad.as_mut(), self.stt.as_ref()) else { return None };
         // No margin over our own speech: what's left of it may be in there.
         let margin = if ours { 0.0 } else { self.cfg.ignore_quieter_by };
-        let known = self.known.clone().filter(|_| self.cfg.only_my_voice == OnlyMyVoice::All);
+        let known = self.known.clone().filter(|_| self.cfg.only_my_voice == OnlyMyVoice::All && !(self.conversation && self.caller.guest()));
         if det.turn.is_none() {
             det.turn = self.turn.clone();
         }
