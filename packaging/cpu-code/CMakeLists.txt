@@ -18,6 +18,9 @@ set(GGML_CPU_ALL_VARIANTS ON CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 # As whisper-rs-sys builds it.
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+# Its quick matrix products, which are off unless asked for: whisper's small
+# model takes a quarter less time with them, and hears the same.
+set(GGML_LLAMAFILE ON CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
