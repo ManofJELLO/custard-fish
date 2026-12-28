@@ -7,7 +7,8 @@
 //!
 //! The first model says how long the text takes to say, the second turns it
 //! into what the third goes by. That one starts from noise and makes it more
-//! like speech with each step, and the last turns the result into sound.
+//! like speech with each step (`shortcut.rs`), and the last turns the result
+//! into sound.
 
 use crate::shortcut::Shortcut;
 use anyhow::{Context, Result};
@@ -23,13 +24,8 @@ pub const SAMPLE_RATE: u32 = 44_100;
 /// many numbers.
 const COLUMN: usize = 3072;
 const CHANNELS: usize = 144;
-/// Steps from noise to speech: as its makers have it, and for when there's no
-/// time for that. No fewer: whisper heard 1.5% of the letters wrong with 8,
-/// 1.6% with 5 and 38% with 3 (`supertonic_round_trip`, 2026-12-26).
-const STEPS: usize = 8;
 /// More than any part of a text takes, even said slowly.
 const LONGEST_SECS: f32 = 120.0;
-const FEWER_STEPS: usize = 5;
 /// How much faster than it was taught to its makers have it talk.
 const USUAL_SPEED: f32 = 1.05;
 /// It's quieter than FSC used to speak by about this.
@@ -96,14 +92,21 @@ struct Big {
 /// Loads a model, for the CPU or the graphics, with what it was taught.
 pub type Loader = Box<dyn Fn(&Path, On, Option<&Shortcut>) -> Result<Session> + Send>;
 
-/// What the model that takes the steps was taught, for it to take fewer.
-fn taught() -> Result<Option<Shortcut<'static>>> {
-    // A test may have it go the makers' way ("none"), or try another file.
+/// What the model that takes the steps was taught, and where each begins.
+/// `None`: the makers' own 8, to compare with.
+fn taught() -> Result<(Option<Shortcut<'static>>, Vec<f32>)> {
     #[cfg(test)]
     if let Ok(file) = std::env::var("FSC_TEST_SHORTCUT") {
-        return (file != "none").then(|| Shortcut::read(std::fs::read(file).unwrap().leak())).transpose();
+        if file == "none" {
+            return Ok((None, (0..=8).map(|step| step as f32 / 8.0).collect()));
+        }
+        let shortcut = Shortcut::read(std::fs::read(file)?.leak())?;
+        let at = shortcut.at.clone();
+        return Ok((Some(shortcut), at));
     }
-    Shortcut::read(include_bytes!("../voices/shortcut.bin")).map(Some)
+    let shortcut = Shortcut::read(include_bytes!("../voices/shortcut.bin"))?;
+    let at = shortcut.at.clone();
+    Ok((Some(shortcut), at))
 }
 
 pub struct Supertonic {
@@ -114,6 +117,8 @@ pub struct Supertonic {
     pub on: On,
     session: Loader,
     shortcut: Option<Shortcut<'static>>,
+    /// Where each step from noise (0) to speech (1) begins, and the last ends.
+    steps: Vec<f32>,
     pub options: RunOptions,
     /// Its number for each letter, by the letter's own; -1 for none.
     letters: Vec<i64>,
@@ -143,7 +148,7 @@ impl Supertonic {
                 (style.style_ttl.tensor()?, style.style_dp.tensor()?)
             }
         };
-        let shortcut = taught()?;
+        let (shortcut, steps) = taught()?;
         Ok(Self {
             // Next to no work: quickest where the text is.
             duration: session(&models::supertonic_path("duration_predictor.onnx"), On::Cpu, None)?,
@@ -152,19 +157,13 @@ impl Supertonic {
             on,
             session,
             shortcut,
+            steps,
             options,
             letters: serde_json::from_str(&read("unicode_indexer.json")?)?,
             manner,
             timing,
             lang,
         })
-    }
-
-    /// The work of all the steps, for each bit of the work of the fewer: the
-    /// rest of it takes about as long as one step. With what it was taught
-    /// it always takes the same few.
-    pub fn all_steps_take(&self) -> f32 {
-        if self.shortcut.is_some() { 1.0 } else { (STEPS + 1) as f32 / (FEWER_STEPS + 1) as f32 }
     }
 
     /// Have the other do the work from now on.
@@ -176,15 +175,14 @@ impl Supertonic {
         Ok(())
     }
 
-    /// `text` as mono f32 at `SAMPLE_RATE`, `rate` times as fast as usual, in
-    /// fewer steps if there's a `hurry`. Nothing when there's nothing to say
-    /// in it.
-    pub fn say(&mut self, text: &str, rate: f32, hurry: bool) -> Result<Vec<f32>> {
+    /// `text` as mono f32 at `SAMPLE_RATE`, `rate` times as fast as usual.
+    /// Nothing when there's nothing to say in it.
+    pub fn say(&mut self, text: &str, rate: f32) -> Result<Vec<f32>> {
         let text = readable(text, self.lang);
-        self.say_readable(&text, rate, if hurry { FEWER_STEPS } else { STEPS })
+        self.say_readable(&text, rate)
     }
 
-    fn say_readable(&mut self, text: &str, rate: f32, steps: usize) -> Result<Vec<f32>> {
+    fn say_readable(&mut self, text: &str, rate: f32) -> Result<Vec<f32>> {
         if !text.chars().any(char::is_alphanumeric) {
             return Ok(Vec::new());
         }
@@ -201,8 +199,8 @@ impl Supertonic {
         // a very long number: in halves, then.
         if secs > LONGEST_SECS && text.chars().count() > 1 {
             let (first, second) = halves(text);
-            let mut pcm = self.say_readable(first, rate, steps)?;
-            pcm.extend(self.say_readable(second, rate, steps)?);
+            let mut pcm = self.say_readable(first, rate)?;
+            pcm.extend(self.say_readable(second, rate)?);
             return Ok(pcm);
         }
         if !(secs > 0.0 && secs <= LONGEST_SECS) {
@@ -216,7 +214,7 @@ impl Supertonic {
             let (shape, data) = out[0].try_extract_tensor::<f32>()?;
             Tensor::from_array((shape.to_vec(), data.to_vec()))?
         };
-        let part = Part { ids_mask, words, columns, start: noise(text, CHANNELS * columns), steps };
+        let part = Part { ids_mask, words, columns, start: noise(text, CHANNELS * columns) };
         let pcm = match self.make(&part) {
             // The graphics can go at any time: a driver that restarts, a
             // laptop that wakes up, a game that takes all of its memory.
@@ -239,12 +237,8 @@ impl Supertonic {
         };
         let shape = [1usize, CHANNELS, part.columns];
         let mask = Tensor::from_array(([1usize, 1, part.columns], vec![1f32; part.columns]))?;
-        let at = match &self.shortcut {
-            Some(shortcut) => shortcut.at.clone(),
-            None => (0..=part.steps).map(|step| step as f32 / part.steps as f32).collect(),
-        };
         let mut speech = part.start.clone();
-        for (from, to) in at.iter().zip(&at[1..]) {
+        for (from, to) in self.steps.iter().zip(&self.steps[1..]) {
             // It takes a step of 1 / total, from current / total.
             let total = 1.0 / (to - from);
             let out = big.steps_on.run_with_options(
@@ -273,7 +267,6 @@ struct Part {
     /// How long the speech is to be.
     columns: usize,
     start: Vec<f32>,
-    steps: usize,
 }
 
 /// `text` in two, at a space near the middle if there's one.

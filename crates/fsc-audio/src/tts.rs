@@ -18,7 +18,6 @@ use std::time::Instant;
 pub struct Tts {
     engine: Supertonic,
     rate: f32,
-    /// In the fewest steps it can do it in (`all_steps_take` has the rest).
     pace: Pace,
     /// What it said lately that's short, for the next time: "Let me
     /// check" should start at once. The newest is last.
@@ -117,7 +116,7 @@ fn big_session(env: &ort::environment::Environment, model: &Path, on: On, shortc
         let quiet = for_cpu(env)?.with_config_entry("session.intra_op.allow_spinning", "0").map_err(|e| anyhow!("{e}"))?;
         Ok({ quiet }.commit_from_memory(&m)?)
     });
-    // Without what it was taught it would need other steps.
+    // Without what it was taught it would need the makers' steps.
     quick.or_else(|e| {
         if shortcut.is_some() {
             return Err(e);
@@ -259,13 +258,13 @@ impl Tts {
 
     /// Seconds of speech made in a second.
     pub fn speed(&self) -> f32 {
-        self.pace.speech / (self.pace.work * self.engine.all_steps_take()).max(f32::EPSILON)
+        self.pace.speech / self.pace.work.max(f32::EPSILON)
     }
 
     /// Synthesize `text`. Returns mono f32 at `supertonic::SAMPLE_RATE`.
     pub fn synth(&mut self, text: &str) -> Result<Vec<f32>> {
         let mut audio = Vec::new();
-        // As if there were no hurry, so each sentence is made whole.
+        // As if there were plenty of time, so each sentence is made whole.
         self.synth_parts(text, f32::INFINITY, |pcm| {
             audio.extend(pcm);
             true
@@ -290,16 +289,11 @@ impl Tts {
                 let mut pcm = match self.again(part) {
                     Some(pcm) => pcm,
                     None => {
-                        // 0.7, as in `cut`.
-                        let letters = part.chars().count();
-                        let whole = self.pace.work * self.engine.all_steps_take() * letters as f32;
-                        let hurry = whole > (buffered * 0.7).max(SOON);
-                        let pcm = self.engine.say(part, self.rate, hurry)?;
+                        let pcm = self.engine.say(part, self.rate)?;
                         if pcm.is_empty() {
                             continue;
                         }
-                        let work = t.elapsed().as_secs_f32() / if hurry { 1.0 } else { self.engine.all_steps_take() };
-                        self.pace = self.pace.after(letters, work, pcm.len() as f32 / rate);
+                        self.pace = self.pace.after(part.chars().count(), t.elapsed().as_secs_f32(), pcm.len() as f32 / rate);
                         self.keep(part, &pcm);
                         pcm
                     }

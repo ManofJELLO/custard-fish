@@ -263,14 +263,14 @@ the voice when the language changes. Supertone stopped working on it in Septembe
 files come from their archive; the code that runs them is FSC's own, and there's no way to
 train it further, as neither the means nor the recordings were released.
 
-Measured 2026-12-26 on a Ryzen 7 5800XT with a Radeon RX 9060 XT, a reply of 15 seconds
+Measured 2026-12-27 on a Ryzen 7 5800XT with a Radeon RX 9060 XT, a reply of 15 seconds
 (`supertonic_speed`):
 
 | | Starts after | Speech made, against the time it takes to say | Processor time |
 |---|---|---|---|
-| Graphics | 0.13 s | 28 times as fast | 0.4 s |
-| CPU, 4 threads | 0.30 s | 9 times | 5.6 s |
-| CPU, one core of it | 0.34 s | 5 times | 4.8 s |
+| Graphics | 0.09 s | 41 times as fast | 0.25 s |
+| CPU, 4 cores | 0.16 s | 24 times | 2.2 s |
+| CPU, one core of it | 0.3 s | 9 times | 3.2 s |
 
 It takes 400 to 500 MB of memory. (Alan, the Piper voice before it: 39 times as fast on the
 CPU, in 130 MB.)
@@ -285,10 +285,10 @@ CPU, in 130 MB.)
   `--features fsc-app/voice-gpu` and Dawn's library beside fscd, which all packages have but
   Nix's. `gh workflow run ci.yml -f voice=true` has it speak on GitHub's Macs and Windows.
 - **Every core:** `quick.rs` changes the models as they're loaded, or they'd use only two.
-- **Steps:** 8, or 5 when 8 wouldn't be done in time. Whisper heard 1.5% of the letters
-  wrong with 8, 1.6% with 5 and 38% with 3.
-- **Tried and dropped:** reusing the guidance (every step does its work twice, with and
-  without the voice and text) on every other step makes it hiss. 8-bit weights are 1.5
+- **Steps:** its makers go from noise to speech in 8 steps, and look twice at each (with and
+  without the voice and text, to go further the way those differ). That was nine tenths of
+  the work. FSC does it in 4 steps with one look at each: see "Fewer steps" below.
+- **Tried and dropped:** 8-bit weights are 1.5
   times as fast on the CPU but less clear on one without VNNI. A lower priority for busy
   programs did next to nothing.
 - **Ends:** it leaves about half a second of quiet on both sides of everything it says;
@@ -308,6 +308,36 @@ wakes. Whisper writes it in their alphabet, so `wake.rs` compares by sound
 (`alphabets.rs`). Before that it never woke in Russian, Ukrainian, Hindi or Korean. Now 14
 languages do 6 times in 6 with the full model, but for Turkish (3; "To start fish"), Polish
 (4) and Vietnamese (5).
+
+**Fewer steps** (`shortcut.rs`, `voices/shortcut.bin`): a copy of the model that takes the
+steps was taught to land where the makers' own does (distillation, which their paper names as
+the next thing to do). On 2 threads of the 5800XT it makes speech 15 times as fast as it's
+said instead of 5.4. Measured 2026-12-27:
+
+| | Runs of the model | From the sound after 64 steps | Letters wrong, 31 languages |
+|---|---|---|---|
+| Makers' 8 steps, 2 looks | 16 | 4.1 dB | 1.4% |
+| 4 of them | 8 | 7.3 dB | |
+| Taught, 4 steps, 1 look | 4 | 3.5 dB | 1.3% |
+
+Pitch, brightness, clearness and the quiet in pauses are the same to 0.2 dB or semitones, and
+listening blind, back to back, to six voices, they could hardly be told apart. How it was
+done, so it can be done again:
+
+- 4,160 texts out of FSC's own translations and documentation, in 31 languages, said by the ten
+  voices, mixes of them and our four, 0.8 to 1.25 times as fast as usual. No recordings, so no
+  licence but the model's.
+- The makers' model takes each from noise to speech in 32 steps, with guidance, closer
+  together at the start: `t = u - 0.4 (cos(πu/2) - 1 + u)`. Its place after each quarter is kept.
+- The copy is given one of those places and learns to reach the next in one step (2,400
+  rounds of 8 texts, Adam, 3e-4 falling), then, for half of 800 more, to go all the way from
+  the noise on its own. The makers' weights stay as they are: what's learnt is a product of two
+  narrow matrices (rank 32) for each big weight, and a change to each number of the small ones.
+- Only spacing the steps better, or learning how much each should count, wasn't enough: 5 steps
+  with two looks came to 4.8 dB. Rules that go by the steps before (Adams-Bashforth) were worse
+  than plain ones.
+
+`FSC_TEST_SHORTCUT=none` has the tests go the makers' way, and a file's name another one's.
 
 **FSC's own voices** (`voices::OWN`: a British and a New York/New Jersey woman and man, in
 `fsc-audio/voices`, English only) run on the same download. A voice is 50 rows of 256
