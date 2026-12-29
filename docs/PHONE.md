@@ -124,7 +124,7 @@ Where Android doesn't say who it was, the app just opens, and **Tap to talk** do
 
 ## Which phones, and what they may do
 
-- Nothing listens until **Connect a phone…** is chosen, and then only for as long as there's
+- Nothing listens until **Connect a phone (alpha)…** is chosen, and then only for as long as there's
   a code or a phone. The code works once, for ten minutes, and while its window is open. While
   none is out, a stranger is turned away without a word of its being read.
 - A phone is known by its key. `phones.json` has theirs and this computer's own, readable by

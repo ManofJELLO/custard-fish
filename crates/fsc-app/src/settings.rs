@@ -356,7 +356,7 @@ fn phone(p: &PhonesShown) -> Vec<Row> {
     let remove = Choice { label: tr("Remove it").into(), enabled: chosen.is_some(), to: chosen.map(|(id, ..)| Change::RemovePhone(id.clone())) };
     let connect = Choice { label: tr("Show a code").into(), enabled: true, to: Some(Change::Do(Command::ConnectPhone)) };
     vec![
-        Row::new(tr("Connect a phone…").trim_end_matches('…').trim(), Control::Buttons(vec![connect]))
+        Row::new(&tray::connect_phone(), Control::Buttons(vec![connect]))
             .note(tr("To ask from there: this computer does the thinking, and has to be on.")),
         Row::new(tr("Code"), Control::Code { picture: p.code.clone(), text })
             .note(tr("Scan it with the Custard Fish app. It works once, for ten minutes, while this window is open.")),
