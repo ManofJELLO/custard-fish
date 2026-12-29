@@ -119,6 +119,9 @@ Answers go to a Bluetooth headset by themselves. Its microphone is used when the
 was begun with its button, or always with the setting (`Headset.kt`). Until it's ready the
 phone's own hears, so no word is lost.
 
+Any app can send what the button sends, so the app only begins to listen if Android itself did.
+Where Android doesn't say who it was, the app just opens, and **Tap to talk** does the rest.
+
 ## Which phones, and what they may do
 
 - Nothing listens until **Connect a phone…** is chosen, and then only for as long as there's
@@ -126,6 +129,9 @@ phone's own hears, so no word is lost.
   none is out, a stranger is turned away without a word of its being read.
 - A phone is known by its key. `phones.json` has theirs and this computer's own, readable by
   the user only. **Settings ▸ Phone** removes one: what it had asked stops, and its line is cut.
+- What a phone asks is done once, however often it's sent: when a line breaks, it's sent again.
+  The numbers of the last ones are in `phones.json`, too, so that a restart of fscd in the
+  middle of one doesn't begin it anew; the phone is told that it was stopped.
 - It can ask, stop, have a voice say something, and answer the permission questions its own
   question led to. That's all there is in `FromPhone`: not what `fsc` can do.
 - A permission question goes to the phone that asked, and is refused after 5 minutes. The

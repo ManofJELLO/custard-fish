@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.os.Bundle
+import android.os.Process
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -110,12 +111,28 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        heed(intent)
+        // (Made anew, it's the old one.)
+        if (savedInstanceState == null) heed(intent)
     }
+
+    /**
+     * Whether Android itself sent this: its Bluetooth, for a headset's button.
+     * Any app can send the same, and it opens the microphone.
+     */
+    private fun fromAndroid(intent: Intent) = runCatching {
+        // What the sender calls itself counts for nothing. Without it, Android says who it is.
+        intent.removeExtra(Intent.EXTRA_REFERRER)
+        intent.removeExtra(Intent.EXTRA_REFERRER_NAME)
+        setIntent(intent)
+        val sender = referrer?.takeIf { it.scheme == "android-app" }?.host
+        val again = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        // (The rest of a user's id is which user it is.)
+        !again && sender != null && packageManager.getPackageUid(sender, 0) % 100_000 < Process.FIRST_APPLICATION_UID
+    }.getOrDefault(false)
 
     private fun heed(intent: Intent) {
         // The headset's button: whoever else sends this only opens the app.
-        if (intent.action == Intent.ACTION_VOICE_COMMAND && talk.headset.there() != null) {
+        if (intent.action == Intent.ACTION_VOICE_COMMAND && talk.headset.there() != null && fromAndroid(intent)) {
             talk.headset.began = true
             talk.called = SystemClock.elapsedRealtime()
             page = Page.Talk
@@ -178,7 +195,8 @@ class MainActivity : ComponentActivity() {
 
     private fun button() {
         talk.headset.began = false
-        if (allowed(this)) talk.big()
+        // ("Send" needs no microphone.)
+        if (allowed(this) || talk.state == Talk.State.Held && talk.soFar.isNotEmpty()) talk.big()
         else microphone.launch(Manifest.permission.RECORD_AUDIO)
     }
 

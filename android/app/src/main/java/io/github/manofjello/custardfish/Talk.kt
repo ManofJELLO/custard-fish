@@ -33,6 +33,12 @@ class Turn(question: String, val id: ULong?, var key: ULong? = null) {
     var answer by mutableStateOf("")
     /** It's done, and there was no answer. */
     var over by mutableStateOf(false)
+    /** Tells it from the others on the screen: `key` may come later, or anew. */
+    val place = places++
+
+    private companion object {
+        var places = 0L
+    }
 }
 
 /** The computer's agent may only go on if they allow this. */
@@ -139,6 +145,11 @@ class Talk(private val app: Context) {
     }
 
     private var early: Early? = null
+
+    /** A question that was lost on its way, or its answer on the way back, and its number: sent again, the computer doesn't do it twice. */
+    private class Lost(val text: String, val id: ULong)
+
+    private var lost: Lost? = null
 
     private val settings = app.getSharedPreferences("app", Context.MODE_PRIVATE)
     /** A question goes when they go quiet; else only by "Send". */
@@ -421,6 +432,7 @@ class Talk(private val app: Context) {
         speaking.stop()
         phone.stop()
         early = null
+        lost = null
         asking = 0UL
         turn?.let { if (it.answer.isEmpty()) it.over = true }
         turn = null
@@ -461,10 +473,14 @@ class Talk(private val app: Context) {
         val already = early?.takeIf { sameWords(it.text, text) }
         if (already == null) forget()
         early = null
+        val again = lost?.takeIf { sameWords(it.text, text) }?.id
+        lost = null
         problem = ""
         // (Or there's nothing to say it with.)
         silent = typed && !saysTyped || voiceless && lent == null
-        val id = already?.id ?: phone.ask(text, if (silent) null else lent, false, silent, !locked())
+        val id = already?.id ?: phone.ask(text, if (silent) null else lent, false, silent, !locked(), again)
+        // (The computer may have told of it since.)
+        if (again != null) turns.removeAll { it.id == again }
         turn = Turn(text, id).also(turns::add)
         latest = turn
         soFar = ""
@@ -485,7 +501,7 @@ class Talk(private val app: Context) {
     private fun askEarly(text: String) {
         if (early?.let { sameWords(it.text, text) } == true) return
         forget()
-        early = Early(text, phone.ask(text, lent, true, voiceless && lent == null, !locked()))
+        early = Early(text, phone.ask(text, lent, true, voiceless && lent == null, !locked(), null))
         times.remove("early")
         mark("early")
     }
@@ -554,6 +570,9 @@ class Talk(private val app: Context) {
             is Event.Connected -> {
                 // (Which way is known in a moment.)
                 line = Line.Relayed
+                // It counts from 1 again.
+                if (e.run != run) turns.forEach { it.key = null }
+                run = e.run
                 named = e.computer
                 computerVoices = e.voices
                 computerCan = e.hears
@@ -613,11 +632,15 @@ class Talk(private val app: Context) {
         }
     }
 
-    /** The conversation as the computer has it, and what it hasn't heard of yet. */
+    /** Which start of the computer's program the turns' keys are of. */
+    private var run = 0UL
+
+    /** The conversation as the computer has it, and what's being asked, should it not have heard of that yet. */
     private fun show(now: List<uniffi.fsc_phone.Turn>) {
         val had = turns.toList()
         val told = now.map { t ->
-            val here = had.find { it.key == t.key } ?: t.mine?.let { mine -> had.find { it.id == mine } } ?: Turn(t.question, t.mine)
+            val here = t.mine?.let { mine -> turn?.takeIf { it.id == mine } ?: had.find { it.id == mine } }
+                ?: had.find { it.key == t.key } ?: Turn(t.question, t.mine)
             here.key = t.key
             // (As it's asked here, it's written better: with what was heard last.)
             if (here.id == null) here.question = t.question
@@ -625,9 +648,8 @@ class Talk(private val app: Context) {
             if (here !== turn && t.answer.isNotEmpty()) { here.answer = t.answer; here.over = true }
             here
         }
-        // (With a new conversation the old one's go, asked here or there.)
-        val ours = had.filter { it.key == null && (it === turn || told.isNotEmpty()) }
-        val all = told + ours
+        // (One that was stopped before the computer heard of it goes.)
+        val all = (told + listOfNotNull(turn?.takeIf { it.key == null })).distinct()
         if (all == had) return
         turns.clear()
         turns.addAll(all)
@@ -651,7 +673,9 @@ class Talk(private val app: Context) {
         unreached = true
         if (!again) return
         turns.remove(asked)
+        turn = null
         latest = null
+        lost = asked.id?.let { Lost(asked.question, it) }
         kept = asked.question
         soFar = kept
         state = State.Held

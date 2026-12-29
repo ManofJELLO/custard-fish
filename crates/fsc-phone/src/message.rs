@@ -59,10 +59,18 @@ pub enum FromPhone {
     Spoken { id: u64, from: usize, packets: Vec<String> },
     /// That was all of it.
     Over { id: u64 },
-    /// Stop answering, or hearing.
-    Stop,
-    /// Begin a new conversation, there and here.
-    New,
+    /// Stop answering `id`, or hearing it. (The first app didn't say which:
+    /// then it's what this connection passes on.)
+    Stop {
+        #[serde(default)]
+        id: Option<u64>,
+    },
+    /// Begin a new conversation, there and here. `id`: a number as `Ask` has,
+    /// by which it's done once, however often it's sent.
+    New {
+        #[serde(default)]
+        id: Option<u64>,
+    },
     /// To `Permission`. There's no "always": that's for the computer itself.
     Answer { ask: String, allow: bool },
     /// Answered with `Pong`, to time the way there and back.
@@ -81,6 +89,10 @@ pub enum FromComputer {
         /// It can `Hear`.
         #[serde(default)]
         hears: bool,
+        /// Another one each time fscd is started: `Turn::key` counts from 1
+        /// again then.
+        #[serde(default)]
+        run: u64,
     },
     /// Not a phone it knows.
     Refused,
@@ -199,7 +211,7 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_message_is_skipped() {
         let mut from = &b"{\"say\":\"dance\"}\n{\"say\":\"stop\"}\n"[..];
-        assert_eq!(read::<FromPhone>(&mut from).await.unwrap(), Some(FromPhone::Stop));
+        assert_eq!(read::<FromPhone>(&mut from).await.unwrap(), Some(FromPhone::Stop { id: None }));
     }
 
     #[tokio::test]

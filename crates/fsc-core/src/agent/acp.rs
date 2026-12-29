@@ -686,7 +686,10 @@ impl Conn for AcpConn {
     }
 
     async fn careful(&mut self, on: bool) -> Result<Vec<Event>, String> {
-        let Some(now) = self.choices.mode.as_ref().map(|m| m.current.clone()) else { return Ok(Vec::new()) };
+        let Some(now) = self.choices.mode.as_ref().map(|m| m.current.clone()) else {
+            // Whether it asks by itself isn't known.
+            return if on { Err("it has no modes to choose from".into()) } else { Ok(Vec::new()) };
+        };
         let asks = self.asking().to_string();
         if !on {
             let Some(theirs) = self.theirs.take().filter(|t| *t != asks) else { return Ok(Vec::new()) };
@@ -1302,6 +1305,8 @@ mod tests {
         assert_eq!((req["method"].as_str(), req["params"]["modelId"].as_str()), (Some("session/set_model"), Some("y")));
         // No modes on offer: wait for a new session.
         assert_eq!(c.set(Setting::Mode, "plan").await, Ok(Applied::NextSession));
+        // Nor can it be made to ask first, for a locked phone.
+        assert!(c.careful(true).await.is_err() && c.careful(false).await.is_ok());
         // The agent says no: back to the one in use.
         a.send(json!({ "jsonrpc": "2.0", "id": req["id"], "error": { "code": -32602, "message": "unknown model" } })).await;
         let ev = events(&mut c, 2).await;

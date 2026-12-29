@@ -538,7 +538,7 @@ impl Controller {
     /// they're listened to: beginning to do that stops all speech.
     #[must_use]
     pub(super) fn make_way(&mut self, cut: Option<&str>) -> Vec<(String, u64)> {
-        let goes_on = self.goes_on(cut) && self.st.asks.is_empty();
+        let goes_on = self.goes_on(cut) && self.asked_here().is_none();
         let rest = self.keep_unheard(cut);
         self.stop_speaking();
         if goes_on { rest } else { Vec::new() }

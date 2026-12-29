@@ -205,9 +205,9 @@ private fun Conversation(turns: List<Turn>, modifier: Modifier) {
             }
         }
     }
-    // They've asked something: to where its answer goes.
+    // They've asked something here: to where its answer goes. (Asked elsewhere, what they're reading stays.)
     val last = turns.lastOrNull()
-    LaunchedEffect(last) { follows = true }
+    LaunchedEffect(last?.id) { if (last?.id != null) follows = true }
     LaunchedEffect(last, last?.answer, last?.over, list.layoutInfo.viewportSize) {
         if (follows && turns.isNotEmpty()) list.scrollToItem(turns.lastIndex, Int.MAX_VALUE)
     }
@@ -224,7 +224,8 @@ private fun Conversation(turns: List<Turn>, modifier: Modifier) {
     val above = { if (list.firstVisibleItemIndex > 0) Float.MAX_VALUE else list.firstVisibleItemScrollOffset.toFloat() }
     SelectionContainer(modifier.nestedScroll(theirs).fading(above, below)) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            items(turns) {
+            // (With a key it stays where it is when the oldest one goes.)
+            items(turns, key = { it.place }) {
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
                     Words("› ${it.question}", Modifier.fillMaxWidth(), 14.sp, look.dim, direction = TextDirection.Content)
                     Words(it.answer.trim().ifEmpty { if (it.over) "—" else "…" }, Modifier.fillMaxWidth(), 16.sp, direction = TextDirection.Content)

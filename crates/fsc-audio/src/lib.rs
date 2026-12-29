@@ -245,6 +245,7 @@ impl AudioHandle {
             Cmd::StopSpeaking => "stop speaking",
             Cmd::ReleaseMic => "release mic",
             Cmd::Analyze => "analyze",
+            Cmd::Asking(true) => "asking",
             _ => "other",
         };
         (Self { tx, saying: Saying::default() }, move || rx.try_iter().map(name).collect())

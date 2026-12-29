@@ -30,8 +30,8 @@ pub enum Do {
     /// To a permission question.
     Answer { ask: String, allow: bool },
     Stop,
-    /// Begin a new conversation.
-    New,
+    /// Begin a new conversation. With a number like a question's.
+    New(u64),
     NetworkChanged,
     Disconnect,
 }
@@ -111,15 +111,18 @@ struct Asked {
     gone: Vec<String>,
     /// The computer hasn't been heard about it since: from when patience runs.
     since: Instant,
+    /// The computer may know of it.
+    told: bool,
 }
 
 impl Asked {
     fn new(question: Question) -> Self {
-        Self { question, have: 0, heard: 0, spoken: Vec::new(), packer: None, over: false, unpacker: None, asks: Vec::new(), gone: Vec::new(), since: Instant::now() }
+        Self { question, have: 0, heard: 0, spoken: Vec::new(), packer: None, over: false, unpacker: None, asks: Vec::new(), gone: Vec::new(), since: Instant::now(), told: false }
     }
 
     /// What to say to the computer to get it, or the rest of it.
-    fn say(&self) -> Vec<FromPhone> {
+    fn say(&mut self) -> Vec<FromPhone> {
+        self.told = true;
         let (id, heard) = (self.question.id, self.heard);
         match &self.question.what {
             What::Say { text, voice } => vec![FromPhone::Say { id, text: text.clone(), voice: voice.clone(), heard }],
@@ -170,6 +173,8 @@ impl Asked {
 enum Left {
     Broken,
     ByUs,
+    /// For another computer.
+    Elsewhere,
 }
 
 struct Link<D> {
@@ -180,14 +185,15 @@ struct Link<D> {
     /// What must arrive though nothing comes back for it: said again over
     /// the next connection, until a ping sent after it was answered.
     owed: Vec<FromPhone>,
-    /// A new conversation is to begin, once there's a connection.
-    new: bool,
+    owed_since: Instant,
+    /// Given up on, though the computer may know of it, and be at it.
+    lost: Option<u64>,
     /// What the computer has told of the conversation.
     turns: HashMap<u64, Turn>,
 }
 
 pub async fn run<D: Dial>(mut todo: UnboundedReceiver<Do>, dial: Arc<D>, listener: Arc<dyn Listener>) {
-    let mut link = Link { dial, listener, code: None, asked: None, owed: Vec::new(), new: false, turns: HashMap::new() };
+    let mut link = Link { dial, listener, code: None, asked: None, owed: Vec::new(), owed_since: Instant::now(), lost: None, turns: HashMap::new() };
     // Whether there's to be a connection.
     let mut wanted = false;
     loop {
@@ -222,6 +228,10 @@ pub async fn run<D: Dial>(mut todo: UnboundedReceiver<Do>, dial: Arc<D>, listene
                         wanted = false;
                         break None;
                     }
+                    Some(Do::Connect(other)) if other != code => {
+                        link.connect(other);
+                        break None;
+                    }
                     Some(d) => {
                         link.idle(d).await;
                     }
@@ -236,7 +246,8 @@ pub async fn run<D: Dial>(mut todo: UnboundedReceiver<Do>, dial: Arc<D>, listene
                 match link.talk(wire, &mut todo).await {
                     // Anew: for the question, or for the one that's perhaps
                     // being said. Not for ever, nor over and over.
-                    Some(Left::Broken) if link.asked.as_ref().map_or(began.elapsed() > QUIET, Asked::patient) => {}
+                    Some(Left::Broken) if link.waits().unwrap_or(began.elapsed() > QUIET) => {}
+                    Some(Left::Elsewhere) => {}
                     Some(Left::Broken) => {
                         link.give_up(Why::Unreachable);
                         wanted = false;
@@ -246,7 +257,7 @@ pub async fn run<D: Dial>(mut todo: UnboundedReceiver<Do>, dial: Arc<D>, listene
                 }
             }
             Some(Err(e)) => {
-                let again = link.asked.as_ref().is_some_and(Asked::patient) && !e.is::<Refused>();
+                let again = link.waits() == Some(true) && !e.is::<Refused>();
                 if again {
                     tokio::time::sleep(BETWEEN).await;
                 } else {
@@ -264,11 +275,11 @@ impl<D: Dial> Link<D> {
     async fn idle(&mut self, d: Do) -> bool {
         match d {
             Do::Connect(code) => {
-                self.code = Some(code);
+                self.connect(code);
                 true
             }
             Do::Ask(q) => {
-                self.asked = Some(Asked::new(q));
+                self.ask(q);
                 true
             }
             Do::Stands(id) => {
@@ -288,12 +299,9 @@ impl<D: Dial> Link<D> {
                 self.answer(ask, allow);
                 true
             }
-            Do::Stop => {
-                self.asked = None;
-                false
-            }
-            Do::New => {
-                self.new = true;
+            Do::Stop => self.stop(),
+            Do::New(id) => {
+                self.owe(FromPhone::New { id: Some(id) });
                 true
             }
             Do::NetworkChanged => {
@@ -304,6 +312,44 @@ impl<D: Dial> Link<D> {
         }
     }
 
+    /// What was for another computer isn't for this one.
+    fn connect(&mut self, code: String) {
+        if self.code.as_ref().is_some_and(|had| *had != code) {
+            self.owed.clear();
+            self.lost = None;
+            self.turns.clear();
+        }
+        self.code = Some(code);
+    }
+
+    fn ask(&mut self, q: Question) -> &mut Asked {
+        // (The computer drops it for this one, if it isn't the same.)
+        self.lost = None;
+        self.asked.insert(Asked::new(q))
+    }
+
+    /// Whether the computer has to hear of it.
+    fn stop(&mut self) -> bool {
+        let known = self.asked.take().filter(|a| a.told).map(|a| a.question.id).or(self.lost);
+        self.lost = None;
+        if let Some(id) = known {
+            self.owe(FromPhone::Stop { id: Some(id) });
+        }
+        known.is_some()
+    }
+
+    fn owe(&mut self, m: FromPhone) {
+        self.owed_since = Instant::now();
+        self.owed.push(m);
+    }
+
+    /// Whether to go on trying for what there is to say. `None`: there's
+    /// nothing.
+    fn waits(&self) -> Option<bool> {
+        let owed = (!self.owed.is_empty()).then(|| self.owed_since.elapsed() < PATIENCE);
+        self.asked.as_ref().map(Asked::patient).into_iter().chain(owed).reduce(|a, b| a || b)
+    }
+
     fn stands(&mut self, id: u64) {
         if let Some(a) = self.asked.as_mut().filter(|a| a.question.id == id)
             && let What::Ask { early, .. } = &mut a.question.what
@@ -312,7 +358,7 @@ impl<D: Dial> Link<D> {
         }
         // (Only the last question's answer is still wanted.)
         self.owed.retain(|m| !matches!(m, FromPhone::Stands { .. }));
-        self.owed.push(FromPhone::Stands { id });
+        self.owe(FromPhone::Stands { id });
     }
 
     /// What's new to say of what the user says.
@@ -325,14 +371,15 @@ impl<D: Dial> Link<D> {
         if let Some(a) = &mut self.asked {
             a.asks.retain(|open| *open != ask);
         }
-        self.owed.push(FromPhone::Answer { ask, allow });
+        self.owe(FromPhone::Answer { ask, allow });
     }
 
     fn give_up(&mut self, why: Why) {
-        self.owed.clear();
-        self.new = false;
+        // (Whenever they talk again: what was to be stopped still is.)
+        self.owed.retain(|m| matches!(m, FromPhone::Stop { .. }));
         self.listener.heard(Event::Lost { why });
         if let Some(a) = self.asked.take() {
+            self.lost = a.told.then_some(a.question.id);
             self.listener.heard(Event::Done { id: a.question.id, error: None, lost: Some(why) });
         }
     }
@@ -357,16 +404,20 @@ impl<D: Dial> Link<D> {
         let mut pings = 0;
         // The ping that was sent after all that's owed.
         let mut settled = None;
-        let mut say = Vec::new();
-        // (Before what's asked in it.)
-        if std::mem::take(&mut self.new) {
-            say.push(FromPhone::New);
-        }
+        // (All of the conversation is told anew over each connection.)
+        self.turns.clear();
+        // (First, as it's about what came before the question.)
+        let mut say = self.owed.clone();
         if let Some(a) = &mut self.asked {
             a.gone = a.asks.clone();
             say.extend(a.say());
         }
-        let mut owing = self.asked.is_some() || !self.owed.is_empty();
+        if !say.is_empty() {
+            pings += 1;
+            settled = Some(pings);
+            say.push(FromPhone::Ping { id: pings });
+        }
+        let mut owing = false;
         loop {
             if std::mem::take(&mut owing) {
                 say.extend(self.owed.iter().cloned());
@@ -376,7 +427,7 @@ impl<D: Dial> Link<D> {
             }
             for m in say.drain(..) {
                 // (What's said isn't answered, or not before it's all there.)
-                if !matches!(m, FromPhone::Stop | FromPhone::Spoken { .. } | FromPhone::Over { .. }) {
+                if !matches!(m, FromPhone::Stop { .. } | FromPhone::Spoken { .. } | FromPhone::Over { .. }) {
                     due.get_or_insert_with(Instant::now);
                 }
                 // Not sent for as long as it takes: that's quiet, too.
@@ -401,10 +452,10 @@ impl<D: Dial> Link<D> {
                     // Already there, as far as anyone knows: look.
                     Do::Connect(code) if self.code.as_ref() == Some(&code) => say.push(ping()),
                     Do::Connect(code) => {
-                        self.code = Some(code);
-                        return Some(Left::Broken);
+                        self.connect(code);
+                        return Some(Left::Elsewhere);
                     }
-                    Do::Ask(q) => say.extend(self.asked.insert(Asked::new(q)).say()),
+                    Do::Ask(q) => say.extend(self.ask(q).say()),
                     Do::Spoken(id, pcm) => say.extend(self.speaks(id, &pcm, false)),
                     Do::Over(id) => say.extend(self.speaks(id, &[], true)),
                     Do::Stands(id) => {
@@ -415,12 +466,11 @@ impl<D: Dial> Link<D> {
                         self.answer(ask, allow);
                         owing = true;
                     }
-                    Do::Stop => {
-                        if self.asked.take().is_some() {
-                            say.push(FromPhone::Stop);
-                        }
+                    Do::Stop => owing = self.stop(),
+                    Do::New(id) => {
+                        self.owe(FromPhone::New { id: Some(id) });
+                        owing = true;
                     }
-                    Do::New => say.push(FromPhone::New),
                     Do::NetworkChanged => {
                         self.dial.network_changed().await;
                         say.push(ping());
@@ -545,11 +595,15 @@ mod tests {
         Asks,
         /// Can't be connected to.
         Away,
+        /// Nor does it say so.
+        Slow,
         Refuses,
     }
 
     struct Fake {
-        next: Mutex<VecDeque<Computer>>,
+        next: Arc<Mutex<VecDeque<Computer>>>,
+        /// The codes.
+        dialled: Arc<Mutex<Vec<String>>>,
         /// (`text`, `have`) of each question that arrived.
         asked: Arc<Mutex<Vec<(String, usize)>>>,
         /// Everything but questions and pings.
@@ -561,13 +615,16 @@ mod tests {
     const ANSWER: &str = "Paris, naturally.";
 
     impl Dial for Fake {
-        async fn dial(&self, _: &str) -> Result<Wire> {
-            // The last one goes on as it is.
-            let mut next = self.next.lock().unwrap();
-            let how = if next.len() > 1 { next.pop_front().unwrap() } else { next[0] };
-            drop(next);
+        async fn dial(&self, code: &str) -> Result<Wire> {
+            self.dialled.lock().unwrap().push(code.into());
+            let how = {
+                // The last one goes on as it is.
+                let mut next = self.next.lock().unwrap();
+                if next.len() > 1 { next.pop_front().unwrap() } else { next[0] }
+            };
             match how {
                 Computer::Away => anyhow::bail!("no route"),
+                Computer::Slow => std::future::pending().await,
                 Computer::Refuses => return Err(Refused.into()),
                 _ => {}
             }
@@ -652,6 +709,8 @@ mod tests {
         events: UnboundedReceiver<Event>,
         asked: Arc<Mutex<Vec<(String, usize)>>>,
         told: Arc<Mutex<Vec<FromPhone>>>,
+        next: Arc<Mutex<VecDeque<Computer>>>,
+        dialled: Arc<Mutex<Vec<String>>>,
     }
 
     impl Rig {
@@ -659,10 +718,12 @@ mod tests {
             let (asked, told) = (Arc::default(), Arc::default());
             let (todo, doing) = mpsc::unbounded_channel();
             let (tell, events) = mpsc::unbounded_channel();
-            let fake = Fake { next: Mutex::new(next.iter().copied().collect()), asked: Arc::clone(&asked), told: Arc::clone(&told) };
+            let next = Arc::new(Mutex::new(next.iter().copied().collect()));
+            let dialled = Arc::default();
+            let fake = Fake { next: Arc::clone(&next), dialled: Arc::clone(&dialled), asked: Arc::clone(&asked), told: Arc::clone(&told) };
             tokio::spawn(run(doing, Arc::new(fake), Arc::new(Tell(tell))));
             let _ = todo.send(Do::Connect("code".into()));
-            Self { todo, events, asked, told }
+            Self { todo, events, asked, told, next, dialled }
         }
 
         fn ask(&self, id: u64) {
@@ -840,21 +901,63 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_new_conversation_comes_before_whats_asked_in_it() {
         let mut r = Rig::new(&[Computer::Away, Computer::Works]);
-        let _ = r.todo.send(Do::New);
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        // It couldn't, and that's the end of it.
-        r.ask(1);
-        assert_eq!(r.answer(1).await.0, ANSWER);
-        assert_eq!(*r.told.lock().unwrap(), []);
-        let _ = r.todo.send(Do::New);
+        let new = FromPhone::New { id: Some(1) };
+        let _ = r.todo.send(Do::New(1));
         r.ask(2);
         assert_eq!(r.answer(2).await.0, ANSWER);
-        assert_eq!(*r.told.lock().unwrap(), [FromPhone::New]);
+        assert_eq!(*r.told.lock().unwrap(), std::slice::from_ref(&new));
         // Not again over the next connection.
         let _ = r.todo.send(Do::Disconnect);
         r.ask(3);
         assert_eq!(r.answer(3).await.0, ANSWER);
-        assert_eq!(*r.told.lock().unwrap(), [FromPhone::New]);
+        assert_eq!(*r.told.lock().unwrap(), [new]);
+    }
+
+    /// Over a line that's dead, or gone: they aren't lost, and are said until
+    /// it's certain.
+    #[tokio::test(start_paused = true)]
+    async fn stop_and_new_arrive() {
+        let r = Rig::new(&[Computer::Dead, Computer::Away, Computer::Works]);
+        r.ask(1);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let _ = r.todo.send(Do::Stop);
+        let _ = r.todo.send(Do::New(2));
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        let (stop, new) = (FromPhone::Stop { id: Some(1) }, FromPhone::New { id: Some(2) });
+        let told = std::mem::take(&mut *r.told.lock().unwrap());
+        assert_eq!(told[told.len() - 2..], [stop.clone(), new]);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert!(r.told.lock().unwrap().is_empty(), "no more than it takes");
+        // Asked, and then the line is gone for longer than it's tried: "stop"
+        // is for that one still.
+        let mut r = Rig::new(&[Computer::Dead, Computer::Away]);
+        r.ask(1);
+        assert_eq!(r.answer(1).await.1, Some(Why::Unreachable));
+        r.told.lock().unwrap().clear();
+        let _ = r.todo.send(Do::Stop);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        *r.next.lock().unwrap() = [Computer::Works].into();
+        let _ = r.todo.send(Do::Connect("code".into()));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(*r.told.lock().unwrap(), [stop]);
+    }
+
+    /// The code of another computer is read while the first is dialled, or
+    /// just connected.
+    #[tokio::test(start_paused = true)]
+    async fn another_computers_code_counts_at_once() {
+        for first in [Computer::Slow, Computer::Works] {
+            let mut r = Rig::new(&[first, Computer::Works]);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let _ = r.todo.send(Do::Connect("other".into()));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(*r.dialled.lock().unwrap(), ["code", "other"]);
+            r.ask(1);
+            let (all, _, took) = r.answer(1).await;
+            assert_eq!(all, ANSWER);
+            assert!(took < Duration::from_secs(1));
+            assert_eq!(r.dialled.lock().unwrap().len(), 2);
+        }
     }
 
     #[tokio::test(start_paused = true)]

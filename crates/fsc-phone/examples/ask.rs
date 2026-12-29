@@ -61,7 +61,7 @@ fn main() -> anyhow::Result<()> {
         None => question,
     };
     let early = std::env::var("EARLY").ok().and_then(|ms| ms.parse().ok());
-    let id = phone.ask(question.clone(), voice.first().cloned(), early.is_some(), std::env::var_os("TYPED").is_some(), std::env::var_os("LOCKED").is_none());
+    let id = phone.ask(question.clone(), voice.first().cloned(), early.is_some(), std::env::var_os("TYPED").is_some(), std::env::var_os("LOCKED").is_none(), None);
     if let Some(ms) = early {
         std::thread::sleep(std::time::Duration::from_millis(ms));
         phone.stands(id);

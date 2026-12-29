@@ -14,6 +14,9 @@
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <!-- To know who says that a headset's button was held. -->
+        <package android:name="com.android.bluetooth" />
+        <package android:name="com.google.android.bluetooth" />
     </queries>
 
     <!-- No backup: the phone's key is what the computer knows it by. -->

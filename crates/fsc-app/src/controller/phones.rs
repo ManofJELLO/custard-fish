@@ -34,6 +34,13 @@ pub(super) struct Page {
     chosen: Option<PhoneId>,
 }
 
+#[cfg(test)]
+impl Page {
+    pub(super) fn show_code(&mut self, code: &str) {
+        self.code = code.into();
+    }
+}
+
 impl Controller {
     /// Let phones in, if there are any. Without them nothing listens.
     pub fn start_phones(&mut self) {
@@ -105,6 +112,7 @@ impl Controller {
         if let Some(p) = &self.phones {
             p.stop_pairing();
         }
+        self.push_settings();
     }
 
     pub(super) fn phones_shown(&self) -> crate::settings::PhonesShown {
@@ -142,6 +150,7 @@ impl Controller {
                 page.code.clear();
                 page.said = fill("{name} is connected.", &[("name", &p.name)]);
                 notify(&page.said);
+                self.push_settings();
             }
             Heard::Ask { id, text, language, voice, early, typed, unlocked } => {
                 if let (Some(p), Some(voice)) = (&self.phones, voice) {
@@ -274,7 +283,10 @@ impl Controller {
             return self.take_from_phone(w);
         }
         let mut done = None;
+        // (Answered already, the agent is at another one, which this says
+        // nothing about.)
         let cur = if self.st.current.as_ref().is_some_and(|c| c.early && is(&c.phone)) {
+            self.claude.stands();
             self.st.current.take()
         } else {
             self.st.unsure.take_if(|(c, _)| is(&c.phone)).map(|(c, error)| {
@@ -283,7 +295,6 @@ impl Controller {
             })
         };
         let Some(mut cur) = cur else { return };
-        self.claude.stands();
         cur.early = false;
         cur.group = self.history.new_group();
         self.came_from(cur.group, cur.phone.as_ref());
@@ -370,6 +381,11 @@ impl Controller {
             Some(n) => self.st.asides.iter().find(|a| a.id() == n).and_then(|a| a.w.phone.clone()),
             None => self.st.current.as_ref().and_then(|c| c.phone.clone()),
         }
+    }
+
+    /// The agent is at something asked on a phone.
+    pub(super) fn for_phone(&self) -> bool {
+        self.st.claude.busy() && !self.st.stopping && self.st.current.as_ref().is_some_and(|c| c.phone.is_some())
     }
 
     /// Something asked on a locked phone is being answered.

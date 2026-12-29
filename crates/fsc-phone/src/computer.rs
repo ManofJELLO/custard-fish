@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufRead, AsyncWrite, BufReader};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::time::Instant;
@@ -38,6 +38,10 @@ const LONGEST_DETAIL: usize = 8_000;
 /// How many finished answers are kept for each phone, should it have missed
 /// the end of one.
 const KEPT_ANSWERS: usize = 8;
+/// Of each phone, the numbers of so many of the last things it had done are
+/// kept in the file: sent again after fscd was restarted, they aren't done
+/// twice. (Not just the last one's, to compare: a phone's clock can go back.)
+const KEPT_NUMBERS: usize = 16;
 /// Of the conversation, a phone gets the last so many questions, and no more
 /// than this of an answer.
 const TURNS: usize = 20;
@@ -117,6 +121,9 @@ struct Kept {
     key: String,
     #[serde(default)]
     phones: Vec<Phone>,
+    /// The numbers of what each had done last.
+    #[serde(default)]
+    did: HashMap<EndpointId, Vec<u64>>,
 }
 
 struct Pairing {
@@ -159,6 +166,11 @@ struct Inner {
     relay: Option<RelayUrl>,
     key: SecretKey,
     phones: Mutex<Vec<Phone>>,
+    did: Mutex<HashMap<EndpointId, Vec<u64>>>,
+    /// Held while the file is written.
+    saving: Mutex<()>,
+    /// `Welcome::run`.
+    run: u64,
     pairing: Mutex<Option<Pairing>>,
     /// Counts the changes to those two.
     changed: watch::Sender<u64>,
@@ -185,7 +197,8 @@ impl Computer {
     }
 
     fn new(file: PathBuf, name: String, today: fn() -> String, relay: Option<RelayUrl>, host: Arc<dyn Host>) -> Result<Self> {
-        let (key, phones) = load(&file)?;
+        let Known { key, phones, did } = load(&file)?;
+        let run = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
         Ok(Self(Arc::new(Inner {
             file,
             name,
@@ -194,6 +207,9 @@ impl Computer {
             relay,
             key,
             phones: Mutex::new(phones),
+            did: Mutex::new(did),
+            saving: Mutex::new(()),
+            run,
             pairing: Mutex::new(None),
             changed: watch::Sender::new(0),
             given: watch::Sender::new(HashMap::new()),
@@ -224,6 +240,7 @@ impl Computer {
     /// Forget a phone. It's cut off at once.
     pub fn remove(&self, phone: EndpointId) -> Result<()> {
         lock(&self.0.phones).retain(|p| p.id != phone);
+        lock(&self.0.did).remove(&phone);
         self.0.changed();
         self.0.given.send_modify(|g| g.retain(|id, _| id.phone != phone));
         self.0.save()
@@ -320,6 +337,28 @@ impl Inner {
         })
     }
 
+    /// This is done now. Whether it was before, perhaps by the fscd that ran
+    /// before this one.
+    fn does(self: &Arc<Self>, id: Id) -> bool {
+        {
+            let mut did = lock(&self.did);
+            let did = did.entry(id.phone).or_default();
+            if did.contains(&id.number) {
+                return true;
+            }
+            did.push(id.number);
+            did.drain(..did.len().saturating_sub(KEPT_NUMBERS));
+        }
+        // (Not waited for: a disk can be slow.)
+        let inner = self.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = inner.save() {
+                eprintln!("fsc: {e:#}");
+            }
+        });
+        false
+    }
+
     /// Of these packets, `from` of which came before them, the ones that are
     /// new. None if some are missing in between, or nobody hears them.
     fn new_packets(&self, id: Id, from: usize, packets: &[String]) -> Vec<Vec<u8>> {
@@ -348,7 +387,8 @@ impl Inner {
     }
 
     fn save(&self) -> Result<()> {
-        let kept = Kept { key: hex(&self.key.to_bytes()), phones: lock(&self.phones).clone() };
+        let _one = lock(&self.saving);
+        let kept = Kept { key: hex(&self.key.to_bytes()), phones: lock(&self.phones).clone(), did: lock(&self.did).clone() };
         write_private(&self.file, &serde_json::to_vec_pretty(&kept)?).with_context(|| format!("couldn't write {}", self.file.display()))
     }
 
@@ -404,16 +444,22 @@ fn unhex(text: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-/// The key and the phones in `file`, or a new key if there's none.
-fn load(file: &Path) -> Result<(SecretKey, Vec<Phone>)> {
-    let new = || (SecretKey::generate(), Vec::new());
+struct Known {
+    key: SecretKey,
+    phones: Vec<Phone>,
+    did: HashMap<EndpointId, Vec<u64>>,
+}
+
+/// What's in `file`, or a new key if there's none.
+fn load(file: &Path) -> Result<Known> {
+    let new = || Known { key: SecretKey::generate(), phones: Vec::new(), did: HashMap::new() };
     let text = match std::fs::read(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(new()),
         // It may be there and fine: don't write over it.
         Err(e) => return Err(e).with_context(|| format!("couldn't read {}", file.display())),
     };
-    let kept = serde_json::from_slice::<Kept>(&text).ok().and_then(|k| Some((SecretKey::from_bytes(&unhex(&k.key)?), k.phones)));
+    let kept = serde_json::from_slice::<Kept>(&text).ok().and_then(|k| Some(Known { key: SecretKey::from_bytes(&unhex(&k.key)?), phones: k.phones, did: k.did }));
     Ok(kept.unwrap_or_else(|| {
         let bad = file.with_extension("bad");
         eprintln!("fsc: {} is damaged (kept as {}): phones have to be paired again", file.display(), bad.display());
@@ -493,7 +539,7 @@ async fn listen(inner: Arc<Inner>) {
     }
 }
 
-async fn take(incoming: Incoming, inner: &Inner, waiting: tokio::sync::OwnedSemaphorePermit) -> Result<()> {
+async fn take(incoming: Incoming, inner: &Arc<Inner>, waiting: tokio::sync::OwnedSemaphorePermit) -> Result<()> {
     let greeted = async {
         // No phone gets this far and fails: it's one of the relays, which try
         // this computer's address every few minutes, or a stranger.
@@ -543,7 +589,7 @@ struct Telling {
 
 /// Talk to `phone` until it goes. `false`: it isn't one of ours.
 async fn serve<T>(
-    inner: &Inner,
+    inner: &Arc<Inner>,
     phone: EndpointId,
     mut from: impl AsyncBufRead + Send + Unpin + 'static,
     to: &mut (impl AsyncWrite + Unpin),
@@ -567,7 +613,7 @@ async fn serve<T>(
     drop(waiting);
     let mut changed = inner.changed.subscribe();
     let mut given = inner.given.subscribe();
-    message::write(to, &FromComputer::Welcome { name: inner.name.clone(), voices: inner.host.voices(&language), hears: true }).await?;
+    message::write(to, &FromComputer::Welcome { name: inner.name.clone(), voices: inner.host.voices(&language), hears: true, run: inner.run }).await?;
     // Read apart: a read given up halfway would lose half a line.
     let (heard, mut hearing) = mpsc::channel(16);
     let _reading = Abort(tokio::spawn(async move {
@@ -686,23 +732,34 @@ impl Telling {
 }
 
 /// Do what the phone says. What to say to that at once.
-fn hear(inner: &Inner, phone: EndpointId, language: &str, m: FromPhone, telling: &mut Option<Telling>) -> Option<FromComputer> {
+fn hear(inner: &Arc<Inner>, phone: EndpointId, language: &str, m: FromPhone, telling: &mut Option<Telling>) -> Option<FromComputer> {
     let host = &inner.host;
     match m {
         FromPhone::Ask { id: number, text, have, voice, heard, early, typed, unlocked } => {
             let id = Id { phone, number };
             *telling = Some(Telling::new(id, have, heard));
             if inner.is_new(id) {
+                // (Early, nothing is done for it yet.)
+                if !early && inner.does(id) {
+                    inner.give(id, |g| g.done = Some(Some(message::STOPPED.into())));
+                    return Some(FromComputer::Got { id: number });
+                }
                 let text = text.chars().take(LONGEST_QUESTION).collect();
                 host.heard(Heard::Ask { id, text, language: language.into(), voice, early, typed, unlocked });
             } else if !early {
                 // It may have been when it was first asked.
+                inner.does(id);
                 host.heard(Heard::Stands(id));
             }
             Some(FromComputer::Got { id: number })
         }
         FromPhone::Stands { id: number } => {
-            host.heard(Heard::Stands(Id { phone, number }));
+            let id = Id { phone, number };
+            // (Else it's still to be asked.)
+            if inner.given.borrow().contains_key(&id) {
+                inner.does(id);
+                host.heard(Heard::Stands(id));
+            }
             None
         }
         FromPhone::Say { id: number, text, voice, heard } => {
@@ -734,9 +791,14 @@ fn hear(inner: &Inner, phone: EndpointId, language: &str, m: FromPhone, telling:
             host.heard(Heard::Over(Id { phone, number }));
             None
         }
-        FromPhone::Stop => {
-            if let Some(t) = telling.take() {
-                host.heard(Heard::Stop(t.id));
+        FromPhone::Stop { id: number } => {
+            let told = telling.as_ref().map(|t| t.id);
+            let id = number.map(|number| Id { phone, number }).or(told);
+            if id == told {
+                *telling = None;
+            }
+            if let Some(id) = id {
+                host.heard(Heard::Stop(id));
             }
             None
         }
@@ -749,8 +811,10 @@ fn hear(inner: &Inner, phone: EndpointId, language: &str, m: FromPhone, telling:
             }
             None
         }
-        FromPhone::New => {
-            host.heard(Heard::New);
+        FromPhone::New { id: number } => {
+            if !number.is_some_and(|number| inner.does(Id { phone, number })) {
+                host.heard(Heard::New);
+            }
             None
         }
         FromPhone::Ping { id } => Some(FromComputer::Pong { id }),
@@ -921,9 +985,12 @@ mod tests {
         let (mut line, _) = r.call(phone, Some(code.secret_text())).await;
         r.computer.conversation(Vec::new());
         assert_eq!(line.hears_conversation().await, (vec![], vec![]));
-        line.say(FromPhone::New).await;
+        r.fscd.took();
+        line.say(FromPhone::New { id: Some(80) }).await;
+        line.say(FromPhone::New { id: Some(80) }).await;
+        line.say(FromPhone::New { id: None }).await;
         line.all().await;
-        assert!(r.fscd.took().contains(&Heard::New));
+        assert_eq!(r.fscd.took(), [Heard::New, Heard::New], "each once, however often it's sent");
     }
 
     #[tokio::test(start_paused = true)]
@@ -1104,12 +1171,85 @@ mod tests {
         let (phone, mut line) = r.paired().await;
         let id = |number| Id { phone, number };
         line.say(ask(1, true)).await;
-        line.say(FromPhone::Stop).await;
+        line.say(FromPhone::Stop { id: Some(1) }).await;
         line.say(ask(2, true)).await;
         line.say(FromPhone::Stands { id: 2 }).await;
         line.all().await;
         let early = |n| Heard::Ask { id: id(n), text: "What time is it?".into(), language: "en-GB".into(), voice: None, early: true, typed: false, unlocked: true };
         assert_eq!(r.fscd.took(), [early(1), Heard::Stop(id(1)), early(2), Heard::Stands(id(2))]);
+    }
+
+    /// Stopped while the line was gone, it's told over the next one; and the
+    /// question that came after goes on.
+    #[tokio::test]
+    async fn a_stop_says_which() {
+        let r = Rig::new("stop");
+        let (phone, mut line) = r.paired().await;
+        let id = |number| Id { phone, number };
+        line.say(ask(1, false)).await;
+        line.all().await;
+        drop(line);
+        let (mut line, _) = r.call(phone, None).await;
+        line.say(FromPhone::Stop { id: Some(1) }).await;
+        line.say(ask(2, false)).await;
+        line.say(FromPhone::Stop { id: Some(1) }).await;
+        line.all().await;
+        r.computer.text(id(2), "Noon.");
+        assert_eq!(line.all().await, [FromComputer::Text { id: 2, text: "Noon.".into() }]);
+        // The first app doesn't say.
+        line.say(FromPhone::Stop { id: None }).await;
+        line.all().await;
+        let stops: Vec<Heard> = r.fscd.took().into_iter().filter(|h| matches!(h, Heard::Stop(_))).collect();
+        assert_eq!(stops, [Heard::Stop(id(1)), Heard::Stop(id(1)), Heard::Stop(id(2))]);
+    }
+
+    /// "Restart Custard Fish", asked on a phone, is sent again once it's
+    /// back: it isn't to go on for ever.
+    #[tokio::test]
+    async fn nothing_is_done_again_after_a_restart() {
+        let mut r = Rig::new("restart");
+        let (phone, mut line) = r.paired().await;
+        let id = |number| Id { phone, number };
+        line.say(ask(1, false)).await;
+        line.say(ask(2, true)).await;
+        line.say(FromPhone::Stands { id: 2 }).await;
+        line.say(FromPhone::New { id: Some(3) }).await;
+        // Early, nothing came of it; nor of one that never got here.
+        line.say(ask(4, true)).await;
+        line.say(FromPhone::Stands { id: 5 }).await;
+        line.all().await;
+        // (Written on a thread of its own.)
+        for _ in 0..100 {
+            if load(&r.file).unwrap().did.get(&phone).is_some_and(|d| d.len() == 3) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let was = r.computer.0.run;
+        r.computer = again(&r.file, &r.fscd);
+        r.fscd.took();
+        let (mut line, hello) = r.call(phone, None).await;
+        assert!(matches!(hello, FromComputer::Welcome { run, .. } if run >= was && run > 0));
+        let stopped = |n| [FromComputer::Got { id: n }, FromComputer::Done { id: n, error: Some(message::STOPPED.into()) }];
+        for n in [1, 2] {
+            line.say(ask(n, false)).await;
+            assert_eq!(line.all().await, stopped(n));
+        }
+        line.say(FromPhone::New { id: Some(3) }).await;
+        line.all().await;
+        assert_eq!(r.fscd.took(), []);
+        for n in [4, 5] {
+            line.say(ask(n, false)).await;
+            assert_eq!(line.all().await, [FromComputer::Got { id: n }]);
+            assert!(matches!(&r.fscd.took()[..], [Heard::Ask { id: i, .. }] if *i == id(n)));
+        }
+        // Only the last ones are kept.
+        for n in 100..200 {
+            r.computer.0.does(id(n));
+        }
+        assert_eq!(lock(&r.computer.0.did)[&phone].len(), KEPT_NUMBERS);
+        r.computer.remove(phone).unwrap();
+        assert!(load(&r.file).unwrap().did.is_empty());
     }
 
     /// Over iroh itself, on this computer alone.

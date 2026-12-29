@@ -273,7 +273,13 @@ struct Exchange {
     /// That phone's user may not be done asking: it isn't shown or saved
     /// before it's certain (`phones`).
     early: bool,
+    /// What the agent was told with an early question, to be told with the
+    /// next if this one is dropped: it may never have been asked.
+    notes: Option<Notes>,
 }
+
+/// `State::language_note` and `State::beside`, as they were.
+type Notes = (Option<String>, Vec<(String, String)>);
 
 #[derive(Default, Clone, Copy)]
 struct Voice {
@@ -939,7 +945,7 @@ impl Controller {
                 }
             }
             Command::Allow { .. } | Command::Deny => {
-                let Some(id) = self.st.asks.first().map(|a| a.ask.id.clone()) else {
+                let Some(id) = self.asked_now().map(|a| a.ask.id.clone()) else {
                     return Reply::err("nothing is waiting for permission");
                 };
                 let answer = match cmd {
@@ -1166,6 +1172,11 @@ impl Controller {
                     self.st.unrecorded = false;
                     if !interrupted {
                         self.st.unsure = Some((early, error.clone()));
+                    } else if let Some((language, mut beside)) = early.notes.filter(|_| !early.left) {
+                        let st = &mut self.st;
+                        st.language_note = st.language_note.take().or(language);
+                        beside.append(&mut st.beside);
+                        st.beside = beside;
                     }
                 }
                 if let Some(cur) = &cur {
@@ -1356,7 +1367,7 @@ impl Controller {
             AudioEvent::MicWaiting | AudioEvent::MicLive if self.st.ear_open() => {}
             AudioEvent::MicWaiting => self.flash_meta_for(tr("WAITING FOR MIC…"), Duration::from_secs(15)),
             AudioEvent::MicLive => {
-                if !self.st.asks.is_empty() {
+                if self.asked_here().is_some() {
                     self.flash_meta_for(choices(lang::english()).1, Duration::from_secs(8));
                 } else if self.st.follow_up {
                     self.flash_meta_for(tr("GO AHEAD · ESC ENDS CONVERSATION"), Duration::from_secs(5));
@@ -1435,7 +1446,7 @@ impl Controller {
                     return; // cancelled meanwhile
                 }
                 // (Begun before the question was asked, it's no answer to it.)
-                if let Some(id) = self.st.asks.first().map(|a| a.ask.id.clone()).filter(|_| !along) {
+                if let Some(id) = self.asked_here().map(|a| a.ask.id.clone()).filter(|_| !along) {
                     self.spoken_answer(&id, &text);
                     return;
                 }
@@ -1559,7 +1570,7 @@ impl Controller {
     /// Enter in the text field. Returns whether to clear it.
     pub fn submit(&mut self, text: &str) -> bool {
         // "y" / "yes" / "always" / "no" answers an open permission question.
-        let open = self.st.asks.first().map(|a| a.ask.id.clone());
+        let open = self.asked_now().map(|a| a.ask.id.clone());
         let lang = self.st.spoken.language();
         if let (Some(id), Some(answer)) = (open, permission::parse_answer(text, lang)) {
             self.answer_ask(&id, answer);
@@ -1839,6 +1850,7 @@ impl Controller {
             left: false,
             phone: None,
             early: false,
+            notes: None,
         });
         st.phone_turn = false;
         st.sentences.clear();
@@ -1948,6 +1960,7 @@ impl Controller {
             left: false,
             phone: phone.clone(),
             early,
+            notes: early.then(|| (st.language_note.clone(), st.beside.clone())),
         });
         st.voice_turn = speak;
         st.phone_turn = phone.is_some();
@@ -3311,7 +3324,7 @@ impl Controller {
         }
         self.audio.woken();
         // "Custard fish, yes" to a permission question.
-        if let (Some(id), Some(c)) = (self.st.asks.first().map(|a| a.ask.id.clone()), &command)
+        if let (Some(id), Some(c)) = (self.asked_here().map(|a| a.ask.id.clone()), &command)
             && permission::parse_answer(c, self.st.spoken.language()).is_some()
         {
             self.stop_speaking();
@@ -3454,7 +3467,7 @@ impl Controller {
     fn on_interrupted(&mut self, cut: Option<String>, stop: bool) {
         // Something read aloud isn't the agent's reply.
         let reading = self.st.reading.is_some();
-        let asking = !self.st.asks.is_empty();
+        let asking = self.asked_here().is_some();
         let goes_on = self.goes_on(cut.as_deref());
         // What's being said may be an aside's answer.
         let beside = self.over_aside(cut.as_deref());
@@ -3485,10 +3498,11 @@ impl Controller {
     }
 
     /// The agent is at work, and hasn't begun its answer: what the user says
-    /// now isn't said over that, and doesn't stop the work.
+    /// now isn't said over that, and doesn't stop the work. So it is all the
+    /// time it's at a phone's question, which is answered there.
     fn works(&self) -> bool {
         let st = &self.st;
-        self.cfg.voice.keep_listening && !st.stopping
+        self.for_phone() || self.cfg.voice.keep_listening && !st.stopping
             && (matches!(st.claude, Phase::Thinking | Phase::Working)
                 // Only an aside is asking for permission.
                 || (st.claude == Phase::Asking && st.asks.iter().all(|a| self.aside_of(&a.ask.id).is_some())))
@@ -3525,7 +3539,7 @@ impl Controller {
             }
         }
         let busy = self.st.claude.busy();
-        if busy && !(self.cfg.voice.keep_listening && !self.st.stopping && (along || !voice || self.works())) {
+        if busy && !self.for_phone() && !(self.cfg.voice.keep_listening && !self.st.stopping && (along || !voice || self.works())) {
             let w = self.show_prompt(&text, voice);
             self.enqueue(w);
             self.interrupt();
@@ -3572,7 +3586,8 @@ impl Controller {
 
     /// Whether `text` is more about the last question ("also…").
     fn is_more(&self, text: &str) -> bool {
-        (self.st.current.is_some() || self.last_aside().is_some())
+        // (Not about one from a phone that isn't certain yet: it doesn't show.)
+        (self.st.current.as_ref().is_some_and(|c| !c.early) || self.last_aside().is_some())
             && fsc_core::remarks::adds(text, self.st.spoken.language().code)
     }
 
@@ -3707,7 +3722,7 @@ impl Controller {
         // With asides at work it goes on listening along, with no hanging up.
         let beside = self.cfg.voice.keep_listening && st.asides_running() > 0 && st.by_voice();
         // A permission question asked by voice: listen for the answer.
-        let answering = st.asks.first().is_some_and(|a| self.asked_by_voice(&a.ask.id)) && st.answer_tries < MAX_ANSWER_TRIES;
+        let answering = self.asked_here().is_some_and(|a| self.asked_by_voice(&a.ask.id)) && st.answer_tries < MAX_ANSWER_TRIES;
         let next_question = st.conversation && !st.claude.busy() && !beside && st.empty_follow_ups < MAX_EMPTY_FOLLOW_UPS;
         let ready = (answering || next_question)
             && !st.speaking
@@ -3715,7 +3730,7 @@ impl Controller {
             && st.listening.is_none()
             && !st.transcribing;
         if ready && self.is_open() {
-            let along = self.works() && self.st.asks.is_empty();
+            let along = self.works() && self.asked_here().is_none();
             self.listen_inner(true, along);
         } else if next_question && st.along && st.listening.is_some() && st.follow_up && !st.speaking && !st.speech_pending {
             // Listening since the agent began: from now on it's for a
@@ -3743,7 +3758,7 @@ impl Controller {
             && (st.claude.busy() || st.asides_running() > 0)
             && !st.stopping
             && st.deaf < MAX_EMPTY_FOLLOW_UPS
-            && st.asks.is_empty()
+            && self.asked_here().is_none()
             && !st.speaking
             && !st.speech_pending
             && (st.listening.is_none() || (st.follow_up && !st.along))
@@ -3821,8 +3836,9 @@ impl Controller {
         let mut rest = Vec::new();
         if !follow_up {
             let cut = self.audio.saying();
-            along = self.goes_on(cut.as_deref()) && self.st.asks.is_empty();
-            if self.st.asks.is_empty() && !along { self.interrupt() } else { rest = self.make_way(cut.as_deref()) }
+            let asked = self.asked_here().is_some();
+            along = !asked && self.goes_on(cut.as_deref());
+            if !asked && !along { self.interrupt() } else { rest = self.make_way(cut.as_deref()) }
         }
         let start_conversation = self.cfg.voice.conversation && !self.st.conversation;
         let st = &mut self.st;
@@ -4064,17 +4080,21 @@ impl Controller {
             None => self.history.insert_card(reply, &title, card),
         };
         self.effects.push(Effect::HistoryShown(true));
+        let here = phone.is_none();
         self.st.asks.push(OpenAsk { ask: ask.clone(), phone: phone.clone(), card: id });
         if let Some(q) = phone {
             q.permission(&ask);
             self.timer(PHONE_ANSWERS, Timer::PhoneAsk(id));
         }
-        self.audio.set_asking(true);
+        if here {
+            self.audio.set_asking(true);
+        }
         if let Some(w) = &mut self.st.wait {
             w.asks(true, Instant::now());
         }
-        let first = self.st.asks.len() == 1;
-        if self.st.listening.is_some() && self.st.along && !self.st.speech_started {
+        let first = self.asked_now().is_some_and(|a| a.ask.id == ask.id);
+        // (What's being said here is no answer to a phone's.)
+        if here && self.st.listening.is_some() && self.st.along && !self.st.speech_started {
             if self.asked_by_voice(&ask.id) {
                 self.cancel_listen(); // it listens for the answer next
             } else if !self.st.follow_up {
@@ -4160,9 +4180,20 @@ impl Controller {
         }
     }
 
+    /// The permission question that what's said here answers. (A phone's is
+    /// answered there; here too, but by its card.)
+    fn asked_here(&self) -> Option<&OpenAsk> {
+        self.st.asks.iter().find(|a| a.phone.is_none())
+    }
+
+    /// The one being asked.
+    fn asked_now(&self) -> Option<&OpenAsk> {
+        self.asked_here().or(self.st.asks.first())
+    }
+
     /// The question being asked is closed: ask the next one, or carry on.
     fn next_ask(&mut self) {
-        match self.st.asks.first().map(|a| a.ask.clone()) {
+        match self.asked_now().map(|a| a.ask.clone()) {
             Some(ask) => self.put_question(&ask),
             None if self.st.claude == Phase::Asking => {
                 // fscd's own question may come with no turn going (another
@@ -4185,21 +4216,25 @@ impl Controller {
     }
 
     /// Replace a question's buttons with what became of it. Whether it was
-    /// the one being asked (the first).
+    /// the one being asked.
     fn close_ask(&mut self, id: &str, note: &str) -> bool {
         // Closed without an answer: the screen tool waiting on it is refused.
         if let Some((_, reply)) = self.st.screen_ask.take_if(|(waiting, _)| waiting == id) {
             let _ = reply.send(Err("the question wasn't answered".into()));
         }
         let Some(i) = self.st.asks.iter().position(|a| a.ask.id == id) else { return false };
+        let now = self.asked_now().is_some_and(|a| a.ask.id == id);
         let open = self.st.asks.remove(i);
         if let Some(q) = &open.phone {
             q.permission_closed(id);
         }
-        self.st.answer_tries = 0;
+        let here = open.phone.is_none();
         let none_left = self.st.asks.is_empty();
-        if none_left {
-            self.audio.set_asking(false);
+        if here {
+            self.st.answer_tries = 0;
+            if self.asked_here().is_none() {
+                self.audio.set_asking(false);
+            }
         }
         if let Some(w) = &mut self.st.wait {
             w.asks(!none_left, Instant::now());
@@ -4212,10 +4247,10 @@ impl Controller {
         // Was hearing the answer to it: that isn't a new prompt, nor the
         // answer to the next question.
         let hearing = self.st.listening.is_some() || self.st.transcribing;
-        if i == 0 && hearing && !self.st.along && self.st.claude.busy() {
+        if here && now && hearing && !self.st.along && self.st.claude.busy() {
             self.cancel_listen();
         }
-        i == 0
+        now
     }
 
     /// Nobody spoke: end the conversation and, like ending a call, put the

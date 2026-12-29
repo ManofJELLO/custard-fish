@@ -1995,3 +1995,123 @@ fn a_phones_question_waits_when_theres_no_other_way() {
     r.agent(done(true));
     assert!(line.took().iter().any(|l| l.starts_with("2 done: ")));
 }
+
+/// What's said here isn't the answer to what a phone is asked, nor is it lost.
+#[test]
+fn a_phones_permission_question_leaves_whats_said_here_alone() {
+    let (mut r, _line) = with_phone(|c| c.agent.parallel = 0);
+    r.c.open = true;
+    r.phone_asks(1, "Delete the old logs", false);
+    r.with(Controller::listen);
+    r.told();
+    r.permission("a");
+    assert!(!r.told().1.contains(&"asking") && r.c.st.listening.is_some());
+    says(&mut r, "Yes");
+    assert!(r.told().0.is_empty() && r.c.st.asks.len() == 1);
+    // Nor with one that's begun after it was asked, or by its name.
+    r.with(Controller::listen);
+    says(&mut r, "Yes, go ahead.");
+    r.with(|c| c.on_wake(Some("yes".into())));
+    assert!(r.told().0.is_empty() && r.c.st.asks.len() == 1);
+    // Answered there, what's being said here goes on.
+    r.with(Controller::listen);
+    r.told();
+    r.phone(Heard::Answer { phone: phone(1), ask: "a".into(), allow: true });
+    let (agent, audio) = r.told();
+    assert_eq!(agent, ["a Once"]);
+    assert!(!audio.contains(&"cancel") && r.c.st.listening.is_some(), "{audio:?}");
+    // One that's asked here is answered here, whatever a phone is asked.
+    let (mut r, mut beside) = at_work_beside(1);
+    r.c.line = Some(std::sync::Arc::new(Noted::default()));
+    r.phone_asks(1, "Look it up", false);
+    beside();
+    r.with(|c| c.aside_event(1, AgentEvent::Permission(ask("x", AskKind::Command, "Command", "run a command", "ls"))));
+    r.permission("b");
+    assert!(r.told().1.contains(&"asking"));
+    // (It was listening along.)
+    r.audio(AudioEvent::Cancelled);
+    r.audio(AudioEvent::SpeakingStarted);
+    r.audio(AudioEvent::SpeakingDone);
+    r.with(Controller::listen);
+    says(&mut r, "Yes");
+    assert_eq!((r.told().0, beside()), (vec!["b Once".to_string()], vec![]));
+}
+
+/// The talk key here doesn't stop an answer that's written for a phone.
+#[test]
+fn talking_here_doesnt_stop_a_phones_answer() {
+    for (keep_listening, parallel) in [(false, 0), (true, 0), (false, 1)] {
+        let (mut r, _line) = with_phone(|c| {
+            c.voice.keep_listening = keep_listening;
+            c.agent.parallel = parallel;
+        });
+        r.c.asides_from = Box::new(|_, _| AgentHandle::stand_in().0);
+        r.c.open = true;
+        r.phone_asks(1, "Tell me about France", false);
+        r.agent(AgentEvent::TextDelta("France is a country. ".into()));
+        r.told();
+        r.with(Controller::listen);
+        says(&mut r, "What time is it?");
+        // Typed, too.
+        r.with(|c| c.submit("And what day?"));
+        assert!(r.told().0.is_empty());
+        assert_eq!(r.c.st.asides_running(), parallel as usize);
+        r.agent(done(false));
+        // (Else it's been answered beside that.)
+        assert_eq!(r.told().0.len(), usize::from(parallel == 0), "then it's their turn");
+    }
+}
+
+/// An early question that's answered already stands, while the agent is at
+/// another that isn't certain: that one's tools go on waiting.
+#[test]
+fn only_the_question_that_stands_may_act() {
+    let (mut r, _line) = with_phone(|_| {});
+    r.phone_asks(1, "What time is it?", true);
+    r.agent(AgentEvent::TextDelta("Noon.".into()));
+    r.agent(done(false));
+    r.phone(Heard::Ask { id: Id { phone: phone(2), number: 1 }, text: "Delete the".into(), language: "en-US".into(), voice: None, early: true, typed: false, unlocked: true });
+    r.told();
+    r.phone(Heard::Stands(number(1)));
+    assert!(r.told().0.is_empty() && r.c.history.text().contains("Noon."));
+    r.phone(Heard::Stands(Id { phone: phone(2), number: 1 }));
+    assert_eq!(r.told().0, ["stands"]);
+}
+
+/// What goes with a question isn't lost with one that's dropped.
+#[test]
+fn a_dropped_question_loses_no_notes() {
+    let (mut r, _line) = with_phone(|_| {});
+    r.c.st.language_note = Some("They speak German now.".into());
+    r.c.st.beside.push(("Who won?".into(), "France.".into()));
+    r.phone_asks(1, "What was the", true);
+    assert!(r.told().0[0].contains("German now"));
+    r.phone(Heard::Stop(number(1)));
+    r.agent(done(true));
+    r.phone_asks(2, "What was the score?", true);
+    let agent = r.told().0;
+    let asked = agent.last().unwrap();
+    assert!(asked.contains("German now") && asked.contains("France."), "{agent:?}");
+    // With a new conversation they go.
+    r.with(Controller::new_conversation);
+    r.agent(done(true));
+    r.told();
+    r.phone_asks(3, "And now?", false);
+    let agent = r.told().0;
+    assert!(!agent.last().unwrap().contains("France."), "{agent:?}");
+}
+
+/// The window doesn't go on showing a code that's used up, or too old.
+#[test]
+fn a_used_code_goes_from_the_settings() {
+    let shows = |r: &mut Rig| r.c.take_effects().iter().any(|e| matches!(e, Effect::Settings { show: false, .. }));
+    let (mut r, _line) = with_phone(|_| {});
+    r.c.settings = Some(Default::default());
+    r.c.st.phone_page.show_code("data:…");
+    r.c.take_effects();
+    r.c.phone_event(Heard::Paired(fsc_phone::computer::Phone { id: phone(1), name: "Pong".into(), added: "2026-12-28".into() }));
+    assert!(shows(&mut r) && r.c.phones_shown().code.is_empty());
+    r.c.st.phone_page.show_code("data:…");
+    r.c.drop_code(None, "too old");
+    assert!(shows(&mut r) && r.c.phones_shown().said == "too old");
+}

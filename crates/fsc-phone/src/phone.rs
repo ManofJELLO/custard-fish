@@ -8,7 +8,7 @@
 
 use anyhow::{Context, Result, bail};
 use iroh::endpoint::Connection;
-use iroh::{Endpoint, SecretKey};
+use iroh::{Endpoint, RelayUrl, SecretKey};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,8 +31,9 @@ pub enum Event {
     Connecting,
     /// `took_ms`: from beginning to connect until it was ready.
     /// `voices`: the computer's, which it can answer with. `hears`: it can
-    /// `hear` for this phone.
-    Connected { computer: String, took_ms: u64, voices: Vec<Voice>, hears: bool },
+    /// `hear` for this phone. `run`: another one once its program was
+    /// started anew, and then `Turn::key`s mean others than before.
+    Connected { computer: String, took_ms: u64, voices: Vec<Voice>, hears: bool, run: u64 },
     /// The connection now goes `directly`, or through a relay.
     Way { directly: bool, round_trip_ms: u64 },
     Text { id: u64, text: String },
@@ -165,9 +166,13 @@ impl Phone {
     /// nothing is done for it until `stands`, and nothing kept of it if it's
     /// stopped.
     /// `typed`: they'll read the answer. `unlocked`: the phone is. If not,
-    /// the computer changes nothing without a `Permission`.
-    pub fn ask(&self, text: String, voice: Option<String>, early: bool, typed: bool, unlocked: bool) -> u64 {
-        self.send(What::Ask { text, voice, early, typed, unlocked })
+    /// the computer changes nothing without a `Permission`. `again`: the
+    /// number of the same question, when that was `lost`: the computer may
+    /// have it already, and then doesn't do it twice.
+    pub fn ask(&self, text: String, voice: Option<String>, early: bool, typed: bool, unlocked: bool, again: Option<u64>) -> u64 {
+        let id = again.unwrap_or_else(|| self.number());
+        let _ = self.link.send(Do::Ask(Question { id, what: What::Ask { text, voice, early, typed, unlocked } }));
+        id
     }
 
     /// The early question `id` was all of it.
@@ -213,7 +218,7 @@ impl Phone {
     /// Begin a new conversation, there and here: an empty `Conversation` says
     /// that it has.
     pub fn begin_new(&self) {
-        let _ = self.link.send(Do::New);
+        let _ = self.link.send(Do::New(self.number()));
     }
 
     /// The phone is on another network, or has one again.
@@ -227,9 +232,13 @@ impl Phone {
 }
 
 impl Phone {
+    fn number(&self) -> u64 {
+        self.asked.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     /// Gives it its number.
     fn send(&self, what: What) -> u64 {
-        let id = self.asked.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = self.number();
         let _ = self.link.send(Do::Ask(Question { id, what }));
         id
     }
@@ -240,36 +249,51 @@ struct Dial {
     dir: PathBuf,
     name: String,
     language: Arc<Mutex<String>>,
-    /// Kept between connections: starting it takes a while.
-    endpoint: tokio::sync::OnceCell<Endpoint>,
+    /// Kept between connections, as starting it takes a while; and the relay
+    /// it was made for.
+    endpoint: Mutex<Option<(Option<RelayUrl>, Endpoint)>>,
     listener: Arc<dyn Listener>,
+}
+
+impl Dial {
+    /// (Not locked while it's made: that may be given up halfway.)
+    async fn endpoint(&self, relay: Option<&RelayUrl>) -> Result<Endpoint> {
+        let had = self.endpoint.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some((_, e)) = had.filter(|(r, _)| r.as_ref() == relay) {
+            return Ok(e);
+        }
+        let new = crate::endpoint(relay).secret_key(key(&self.dir)?).bind().await?;
+        let old = self.endpoint.lock().unwrap_or_else(|e| e.into_inner()).replace((relay.cloned(), new.clone()));
+        if let Some((_, old)) = old {
+            tokio::spawn(async move { old.close().await });
+        }
+        Ok(new)
+    }
 }
 
 impl link::Dial for Dial {
     async fn dial(&self, code: &str) -> Result<Wire> {
         let began = Instant::now();
         let code: Code = code.parse()?;
-        let endpoint = self
-            .endpoint
-            .get_or_try_init(|| async { anyhow::Ok(crate::endpoint(code.relay.as_ref()).secret_key(key(&self.dir)?).bind().await?) })
-            .await?;
+        let endpoint = self.endpoint(code.relay.as_ref()).await?;
         let connection = endpoint.connect(code.address(), crate::ALPN).await?;
         let (mut to, from) = connection.open_bi().await?;
         let mut from = BufReader::new(from);
         let language = self.language.lock().unwrap_or_else(|e| e.into_inner()).clone();
         message::write(&mut to, &FromPhone::Hello { secret: Some(code.secret_text()), name: self.name.clone(), language }).await?;
-        let (computer, voices, hears) = match message::read(&mut from).await? {
-            Some(FromComputer::Welcome { name, voices, hears }) => (name, voices, hears),
+        let (computer, voices, hears, run) = match message::read(&mut from).await? {
+            Some(FromComputer::Welcome { name, voices, hears, run }) => (name, voices, hears, run),
             Some(FromComputer::Refused) => return Err(link::Refused.into()),
             _ => bail!("the computer didn't answer"),
         };
-        self.listener.heard(Event::Connected { computer, took_ms: began.elapsed().as_millis() as u64, voices, hears });
+        self.listener.heard(Event::Connected { computer, took_ms: began.elapsed().as_millis() as u64, voices, hears, run });
         let way = tokio::spawn(watch_way(connection.clone(), self.listener.clone()));
         Ok(Wire::new(to, from, Closing(connection, way)))
     }
 
     async fn network_changed(&self) {
-        if let Some(endpoint) = self.endpoint.get() {
+        let endpoint = self.endpoint.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some((_, endpoint)) = endpoint {
             endpoint.network_change().await;
         }
     }
