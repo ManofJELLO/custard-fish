@@ -1,7 +1,10 @@
 package io.github.manofjello.custardfish
 
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.RuntimeShader
+import android.graphics.Typeface
 import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
@@ -41,11 +44,14 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -195,8 +201,21 @@ fun Push(
         Alignment.Center,
     ) {
         val at = Modifier.absoluteOffset(shape.shift.dp, shape.shift.dp)
-        if (icon != null) BasicText(icon, at.clearAndSetSemantics { contentDescription = says }, style(24.sp, shape.text))
+        if (icon != null) Sign(icon, shape.text, at.clearAndSetSemantics { contentDescription = says })
         else Label(text, shape.text, size, at.padding(horizontal = 8.dp), lines)
+    }
+}
+
+/** One of `Icon`, by its shape in the middle: some, as the gear, are wider than the room the font gives them. */
+@Composable
+private fun Sign(icon: String, color: UInt, modifier: Modifier) {
+    val face by LocalFontFamilyResolver.current.resolve(LocalFont.current)
+    Canvas(modifier.size(24.dp)) {
+        val shape = Path()
+        val paint = Paint().apply { typeface = face as Typeface; textSize = 24.sp.toPx() }
+        paint.getTextPath(icon, 0, icon.length, 0f, 0f, shape)
+        val at = RectF().also { shape.computeBounds(it, true) }
+        translate(center.x - at.centerX(), center.y - at.centerY()) { drawPath(shape.asComposePath(), ink(color)) }
     }
 }
 
