@@ -9,8 +9,8 @@ pub struct Aloud(Tts);
 impl Aloud {
     /// The voice of that name (`fsc_core::voices`), whose files must be there.
     pub fn load(name: &str, rate: f32, gpu: bool) -> Result<Self> {
-        let env = crate::environment()?;
-        Ok(Self(Tts::load_knowing(&env, name, rate, gpu, crate::voice_place_file().as_deref())?))
+        let env = crate::onnx()?;
+        Ok(Self(Tts::load_knowing(env, name, rate, gpu, crate::voice_place_file().as_deref())?))
     }
 
     pub fn sample_rate(&self) -> u32 {

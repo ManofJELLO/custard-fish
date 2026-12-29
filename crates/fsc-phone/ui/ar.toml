@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "استغرق حاسوبك وقتا طويلا في سماع ذلك."
 "Your computer couldn't hear you." = "لم يتمكن حاسوبك من سماعك."
 "Your computer's speech recognition isn't ready yet." = "التعرف على الكلام في حاسوبك ليس جاهزا بعد."
-"Your computer's speech recognition only knows English." = "التعرف على الكلام في حاسوبك يعرف الإنجليزية فقط."
+"Your computer's speech recognition doesn't know this language." = "التعرف على الكلام في حاسوبك لا يعرف هذه اللغة."
 "This phone's speech recognition failed ({why})." = "فشل التعرف على الكلام في هذا الهاتف ({why})."
 "It was stopped on your computer." = "تم إيقافه من حاسوبك."
 "Your computer" = "حاسوبك"

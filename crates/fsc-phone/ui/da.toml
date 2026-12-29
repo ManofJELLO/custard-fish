@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Din computer var for længe om at høre det."
 "Your computer couldn't hear you." = "Din computer kunne ikke høre dig."
 "Your computer's speech recognition isn't ready yet." = "Computerens talegenkendelse er ikke klar endnu."
-"Your computer's speech recognition only knows English." = "Computerens talegenkendelse kan kun engelsk."
+"Your computer's speech recognition doesn't know this language." = "Computerens talegenkendelse kan ikke dette sprog."
 "This phone's speech recognition failed ({why})." = "Telefonens talegenkendelse mislykkedes ({why})."
 "It was stopped on your computer." = "Det blev stoppet på din computer."
 "Your computer" = "Din computer"

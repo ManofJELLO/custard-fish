@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Bilgisayarınızın bunu duyması çok uzun sürdü."
 "Your computer couldn't hear you." = "Bilgisayarınız sizi duyamadı."
 "Your computer's speech recognition isn't ready yet." = "Bilgisayarınızın konuşma tanıması henüz hazır değil."
-"Your computer's speech recognition only knows English." = "Bilgisayarınızın konuşma tanıması yalnızca İngilizce biliyor."
+"Your computer's speech recognition doesn't know this language." = "Bilgisayarınızın konuşma tanıması bu dili bilmiyor."
 "This phone's speech recognition failed ({why})." = "Bu telefonun konuşma tanıması başarısız oldu ({why})."
 "It was stopped on your computer." = "Bilgisayarınızda durduruldu."
 "Your computer" = "Bilgisayarınız"

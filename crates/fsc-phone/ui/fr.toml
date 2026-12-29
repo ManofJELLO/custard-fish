@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Votre ordinateur a mis trop de temps à entendre cela."
 "Your computer couldn't hear you." = "Votre ordinateur n'a pas pu vous entendre."
 "Your computer's speech recognition isn't ready yet." = "La reconnaissance vocale de votre ordinateur n'est pas encore prête."
-"Your computer's speech recognition only knows English." = "La reconnaissance vocale de votre ordinateur ne connaît que l'anglais."
+"Your computer's speech recognition doesn't know this language." = "La reconnaissance vocale de votre ordinateur ne connaît pas cette langue."
 "This phone's speech recognition failed ({why})." = "La reconnaissance vocale de ce téléphone a échoué ({why})."
 "It was stopped on your computer." = "Cela a été arrêté sur votre ordinateur."
 "Your computer" = "Votre ordinateur"

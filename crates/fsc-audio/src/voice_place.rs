@@ -1,6 +1,7 @@
 //! Where Supertonic's voices run best on this PC, the graphics or the CPU,
-//! kept between starts. Finding out means loading them for both, so it's done
-//! once for each version of fscd and when the user has the PC analyzed.
+//! kept between starts; and in files of their own the same for Parakeet and
+//! Cohere. Finding out means loading them for both, so it's done once for each
+//! version of fscd and when the user has the PC analyzed.
 //!
 //! It's also what gets fscd past graphics it can't use: some drivers end the
 //! whole program. What's about to be tried is written down first, so the next
@@ -14,6 +15,10 @@ use std::path::{Path, PathBuf};
 /// may have been the user, quitting.
 const ENDED: u32 = 2;
 
+/// Found too slow at this many starts, and it isn't loaded to see any more.
+/// Once may have been the PC, busy with something else.
+const TOO_SLOW: u32 = 2;
+
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 struct Kept {
     /// The PC it's about.
@@ -24,6 +29,10 @@ struct Kept {
     /// Times the graphics were tried with nothing heard of it since.
     #[serde(default)]
     tries: u32,
+    /// Starts at which it was too slow to be of use: without the graphics
+    /// (`voice.gpu`), and where it could use them.
+    #[serde(default)]
+    slow: [u32; 2],
 }
 
 /// What's known, and where it's kept: nowhere in tests.
@@ -77,6 +86,20 @@ impl Place {
         self.write();
     }
 
+    /// It's too slow to be of use on this PC. `graphics`: it may use them.
+    pub fn too_slow(&self, graphics: bool) -> bool {
+        self.kept.slow[usize::from(graphics)] >= TOO_SLOW
+    }
+
+    /// Whether it was at this start.
+    pub fn was_slow(&mut self, graphics: bool, slow: bool) {
+        let times = &mut self.kept.slow[usize::from(graphics)];
+        let now = if slow { *times + 1 } else { 0 };
+        if std::mem::replace(times, now) != now {
+            self.write();
+        }
+    }
+
     fn write(&self) {
         let Some(file) = &self.file else { return };
         let written = serde_json::to_vec_pretty(&self.kept).map_err(std::io::Error::from).and_then(|b| {
@@ -84,7 +107,7 @@ impl Place {
             std::fs::write(file, b)
         });
         if let Err(e) = written {
-            eprintln!("fsc: couldn't keep where the voice runs best ({}): {e}", file.display());
+            eprintln!("fsc: couldn't keep where that runs best ({}): {e}", file.display());
         }
     }
 }
@@ -92,6 +115,20 @@ impl Place {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_too_slow_isnt_tried_forever() {
+        let file = std::env::temp_dir().join(format!("fsc-voice-slow-{}.json", std::process::id()));
+        let read = || Place::read_for(Some(&file), "this".into());
+        read().was_slow(true, true);
+        assert!(!read().too_slow(true), "the PC may have been busy");
+        read().was_slow(true, false);
+        read().was_slow(true, true);
+        assert!(!read().too_slow(true));
+        read().was_slow(true, true);
+        assert!(read().too_slow(true) && !read().too_slow(false));
+        std::fs::remove_file(&file).unwrap();
+    }
 
     #[test]
     fn it_gets_past_graphics_that_end_it() {

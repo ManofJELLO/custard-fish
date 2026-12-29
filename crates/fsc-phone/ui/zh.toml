@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "你的电脑听写花的时间太长了。"
 "Your computer couldn't hear you." = "你的电脑没能听到你说话。"
 "Your computer's speech recognition isn't ready yet." = "你电脑上的语音识别还没准备好。"
-"Your computer's speech recognition only knows English." = "你电脑上的语音识别只懂英语。"
+"Your computer's speech recognition doesn't know this language." = "你电脑上的语音识别不懂这种语言。"
 "This phone's speech recognition failed ({why})." = "这部手机的语音识别失败了（{why}）。"
 "It was stopped on your computer." = "已在你的电脑上停止。"
 "Your computer" = "你的电脑"

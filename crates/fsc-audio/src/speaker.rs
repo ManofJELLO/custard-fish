@@ -367,8 +367,8 @@ mod tests {
     fn prints_match_sherpa_onnx() {
         let dir = PathBuf::from(std::env::var("FSC_SV_REF").expect("FSC_SV_REF"));
         let refs: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("ref.json")).unwrap()).unwrap();
-        let env = ort::init().with_name("fsc-test").build().unwrap();
-        let mut sp = Speaker::load(&env, &fsc_core::models::speaker_path()).unwrap();
+        let env = crate::onnx().unwrap();
+        let mut sp = Speaker::load(env, &fsc_core::models::speaker_path()).unwrap();
         let mut mine = Vec::new();
         for r in refs.as_array().unwrap() {
             let bytes = std::fs::read(dir.join(r["file"].as_str().unwrap())).unwrap();

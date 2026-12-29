@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Je computer deed er te lang over om dat te horen."
 "Your computer couldn't hear you." = "Je computer kon je niet horen."
 "Your computer's speech recognition isn't ready yet." = "De spraakherkenning van je computer is nog niet klaar."
-"Your computer's speech recognition only knows English." = "De spraakherkenning van je computer kent alleen Engels."
+"Your computer's speech recognition doesn't know this language." = "De spraakherkenning van je computer kent deze taal niet."
 "This phone's speech recognition failed ({why})." = "De spraakherkenning van deze telefoon is mislukt ({why})."
 "It was stopped on your computer." = "Het is gestopt op je computer."
 "Your computer" = "Je computer"

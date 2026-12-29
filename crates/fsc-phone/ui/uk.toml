@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Вашому комп'ютеру знадобилося забагато часу."
 "Your computer couldn't hear you." = "Ваш комп'ютер не зміг вас почути."
 "Your computer's speech recognition isn't ready yet." = "Розпізнавання мовлення на вашому комп'ютері ще не готове."
-"Your computer's speech recognition only knows English." = "Розпізнавання мовлення на вашому комп'ютері знає лише англійську."
+"Your computer's speech recognition doesn't know this language." = "Розпізнавання мовлення на вашому комп'ютері не знає цієї мови."
 "This phone's speech recognition failed ({why})." = "Розпізнавання мовлення на цьому телефоні не вдалося ({why})."
 "It was stopped on your computer." = "Це зупинили на вашому комп'ютері."
 "Your computer" = "Ваш комп'ютер"

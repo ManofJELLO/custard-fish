@@ -7,9 +7,15 @@ pub const SILERO_REV: &str = "bfdc0193023f121ea5b3cc7b176dbed570a68a59";
 pub const SPEAKER_REV: &str = "7829dca2f727a909e19d85983779c16db91a8f98";
 pub const SUPERTONIC_REV: &str = "aafc6e32416a594460b32413efc49d7fe4ce6d46";
 pub const MOONSHINE_REV: &str = "quantized_26_11_07";
+pub const PARAKEET_REV: &str = "parakeet-ultra-1";
+pub const COHERE_REV: &str = "cohere-nano-1";
 
 pub static SHA256: &[(&str, &str)] = &[
     ("3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx", "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b"),
+    ("cohere-nano/encoder.onnx", "98f49567a412959406545a3a5ffa1e01ff798eeea9de98f49b41898f6edc70a0"),
+    ("cohere-nano/ready.onnx", "0e53f8971598b944fe9b79aa48a0a2343411d84f607c50113acde57cdc91f3df"),
+    ("cohere-nano/tokens.json", "a11c0696c61b18a9ba761fbce9f3362de84e458f658060e2c92ee264542a6187"),
+    ("cohere-nano/write.onnx", "43d3b62ab00c35626d603eabba7457390ed4c0240615f5058fbba61e30211506"),
     ("ggml-base-q5_1.bin", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"),
     ("ggml-base-q8_0.bin", "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9"),
     ("ggml-base.bin", "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),
@@ -43,6 +49,11 @@ pub static SHA256: &[(&str, &str)] = &[
     ("ggml-tiny.en-q5_1.bin", "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b"),
     ("ggml-tiny.en-q8_0.bin", "5bc2b3860aa151a4c6e7bb095e1fcce7cf12c7b020ca08dcec0c6d018bb7dd94"),
     ("ggml-tiny.en.bin", "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"),
+    ("parakeet-ultra/encoder-gpu.onnx", "77b69626aad05bdd599ab159c51dfcbdde7ecd2544705363bca6bd44416920c1"),
+    ("parakeet-ultra/encoder.onnx", "3716129e7c8f818e8451643aa4007375f012bda855b92b5d5ebbb46d61b6a9ca"),
+    ("parakeet-ultra/join.onnx", "e47b537cf31d0aa278a76dfc4c57315b0c7fb8fe69956716f7d611ea5c1b5241"),
+    ("parakeet-ultra/predict.onnx", "8260df39702215ee7c50e8e24c9f6fe3479970faacbea6b66cb61114d8fcdac0"),
+    ("parakeet-ultra/tokens.json", "8af5acb3d16f431023259bf3a5a3b22dc80874a1a29342a4cde0ca9038aa7d8c"),
     ("silero_vad.onnx", "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"),
     ("supertonic-3/F1.json", "bbdec6ee00231c2c742ad05483df5334cab3b52fda3ba38e6a07059c4563dbc2"),
     ("supertonic-3/F2.json", "7c722c6a72707b1a77f035d67f0d1351ba187738e06f7683e8c72b1df3477fc6"),

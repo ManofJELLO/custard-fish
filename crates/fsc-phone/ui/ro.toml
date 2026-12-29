@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Calculatorului tău i-a luat prea mult să audă asta."
 "Your computer couldn't hear you." = "Calculatorul tău nu te-a putut auzi."
 "Your computer's speech recognition isn't ready yet." = "Recunoașterea vorbirii de pe calculatorul tău nu e gata încă."
-"Your computer's speech recognition only knows English." = "Recunoașterea vorbirii de pe calculatorul tău știe doar engleza."
+"Your computer's speech recognition doesn't know this language." = "Recunoașterea vorbirii de pe calculatorul tău nu știe această limbă."
 "This phone's speech recognition failed ({why})." = "Recunoașterea vorbirii de pe telefon a eșuat ({why})."
 "It was stopped on your computer." = "A fost oprit pe calculatorul tău."
 "Your computer" = "Calculatorul tău"

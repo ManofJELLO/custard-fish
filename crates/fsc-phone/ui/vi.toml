@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Máy tính của bạn mất quá nhiều thời gian để nghe."
 "Your computer couldn't hear you." = "Máy tính của bạn không nghe được bạn."
 "Your computer's speech recognition isn't ready yet." = "Nhận dạng giọng nói trên máy tính của bạn chưa sẵn sàng."
-"Your computer's speech recognition only knows English." = "Nhận dạng giọng nói trên máy tính của bạn chỉ biết tiếng Anh."
+"Your computer's speech recognition doesn't know this language." = "Nhận dạng giọng nói trên máy tính của bạn không biết ngôn ngữ này."
 "This phone's speech recognition failed ({why})." = "Nhận dạng giọng nói trên điện thoại này bị lỗi ({why})."
 "It was stopped on your computer." = "Đã bị dừng trên máy tính của bạn."
 "Your computer" = "Máy tính của bạn"

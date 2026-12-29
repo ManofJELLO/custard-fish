@@ -1,15 +1,16 @@
 use super::*;
 
-/// ONNX Runtime is set up once per process, so the tests share it.
 pub(crate) fn test_env() -> &'static ort::environment::Environment {
-    static ENV: std::sync::OnceLock<ort::environment::Environment> = std::sync::OnceLock::new();
-    ENV.get_or_init(|| ort::init().with_name("fsc-test").build().unwrap())
+    onnx().unwrap()
 }
 
 /// The usual settings, or with `FSC_TEST_MODEL=small-q8_0` that model
-/// alone, on the CPU: as a PC without a fast GPU hears.
+/// alone, on the CPU: as a PC without a fast GPU hears. `parakeet`: with that
+/// or Cohere, and whisper where neither knows the language. `usual`: as on this PC.
 fn test_cfg() -> VoiceConfig {
     match std::env::var("FSC_TEST_MODEL") {
+        Ok(model) if model == "usual" => VoiceConfig::default(),
+        Ok(model) if model == "parakeet" => VoiceConfig { gpu: false, ..Default::default() },
         Ok(model) => VoiceConfig { whisper_model: model, gpu: false, wake_model: "".into(), cpu_model: "".into(), slow_cpu_model: "".into(), ..Default::default() },
         Err(_) => VoiceConfig::default(),
     }
@@ -44,13 +45,112 @@ fn load_stt(cfg: &VoiceConfig) -> Stt {
 #[test]
 #[ignore]
 fn fetch_voice_test_models() {
-    let mut files = models::required(&test_cfg());
+    let cfg = test_cfg();
+    let mut files = models::required(&cfg);
+    // (On a GPU, only if asked for: most tests have whisper there.)
+    files.extend(models::parakeet_path(&cfg).filter(|_| !cfg.gpu).iter().flat_map(|dir| models::Ear::Parakeet.files(dir, false)));
     files.push(models::speaker_file());
     for m in files.iter().filter(|m| !models::verified(m)) {
         eprintln!("fetching {}", m.path.display());
         models::download(m, |_, _| {}).unwrap();
         assert!(models::verified(m), "{} doesn't check out", m.path.display());
     }
+}
+
+/// Without a GPU, Parakeet and Cohere hear the languages they know, and whisper
+/// the rest.
+#[test]
+#[ignore = "needs the models"]
+fn the_model_goes_with_the_language() {
+    let cfg = VoiceConfig { gpu: false, ..Default::default() };
+    let models = models::speech_models(&cfg);
+    let load = |m: &models::SpeechModels, language| Stt::load(m, language, false, &cfg.wake_phrase).unwrap();
+    let stt = load(&models, "de");
+    assert_eq!((stt.model.as_str(), &stt.cpu_fallback, stt.separate_wake()), ("parakeet-ultra", &None, false));
+    assert!(["de", "en", "sv"].iter().all(|l| stt.suits(l)) && !["ja", "el", "tr", "auto"].iter().any(|l| stt.suits(l)));
+    let stt = load(&models, "ja");
+    assert_eq!((stt.model.as_str(), &stt.cpu_fallback, stt.separate_wake()), ("cohere-nano", &None, false));
+    assert!(["ja", "zh", "el"].iter().all(|l| stt.suits(l)) && !["en", "tr", "auto"].iter().any(|l| stt.suits(l)));
+    let stt = load(&models, "tr");
+    assert!(stt.model.starts_with("ggml-") && stt.suits("hi") && stt.suits("auto") && !stt.suits("en") && !stt.suits("ja"));
+    // There, but it won't run: whisper does it, and that's not tried over and over.
+    let broken = std::env::temp_dir().join(format!("fsc-broken-ears-{}", std::process::id())).join("other");
+    std::fs::create_dir_all(&broken).unwrap();
+    for f in models::Ear::ALL.into_iter().flat_map(|e| [e.files(&broken, true), e.files(&broken, false)]).flatten() {
+        std::fs::write(f.path, "{}").unwrap();
+    }
+    let all_broken = models::SpeechModels { parakeet: Some(broken.clone()), cohere: Some(broken.clone()), ..models.clone() };
+    for language in ["en", "ja"] {
+        let stt = load(&all_broken, language);
+        assert!(stt.model.starts_with("ggml-") && stt.suits(language));
+    }
+    std::fs::remove_dir_all(broken.parent().unwrap()).unwrap();
+    // One of them turned off changes nothing for the other.
+    let stt = load(&models::SpeechModels { cohere: None, ..models.clone() }, "ja");
+    assert!(stt.model.starts_with("ggml-") && stt.suits("ja") && stt.suits("el") && !stt.suits("en"));
+    // With nothing but whisper there, nothing changes with the language.
+    let stt = load(&models::SpeechModels { parakeet: None, cohere: None, ..models }, "ja");
+    assert!(stt.suits("en"));
+}
+
+/// With a fast GPU too, but for the languages whisper hears better there.
+#[test]
+#[ignore = "needs the models and a fast GPU"]
+fn a_fast_gpu_has_whisper_for_some_languages() {
+    let cfg = VoiceConfig::default();
+    let models = models::speech_models(&cfg);
+    let load = |language| Stt::load(&models, language, true, &cfg.wake_phrase).unwrap();
+    let stt = load("en");
+    assert_eq!((stt.model.as_str(), &stt.wants, stt.on_gpu()), ("parakeet-ultra", &None, cfg!(feature = "voice-gpu")));
+    assert!(stt.suits("de") && !stt.suits("sv") && !stt.suits("ja"));
+    drop(stt);
+    let stt = load("ko");
+    assert_eq!((stt.model.as_str(), &stt.wants, stt.on_gpu()), ("cohere-nano", &None, cfg!(feature = "voice-gpu")));
+    assert!(stt.suits("el") && !stt.suits("sv") && !stt.suits("en"));
+    drop(stt);
+    let stt = load("sv");
+    assert!(stt.model.starts_with("ggml-") && stt.on_gpu() && stt.wants.is_none());
+    assert!(stt.suits("da") && stt.suits("tr") && !stt.suits("ja") && !stt.suits("en"));
+    // Not downloaded yet: whisper, and it says what to get.
+    let nowhere = models::SpeechModels { parakeet: Some("/nowhere/parakeet-ultra".into()), cohere: Some("/nowhere/cohere-nano".into()), ..models.clone() };
+    for (language, encoder) in [("en", if cfg!(feature = "voice-gpu") { "parakeet-ultra/encoder-gpu.onnx" } else { "parakeet-ultra/encoder.onnx" }), ("zh", "cohere-nano/encoder.onnx")] {
+        let stt = Stt::load(&nowhere, language, true, &cfg.wake_phrase).unwrap();
+        assert!(stt.model.starts_with("ggml-") && stt.suits(language));
+        assert_eq!(stt.wants.as_deref(), Some(std::path::Path::new("/nowhere").join(encoder).as_path()));
+    }
+}
+
+/// The voice and Parakeet share the graphics: neither may spoil the other's work.
+#[test]
+#[ignore = "needs the models"]
+fn it_hears_while_it_speaks() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let cfg = VoiceConfig::default();
+    let stt = Stt::load(&models::speech_models(&cfg), "en", true, &cfg.wake_phrase).unwrap();
+    let mut tts = Tts::load(test_env(), "en-NewYorkMan-supertonic", 1.0, true).unwrap();
+    println!("hears on the {}, speaks on {:?}", if stt.on_gpu() { "graphics" } else { "CPU" }, tts.on());
+    let mut pcm = Vec::new();
+    io::Resampler::new(supertonic::SAMPLE_RATE, MIC_RATE).push(&tts.synth("What is the weather like in London today?").unwrap(), &mut pcm);
+    let hear = || stt.hear(Listen::Said, &pcm, &AtomicBool::new(false)).unwrap();
+    let alone = hear();
+    assert!(alone.contains("weather like in London"), "{alone:?}");
+    let done = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            for i in 0..60 {
+                assert!(!tts.synth(&format!("This is sentence number {i}, said while something else is heard.")).unwrap().is_empty());
+            }
+            done.store(true, Ordering::SeqCst);
+        });
+        let (mut times, mut slowest) = (0, Duration::ZERO);
+        while !done.load(Ordering::SeqCst) {
+            let t = Instant::now();
+            assert_eq!(hear(), alone);
+            (times, slowest) = (times + 1, slowest.max(t.elapsed()));
+        }
+        println!("heard {times} times meanwhile, at most {slowest:.2?} each");
+        assert!(times > 5);
+    });
 }
 
 /// Supertonic says what FSC itself says, in each of its languages; whisper,
@@ -68,7 +168,7 @@ fn supertonic_round_trip() {
     let set = |name: &str| std::env::var(name).ok();
     let list = |name: &str, usual: &str| set(name).unwrap_or(usual.into()).split(',').map(str::to_string).collect::<Vec<_>>();
     let base = test_cfg();
-    let only = models::SpeechModels { main: models::whisper_path(&base), wake: None, cpu: None, slow: None };
+    let only = models::SpeechModels { main: models::whisper_path(&base), wake: None, cpu: None, slow: None, parakeet: None, cohere: None };
     let stt = Stt::load(&only, "en", base.gpu, &base.wake_phrase).unwrap();
     for m in models::voice_files("en-F1-supertonic").iter().filter(|m| !m.path.exists()) {
         models::download(m, |_, _| {}).unwrap();
@@ -137,7 +237,7 @@ fn supertonic_round_trip() {
 fn phrase_in_other_languages() {
     let list = |name: &str, usual: &str| std::env::var(name).unwrap_or(usual.into()).split(',').map(str::to_string).collect::<Vec<_>>();
     let cfg = test_cfg();
-    let only = models::SpeechModels { main: models::whisper_path(&cfg), wake: None, cpu: None, slow: None };
+    let only = models::SpeechModels { main: models::whisper_path(&cfg), wake: None, cpu: None, slow: None, parakeet: None, cohere: None };
     let stt = Stt::load(&only, "en", cfg.gpu, &cfg.wake_phrase).unwrap();
     let said = [
         ("ru", "Кастард фиш", "какая завтра погода в Москве?"),
@@ -204,7 +304,7 @@ fn languages_round_trip() {
     use fsc_core::permission::{Answer, parse_answer};
     let env = test_env();
     let base = VoiceConfig::default();
-    let only = models::SpeechModels { main: models::whisper_path(&base), wake: None, cpu: None, slow: None };
+    let only = models::SpeechModels { main: models::whisper_path(&base), wake: None, cpu: None, slow: None, parakeet: None, cohere: None };
     let stt = Arc::new(Stt::load(&only, "en", base.gpu, &base.wake_phrase).unwrap());
     let fetch = |voice: &str| {
         for m in models::voice_files(voice) {
@@ -721,6 +821,81 @@ fn wake_detector_end_to_end() {
     let mut c = say(&mut tts, "and then we walked all the way down to the harbour to look at the boats.");
     c.extend(&silence);
     assert!(run(&mut vad, &c).is_none());
+}
+
+/// The same in languages Cohere and Parakeet hear: the phrase and a question
+/// as their speakers say them, alone and amid other talk, then "stop", "yes"
+/// and "no". `FSC_TEST_MODEL=parakeet` for the CPU, `usual` for the graphics;
+/// `FSC_TEST_LANGS` as above:
+/// `cargo test -p fsc-audio --release -- --ignored --nocapture other_languages_wake_it`
+#[test]
+#[ignore = "needs the models"]
+fn other_languages_wake_it() {
+    use fsc_core::permission::{Answer, parse_answer};
+    let _paced = pace_if_asked();
+    let mut vad = Vad::load(test_env(), &models::vad_path()).unwrap();
+    let (mut missed, mut weak) = (Vec::new(), Vec::new());
+    for (language, phrase, question, keeps, talk) in [
+        ("ja", "カスタードフィッシュ", "明日の東京の天気は？", "天気", "昨日は友達と海まで歩いて、船を見てから家に帰りました。"),
+        ("ko", "커스터드 피쉬", "내일 서울 날씨 어때?", "날씨", "어제는 친구와 바다까지 걸어가서 배를 보고 집에 돌아왔어요."),
+        ("ar", "كاسترد فيش", "كيف الطقس غدا في القاهرة؟", "الطقس", "مشينا أمس إلى الميناء لنرى القوارب وكان الجو جميلا."),
+        ("vi", "Custard fish", "ngày mai thời tiết thế nào?", "thời tiết", "Hôm qua chúng tôi đi bộ ra bến cảng để xem thuyền."),
+        ("el", "Custard fish", "τι καιρό θα κάνει αύριο στην Αθήνα;", "καιρό", "Χθες περπατήσαμε μέχρι το λιμάνι για να δούμε τις βάρκες."),
+        ("de", "Custard fish", "wie wird das Wetter morgen?", "Wetter", "Gestern sind wir zum Hafen gelaufen und haben uns die Boote angesehen."),
+    ] {
+        if std::env::var("FSC_TEST_LANGS").is_ok_and(|o| !o.split(',').any(|c| c == language)) {
+            continue;
+        }
+        let cfg = VoiceConfig { language: language.into(), ..test_cfg() };
+        let stt = Arc::new(load_stt(&cfg));
+        println!("{language}: {} on the {}", stt.model, if stt.on_gpu() { "GPU" } else { "CPU" });
+        assert!(!stt.wake_differs() || stt.model.starts_with("ggml-"));
+        for style in ["F5", "M5"] {
+            let mut tts = Tts::load(test_env(), &format!("{language}-{style}-supertonic"), 1.0, true).unwrap();
+            let mut say = |text: &str| {
+                let mut out = Vec::new();
+                io::Resampler::new(supertonic::SAMPLE_RATE, MIC_RATE).push(&tts.synth(text).unwrap(), &mut out);
+                out
+            };
+            for (how, text, wakes) in [("alone", format!("{phrase}, {question}"), true), ("amid talk", format!("{talk} {phrase}, {question}"), true), ("not said", talk.to_string(), false)] {
+                let audio = [vec![0.0; PREROLL], say(&text), vec![0.0; MIC_RATE as usize * 2]].concat();
+                vad.reset();
+                let mut det = WakeDetector::default();
+                let t = Instant::now();
+                let mut hit = None;
+                for c in audio.chunks(MIC_RATE as usize / 50) {
+                    tick();
+                    hit = hit.or_else(|| detect_wake(&mut det, c, &mut vad, &stt, &cfg, cfg.ignore_quieter_by, None));
+                }
+                while hit.is_none() && t.elapsed() < Duration::from_secs(30) && !det.jobs.is_empty() {
+                    tick();
+                    hit = det.poll(&cfg.wake_phrase, language);
+                }
+                println!("  {style} {how}: {hit:?}");
+                if hit.is_some() != wakes || hit.is_some_and(|(_, asked)| !asked.contains(keeps)) {
+                    missed.push(format!("{language} {style} {how}"));
+                }
+            }
+            // One word from a voice that isn't a person is a harsh test, so a
+            // few may go wrong.
+            let l = fsc_core::lang::find(language).unwrap();
+            let mut hear = |what, text: &str| {
+                let audio = [vec![0.0; PREROLL], say(text), vec![0.0; BARGE_ENDED]].concat();
+                stt.hear(what, &audio, &std::sync::atomic::AtomicBool::new(false)).unwrap()
+            };
+            let stop = fsc_core::commands::all(language).next().unwrap();
+            let (stopped, yes, no) = (hear(Listen::Over, stop), hear(Listen::Said, l.answers.consent[0]), hear(Listen::Said, l.answers.deny[0]));
+            println!("  {style} stop {stopped:?} yes {yes:?} no {no:?}");
+            let right = [
+                commands::heard(&stopped, language) == Some(commands::SpokenCommand::Stop),
+                parse_answer(&yes, l) == Some(Answer::Once),
+                parse_answer(&no, l) == Some(Answer::Deny),
+            ];
+            weak.extend(["stop", "yes", "no"].iter().zip(right).filter(|(_, ok)| !ok).map(|(what, _)| format!("{language} {style} {what}")));
+        }
+    }
+    println!("missed {missed:?}\nshort words not understood {weak:?}");
+    assert!(missed.len() <= 2 && weak.len() <= 6, "{missed:?} {weak:?}");
 }
 
 /// `FSC_TEST_PACED` set (as in CI): answers from the background come as on a
@@ -1516,11 +1691,56 @@ fn nothing_is_said_while_the_pc_is_analyzed() {
     assert!(matches!(events.try_recv(), Ok(AudioEvent::Voice { ok: false, .. })));
     e.queue_speech("Hello.".into());
     assert!(e.unsaid == ["Hello."] && events.try_recv().is_err());
-    (e.analyze_next, e.analyzing) = (false, Some(Later::ready(Err(anyhow::anyhow!("no models")))));
+    (e.analyze_next, e.analyzing) = (None, Some((Reload::Analysis, Later::ready(Err(anyhow::anyhow!("no models"))))));
     e.take_analysis();
     assert!(!e.being_analyzed() && e.unsaid.is_empty());
     assert!(matches!(events.try_recv(), Ok(AudioEvent::Analyzed(None))));
     assert!(matches!(events.try_recv(), Ok(AudioEvent::SpeakingDone)));
+}
+
+/// Another language's models are on their way: what's being said is still
+/// recorded, and heard with those.
+#[test]
+fn a_change_of_language_keeps_the_recording() {
+    let (tx, events) = mpsc::channel();
+    let mut e = Engine::new(VoiceConfig::default(), move |ev| {
+        let _ = tx.send(ev);
+    });
+    let coming = || Later::ready(Err(anyhow::anyhow!("no models")));
+    e.begin_listening(Mic::heard(&[]), false, Vec::new(), true, true);
+    assert!(matches!(events.try_recv(), Ok(AudioEvent::MicLive)));
+    // (There are none before this one either.)
+    e.command(Cmd::Language { whisper: "ja".into(), voice: String::new() });
+    assert!(e.only_reloading() && e.listening.is_some());
+    e.analyze_next = None;
+    e.analyzing = Some((Reload::Language, coming()));
+    let l = e.listening.as_mut().unwrap();
+    (l.speech_start, l.last_speech) = (Some(0), MIC_RATE as usize);
+    l.pcm = vec![0.1; MIC_RATE as usize];
+    e.command(Cmd::Finish);
+    // They didn't load, which it says, and that nothing was dictated.
+    assert!(!e.being_analyzed());
+    let said: Vec<_> = events.try_iter().filter(|ev| !matches!(ev, AudioEvent::Voice { .. })).collect();
+    assert!(
+        matches!(&said[..], [AudioEvent::Transcribing, AudioEvent::Analyzed(None), AudioEvent::Error(_), AudioEvent::Dictated(text)] if text.is_empty()),
+        "{said:?}"
+    );
+}
+
+/// Asked for while another language's models load, it comes after.
+#[test]
+fn the_pc_is_analyzed_after_a_change_of_language() {
+    let (tx, events) = mpsc::channel();
+    let mut e = Engine::new(VoiceConfig::default(), move |ev| {
+        let _ = tx.send(ev);
+    });
+    e.analyzing = Some((Reload::Language, Later::ready(Err(anyhow::anyhow!("no models")))));
+    e.command(Cmd::Analyze);
+    assert!(!e.only_reloading());
+    e.step_analyze();
+    e.take_analysis();
+    assert_eq!((e.analyze_next, e.analyzing.is_none()), (Some(Reload::Analysis), true));
+    assert!(events.try_recv().is_err(), "the UI waits for the analysis");
 }
 
 #[test]

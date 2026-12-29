@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "आपके कंप्यूटर को इसे सुनने में बहुत समय लगा।"
 "Your computer couldn't hear you." = "आपका कंप्यूटर आपको सुन नहीं सका।"
 "Your computer's speech recognition isn't ready yet." = "आपके कंप्यूटर की बोली पहचान अभी तैयार नहीं है।"
-"Your computer's speech recognition only knows English." = "आपके कंप्यूटर की बोली पहचान सिर्फ़ अंग्रेज़ी जानती है।"
+"Your computer's speech recognition doesn't know this language." = "आपके कंप्यूटर की बोली पहचान यह भाषा नहीं जानती।"
 "This phone's speech recognition failed ({why})." = "इस फ़ोन की बोली पहचान नाकाम रही ({why})।"
 "It was stopped on your computer." = "इसे आपके कंप्यूटर पर रोक दिया गया।"
 "Your computer" = "आपका कंप्यूटर"

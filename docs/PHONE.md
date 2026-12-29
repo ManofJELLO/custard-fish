@@ -85,15 +85,16 @@ open that page). `Texts.kt` looks at it each time the app comes into sight.
 With the setting "Let my computer hear me", or by itself when the phone can't hear its
 language (`Hearing.knows`), the phone sends its sound instead (`Afar.kt`; Opus, 24 kbit/s) and
 the computer writes it: `fsc-audio/src/afar.rs`, with the speech detector, end-of-turn model and
-Whisper that its own microphone has, and beside that. Nothing is recorded or asked there: the words
+speech model that its own microphone has, and beside that. Nothing is recorded or asked there: the words
 come back (`Hearing`, `Quiet`, `Said`), and what's done with them is up to the app, as with its own.
 
 - Its end is counted in sound, not by the clock, as that comes in lumps over a weak network.
 - The phone keeps what was said until it's written. If the line breaks, all of it goes again, and the
   computer takes the packets it hasn't had.
-- The words show while they're said if Whisper takes less than 0.4 s for them, else at each pause.
-- It knows any language Whisper does, whatever the computer's own is set to. (`….en` models only
-  know English, and it says so.)
+- The words show while they're said if the model takes less than 0.4 s for them, else at each pause.
+- It knows the languages of the model that's loaded for the computer's own language (`Stt::knows`): with
+  Whisper all of them (`….en` models only English), with Parakeet most of Europe's, with Cohere its 14.
+  For another the phone is told so, and nothing is made up.
 - On a desktop with a graphics card that was busy with something else, the question was written 0.6 to
   0.7 s after its last word.
 

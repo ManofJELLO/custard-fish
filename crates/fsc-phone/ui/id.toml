@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Komputer Anda terlalu lama mendengarnya."
 "Your computer couldn't hear you." = "Komputer Anda tidak dapat mendengar Anda."
 "Your computer's speech recognition isn't ready yet." = "Pengenalan suara di komputer Anda belum siap."
-"Your computer's speech recognition only knows English." = "Pengenalan suara di komputer Anda hanya mengerti bahasa Inggris."
+"Your computer's speech recognition doesn't know this language." = "Pengenalan suara di komputer Anda tidak mengerti bahasa ini."
 "This phone's speech recognition failed ({why})." = "Pengenalan suara di ponsel ini gagal ({why})."
 "It was stopped on your computer." = "Dihentikan di komputer Anda."
 "Your computer" = "Komputer Anda"

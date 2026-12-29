@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Tavs dators to klausījās pārāk ilgi."
 "Your computer couldn't hear you." = "Tavs dators nevarēja tevi sadzirdēt."
 "Your computer's speech recognition isn't ready yet." = "Tava datora runas atpazīšana vēl nav gatava."
-"Your computer's speech recognition only knows English." = "Tava datora runas atpazīšana prot tikai angļu valodu."
+"Your computer's speech recognition doesn't know this language." = "Tava datora runas atpazīšana neprot šo valodu."
 "This phone's speech recognition failed ({why})." = "Šī tālruņa runas atpazīšana neizdevās ({why})."
 "It was stopped on your computer." = "Tas tika apturēts tavā datorā."
 "Your computer" = "Tavs dators"

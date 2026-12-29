@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Tietokoneellasi kesti liian kauan kuulla tuo."
 "Your computer couldn't hear you." = "Tietokoneesi ei kuullut sinua."
 "Your computer's speech recognition isn't ready yet." = "Tietokoneesi puheentunnistus ei ole vielä valmis."
-"Your computer's speech recognition only knows English." = "Tietokoneesi puheentunnistus osaa vain englantia."
+"Your computer's speech recognition doesn't know this language." = "Tietokoneesi puheentunnistus ei osaa tätä kieltä."
 "This phone's speech recognition failed ({why})." = "Tämän puhelimen puheentunnistus epäonnistui ({why})."
 "It was stopped on your computer." = "Se pysäytettiin tietokoneellasi."
 "Your computer" = "Tietokoneesi"

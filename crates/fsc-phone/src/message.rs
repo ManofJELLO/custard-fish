@@ -119,9 +119,9 @@ pub enum FromComputer {
 /// agent's: the app says these in its own language.
 pub const STOPPED: &str = "It was stopped on your computer.";
 pub const NOT_READY: &str = "Your computer's speech recognition isn't ready yet.";
-pub const ONLY_ENGLISH: &str = "Your computer's speech recognition only knows English.";
+pub const OTHER_LANGUAGE: &str = "Your computer's speech recognition doesn't know this language.";
 pub const UNHEARD: &str = "Your computer couldn't hear you.";
-pub const ERRORS: [&str; 4] = [STOPPED, NOT_READY, ONLY_ENGLISH, UNHEARD];
+pub const ERRORS: [&str; 4] = [STOPPED, NOT_READY, OTHER_LANGUAGE, UNHEARD];
 
 /// A question and its answer, as the computer shows them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

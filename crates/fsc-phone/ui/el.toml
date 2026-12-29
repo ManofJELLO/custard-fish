@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Ο υπολογιστής σου άργησε πολύ να το ακούσει."
 "Your computer couldn't hear you." = "Ο υπολογιστής σου δεν μπόρεσε να σε ακούσει."
 "Your computer's speech recognition isn't ready yet." = "Η αναγνώριση ομιλίας του υπολογιστή σου δεν είναι έτοιμη ακόμα."
-"Your computer's speech recognition only knows English." = "Η αναγνώριση ομιλίας του υπολογιστή σου ξέρει μόνο αγγλικά."
+"Your computer's speech recognition doesn't know this language." = "Η αναγνώριση ομιλίας του υπολογιστή σου δεν ξέρει αυτή τη γλώσσα."
 "This phone's speech recognition failed ({why})." = "Η αναγνώριση ομιλίας αυτού του τηλεφώνου απέτυχε ({why})."
 "It was stopped on your computer." = "Σταμάτησε από τον υπολογιστή σου."
 "Your computer" = "Ο υπολογιστής σου"

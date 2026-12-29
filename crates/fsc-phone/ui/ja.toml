@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "パソコンでの聞き取りに時間がかかりすぎました。"
 "Your computer couldn't hear you." = "パソコンで聞き取れませんでした。"
 "Your computer's speech recognition isn't ready yet." = "パソコンの音声認識はまだ準備中です。"
-"Your computer's speech recognition only knows English." = "パソコンの音声認識は英語にしか対応していません。"
+"Your computer's speech recognition doesn't know this language." = "パソコンの音声認識はこの言語に対応していません。"
 "This phone's speech recognition failed ({why})." = "このスマートフォンの音声認識に失敗しました（{why}）。"
 "It was stopped on your computer." = "パソコン側で停止されました。"
 "Your computer" = "パソコン"

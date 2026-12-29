@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "A számítógépednek túl sokáig tartott ezt meghallani."
 "Your computer couldn't hear you." = "A számítógéped nem hallott téged."
 "Your computer's speech recognition isn't ready yet." = "A számítógéped beszédfelismerése még nincs kész."
-"Your computer's speech recognition only knows English." = "A számítógéped beszédfelismerése csak angolul tud."
+"Your computer's speech recognition doesn't know this language." = "A számítógéped beszédfelismerése nem tudja ezt a nyelvet."
 "This phone's speech recognition failed ({why})." = "A telefon beszédfelismerése nem sikerült ({why})."
 "It was stopped on your computer." = "Leállították a számítógépeden."
 "Your computer" = "A számítógéped"

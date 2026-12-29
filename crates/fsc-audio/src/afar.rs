@@ -44,8 +44,8 @@ pub enum HeardAfar {
 pub enum Unheard {
     /// The speech model isn't loaded (yet).
     NotReady,
-    /// It's one that only knows English.
-    OnlyEnglish,
+    /// It doesn't know their language: it's the one for this PC's.
+    OtherLanguage,
     Failed,
 }
 
@@ -111,8 +111,8 @@ impl Ears {
     fn hear(&self, mut vad: Vad, how: &Afar, from: &mpsc::Receiver<Piece>, say: &Say) -> anyhow::Result<Option<String>> {
         let stt = &self.stt;
         let language = known(&how.language);
-        if stt.model.contains(".en") && language != "en" {
-            say(HeardAfar::Failed(Unheard::OnlyEnglish));
+        if !stt.knows(&language) {
+            say(HeardAfar::Failed(Unheard::OtherLanguage));
             return Ok(None);
         }
         let mut pcm: Vec<f32> = Vec::new();

@@ -148,8 +148,8 @@ pub fn report(cfg: &VoiceConfig) -> anyhow::Result<()> {
     if !missing.is_empty() {
         anyhow::bail!("missing models (run `fsc fetch-models`): {}", missing.iter().map(|m| m.label).collect::<Vec<_>>().join(", "));
     }
-    let env = ort::init().with_name("fsc-report").build()?;
-    let mut vad = Vad::load(&env, &models::vad_path())?;
+    let env = crate::onnx()?;
+    let mut vad = Vad::load(env, &models::vad_path())?;
 
     let Some(name) = crate::test_voice(cfg) else {
         // Hearing can be timed all the same, with a sound that isn't speech.
@@ -166,7 +166,7 @@ pub fn report(cfg: &VoiceConfig) -> anyhow::Result<()> {
         return Ok(());
     };
     let t = Instant::now();
-    let mut tts = Tts::load_knowing(&env, &name, cfg.speech_rate, cfg.gpu, crate::voice_place_file().as_deref())?;
+    let mut tts = Tts::load_knowing(env, &name, cfg.speech_rate, cfg.gpu, crate::voice_place_file().as_deref())?;
     println!("voice      {name}, loaded in {:.1}s", secs(t));
     let t = Instant::now();
     let pcm = tts.synth(QUESTION)?;

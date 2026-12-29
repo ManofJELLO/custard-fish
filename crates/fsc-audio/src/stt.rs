@@ -1,5 +1,6 @@
 //! Speech to text with whisper.cpp, on the GPU through Vulkan (AMD, Intel and
-//! NVIDIA alike), else on the CPU.
+//! NVIDIA alike), else on the CPU; and with Parakeet or Cohere, on either, for
+//! the languages they know (`parakeet`, `cohere`; which: `models::Ear`).
 
 use anyhow::{Context, Result, anyhow};
 use std::cell::Cell;
@@ -8,8 +9,12 @@ use std::sync::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
-use fsc_core::models::SpeechModels;
+use fsc_core::models::{self, Ear, SpeechModels};
 use fsc_core::timings::{self, Problem, Step, took, went_wrong};
+use crate::cohere::Cohere;
+use crate::parakeet::Parakeet;
+use crate::supertonic::On;
+use crate::voice_place::Place;
 use crate::speeds::{self, FineCpu, SlowCpu, SlowGpu, Speeds};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
@@ -28,8 +33,9 @@ pub struct Stt {
     pub cpu_fallback: Option<String>,
     /// The file name of the model that hears what's said.
     pub model: String,
-    /// The CPU is slow enough for `voice.slow_cpu_model`, and it isn't
-    /// downloaded: where it goes.
+    /// The CPU is slow enough for `voice.slow_cpu_model`, or an `Ear` would do
+    /// better than whisper, and it isn't downloaded: where it goes (for an
+    /// `Ear`, its encoder).
     pub wants: Option<PathBuf>,
     /// See `speech_first`.
     speech_first: AtomicBool,
@@ -49,15 +55,43 @@ pub struct Stt {
     /// The GPU's models, the small one (if any) and the main one, if it may
     /// be used.
     gpu_try: Option<(Option<PathBuf>, PathBuf)>,
+    /// Those that are there for the languages they know, and that this PC can
+    /// run as far as is known.
+    ears: Vec<Ear>,
+    /// Where those this PC may use go, and whether they're to use the graphics.
+    folders: Vec<(Ear, PathBuf)>,
+    graphics: bool,
+    /// This PC has no GPU that's fast enough for whisper. (`false`: it has, or
+    /// that's not known, as whisper wasn't needed.)
+    no_fast_gpu: bool,
 }
 
-/// A whisper model, ready to run.
+/// What does the hearing.
+enum Engine {
+    Whisper { _ctx: WhisperContext, state: Mutex<WhisperState> },
+    Parakeet(Box<Mutex<Parakeet>>),
+    Cohere(Box<Mutex<Cohere>>),
+}
+
+/// What helps a model along.
+#[derive(Clone, Copy, Default)]
+struct Hints<'a> {
+    /// Whisper and Cohere: the language spoken, or "auto".
+    language: &'a str,
+    /// Whisper: text it takes to come before.
+    prompt: &'a str,
+    /// Parakeet and Cohere: what may well be said on its own (`Parakeet::hear`).
+    known: &'a [&'a str],
+}
+
+/// A speech model, ready to run.
 struct Model {
     /// Its file's name.
     name: String,
-    _ctx: WhisperContext,
-    state: Mutex<WhisperState>,
-    on_cpu: bool,
+    engine: Engine,
+    /// Where it runs, as of the last run: an `Ear` goes on with the CPU when
+    /// the graphics fail it.
+    on_cpu: AtomicBool,
     /// It can skip most of the silence whisper pads each clip with
     /// (`window`): the least to go through for a brief clip.
     short_window: Option<usize>,
@@ -132,6 +166,9 @@ unsafe extern "C" fn stopped(stop: *mut std::ffi::c_void) -> bool {
 /// built-in graphics can be slower than its processor.
 const SLOW_SMALL_ON_GPU: Duration = Duration::from_millis(600);
 const SLOW_ON_GPU: Duration = Duration::from_millis(3000);
+/// Over this, an `Ear` on the graphics is compared with the CPU: those built
+/// into a processor may be the slower of the two.
+const EAR_QUICK: Duration = Duration::from_millis(200);
 pub(crate) const SLOW_ON_CPU: Duration = Duration::from_millis(2000);
 
 /// The longest a check for the wake phrase waits for the voice.
@@ -329,6 +366,116 @@ fn load_on_gpu(m: &SpeechModels, known: bool) -> Result<std::result::Result<(Mod
     Ok(Ok((main, wake)))
 }
 
+/// `ear` from `dir`, where it runs best. `None`: its files aren't there, or
+/// this PC can't run it or is too slow for it. `graphics`: it may use them,
+/// going by what `file` says of this PC and keeping there what's found out.
+fn load_ear(ear: Ear, dir: &Path, graphics: bool, file: Option<&Path>) -> Option<Model> {
+    let load = |on, limit| {
+        let engine = timed(Step::StartMainModel, || match ear {
+            Ear::Parakeet => Parakeet::load(dir, on).map(|p| Engine::Parakeet(Box::new(Mutex::new(p)))),
+            Ear::Cohere => Cohere::load(dir, on).map(|c| Engine::Cohere(Box::new(Mutex::new(c)))),
+        });
+        let model = match engine {
+            Ok(engine) => Model::new(file_name(dir), engine, on == On::Cpu, None),
+            Err(e) => {
+                eprintln!("fsc: {} didn't load: {e:#}", ear.name());
+                return Tried::Failed;
+            }
+        };
+        let t = timed(Step::StartMainTest, || model.time(limit, false, &AtomicBool::new(false)));
+        // (It goes on with the CPU when the graphics fail it.)
+        if t >= FAILED || on == On::Graphics && model.on_cpu() {
+            return Tried::Failed;
+        }
+        if t > SLOW_ON_CPU {
+            eprintln!("fsc: {} takes {:.1}s for a word on the {}", ear.name(), t.as_secs_f32(), if on == On::Cpu { "CPU" } else { "graphics" });
+            return Tried::Slow;
+        }
+        Tried::Fine(model, t)
+    };
+    let mut place = Place::read(file);
+    if place.too_slow(graphics) {
+        eprintln!("fsc: {} is too slow on this PC, as the last starts found (Analyze PC tries it again)", ear.name());
+        return None;
+    }
+    let mut on_graphics = None;
+    if graphics && ear.ready(dir, true) {
+        if place.graphics_end_it() {
+            eprintln!("fsc: {} leaves the graphics alone: fscd ended each time it tried them", ear.name());
+        } else if place.best() != Some(On::Cpu) {
+            // Some drivers end the whole program.
+            place.trying();
+            on_graphics = Some(load(On::Graphics, EAR_QUICK));
+            place.tried();
+        }
+    }
+    let on_cpu = match &on_graphics {
+        // (Once found the best, slow now is a game, say.)
+        Some(Tried::Fine(_, t)) if *t <= EAR_QUICK || place.best() == Some(On::Graphics) => None,
+        _ if ear.ready(dir, false) => Some(load(On::Cpu, SLOW_ON_CPU)),
+        _ => None,
+    };
+    let measured = |tried: &Option<Tried>| matches!(tried, Some(Tried::Fine(..) | Tried::Slow));
+    let compared = measured(&on_graphics) && measured(&on_cpu);
+    let slow = matches!(on_cpu, Some(Tried::Slow));
+    let fine = |tried| if let Some(Tried::Fine(model, t)) = tried { Some((model, t)) } else { None };
+    let best = match (fine(on_graphics), fine(on_cpu)) {
+        (Some(g), Some(c)) => Some(if g.1 <= c.1 { g } else { c }),
+        (g, c) => g.or(c),
+    };
+    if best.is_some() || slow {
+        place.was_slow(graphics, best.is_none());
+    }
+    let (model, t) = best?;
+    // Graphics that only failed may do the next time.
+    if graphics && (compared && (!model.on_cpu() || place.best().is_none()) || !model.on_cpu() && t <= EAR_QUICK) {
+        place.found(if model.on_cpu() { On::Cpu } else { On::Graphics });
+    }
+    Some(model)
+}
+
+/// What came of trying a model.
+enum Tried {
+    /// How long it took over a second of silence.
+    Fine(Model, Duration),
+    /// It's of no use.
+    Slow,
+    /// It didn't load, or didn't run.
+    Failed,
+}
+
+/// Where `ear` runs best on this PC, beside `file`, which says how fast it is.
+fn ear_place(ear: Ear, file: &Path) -> PathBuf {
+    file.with_file_name(match ear {
+        Ear::Parakeet => "hearing-place.json",
+        Ear::Cohere => "hearing-place-cohere.json",
+    })
+}
+
+/// What may be said on its own in `language`, in a word or two: the answers to
+/// a question, and with `over` what's said over a reply. Not English's as well,
+/// as it was only tried without (`parakeet::AS_GOOD`).
+pub(crate) fn said_alone(language: &str, over: bool) -> Vec<&'static str> {
+    let answers = fsc_core::lang::find(language).map(|l| &l.answers);
+    // (All of them, those that mean neither too: a word that isn't there may
+    // be taken for one that is.)
+    let answers = answers.into_iter().flat_map(|a| a.consent.iter().chain(a.deny).chain(a.agree).chain(a.hedges)).copied();
+    let commands = over.then(|| fsc_core::commands::all(language)).into_iter().flatten();
+    // Not "k" or "y", nor Vietnamese's "ko", which are for what's typed.
+    let typed = |w: &str| w.is_ascii() && w.len() == 1 || language == "vi" && w == "ko";
+    answers.chain(commands).filter(|w| !typed(w)).collect()
+}
+
+/// `Stt::knows`, of `ear`, or else of whisper's `model`.
+fn knows(ear: Option<Ear>, model: &str, language: &str) -> bool {
+    match ear {
+        None => language == "en" || !model.contains(".en"),
+        // (It can't be told the language: it finds out. Greek it knows a little.)
+        Some(Ear::Parakeet) => matches!(language, "auto" | "el") || Ear::of(language) == Some(Ear::Parakeet),
+        Some(Ear::Cohere) => language == "auto" || models::cohere_knows(language),
+    }
+}
+
 /// The CPU's models: the smaller pair if it's downloaded, or the slow PC's
 /// one if that's still slow. The paths are the main one's, and the slow PC's
 /// if it's called for but isn't there (`Stt::wants`). `speeds`: what's known
@@ -424,6 +571,10 @@ fn load_on_cpu(m: &SpeechModels, speeds: &mut Speeds) -> Result<(Model, Option<M
     Ok((main, wake, path, wants))
 }
 
+fn say_ear(ear: Ear, model: &Model) {
+    eprintln!("fsc: speech is heard by {} ({}), on the {}", ear.name(), ear.setting(), if model.on_cpu() { "CPU" } else { "graphics" });
+}
+
 impl Stt {
     /// `m.wake`: the wake phrase's own model, if it has one. If that one
     /// can't be loaded, the main model listens for the phrase too. Without a
@@ -448,7 +599,17 @@ impl Stt {
         let key = file.map(|_| speeds::key(m, &gpu_name())).unwrap_or_default();
         let known = file.map(|f| Speeds::read(f, &key)).unwrap_or_default();
         let mut speeds = known.clone();
-        let on_gpu = if !gpu {
+        // What an `Ear` hears as well as whisper does on a fast GPU, it hears
+        // whatever this PC has. The rest it knows, only without one.
+        let wanted = Ear::of(language).and_then(|ear| Some((ear, m.folder(ear)?)));
+        let graphics = gpu && !gpus.is_empty() && cfg!(feature = "voice-gpu");
+        let try_ear = |(ear, dir): (Ear, &PathBuf)| load_ear(ear, dir, graphics, file.map(|f| ear_place(ear, f)).as_deref());
+        let first = wanted.filter(|_| !models::whisper_hears_better(language));
+        let mut heard_by = first.and_then(try_ear);
+        let no_gpu = !gpu || gpus.is_empty() || known.gpu.as_ref().is_some_and(|g| g.sure);
+        let on_gpu = if heard_by.is_some() {
+            Err((String::new(), if !gpu { "turned off" } else if gpus.is_empty() { "none found" } else { "slower than the CPU, or not usable" }))
+        } else if !gpu {
             Err(("voice.gpu is off".to_string(), "turned off"))
         } else if gpus.is_empty() {
             Err(("no Vulkan GPU found (is your graphics driver's Vulkan package installed?)".into(), "none found"))
@@ -463,19 +624,41 @@ impl Stt {
                 }
             })
         };
-        let gpu_problem = on_gpu.as_ref().err().map(|(_, short)| *short);
+        let gpu_problem = on_gpu.as_ref().err().map(|(_, short)| *short).filter(|_| heard_by.as_ref().is_none_or(Model::on_cpu));
+        let no_fast_gpu = no_gpu || heard_by.is_none() && on_gpu.is_err();
+        let tried = first.is_some() || wanted.is_some() && on_gpu.is_err();
+        // It isn't there: which of its files this PC needs.
+        let missing = |fast_gpu: bool| {
+            let graphics = graphics && fast_gpu;
+            let (ear, dir) = wanted.filter(|(ear, dir)| !ear.files(dir, graphics).iter().all(|m| m.path.exists()))?;
+            Some(dir.join(ear.encoder(graphics)))
+        };
         let (main, wake, path, wants) = match on_gpu {
             Ok((main, wake)) => {
                 // It was only busy last time, if it was slow.
                 (speeds.gpu, speeds.gpu_fine) = (None, true);
                 eprintln!("fsc: speech recognition runs on the GPU: {}", gpu_name());
-                (main, wake, m.main.clone(), None)
+                (main, wake, m.main.clone(), first.and_then(|_| missing(true)))
+            }
+            Err(_) if heard_by.is_some() => {
+                let (main, (ear, dir)) = (heard_by.take().expect("it's there"), wanted.expect("so it was wanted"));
+                say_ear(ear, &main);
+                (main, None, dir.clone(), None)
             }
             Err((why, _)) => {
                 eprintln!("fsc: speech recognition runs on the CPU: {why}");
                 eprintln!("fsc: its CPU code uses {}, with {} threads", crate::cpu::features(), crate::cpu::threads());
-                let (main, wake, path, wants) = load_on_cpu(m, &mut speeds)?;
-                if path != m.main {
+                let heard_by = wanted.filter(|_| first.is_none()).and_then(|w| Some((try_ear(w)?, w.1)));
+                let (main, wake, path, wants) = match heard_by {
+                    Some((model, dir)) => (model, None, dir.clone(), None),
+                    None => {
+                        let (main, wake, path, wants) = load_on_cpu(m, &mut speeds)?;
+                        (main, wake, path, missing(false).or(wants))
+                    }
+                };
+                if let Some(ear) = main.ear() {
+                    say_ear(ear, &main);
+                } else if path != m.main {
                     eprintln!("fsc: speech is heard by the smaller {} (voice.cpu_model; \"\" keeps {})", file_name(&path), file_name(&m.main));
                 } else if m.cpu.is_some() {
                     eprintln!("fsc: {} is slow there; `fsc fetch-models` gets the smaller voice.cpu_model", file_name(&path));
@@ -490,7 +673,19 @@ impl Stt {
             speeds.write(f, &key);
         }
         let there = |p: &Option<PathBuf>| p.as_ref().is_some_and(|p| p.exists());
-        let has_smaller = if main.on_cpu { there(&m.slow) } else { m.cpu.as_ref().is_some_and(|(p, _)| p.exists()) };
+        let has_smaller = if main.ear().is_some() {
+            false
+        } else if main.on_cpu() {
+            there(&m.slow)
+        } else {
+            m.cpu.as_ref().is_some_and(|(p, _)| p.exists())
+        };
+        let ear = main.ear();
+        let too_slow = |ear| file.is_some_and(|f| Place::read(Some(&ear_place(ear, f))).too_slow(graphics));
+        let there = |ear: Ear| m.folder(ear).is_some_and(|dir| ear.ready(dir, false) || graphics && ear.ready(dir, true)) && !too_slow(ear);
+        // (Tried, it would be in use if it could.)
+        let untried = |e: &Ear| !(tried && wanted.is_some_and(|(w, _)| w == *e));
+        let ears = Ear::ALL.into_iter().filter(|e| ear == Some(*e) || untried(e) && there(*e)).collect();
         timings::hearing(timings::Hearing {
             gpu: (!gpus.is_empty()).then(gpu_name),
             gpu_problem,
@@ -503,7 +698,8 @@ impl Stt {
             wake,
             language: Mutex::new(language.to_string()),
             wake_phrase: Mutex::new(wake_phrase.to_string()),
-            cpu_fallback: (path != m.main).then(|| file_name(&path)),
+            // (An `Ear` doesn't hear any worse.)
+            cpu_fallback: (path != m.main && ear.is_none()).then(|| file_name(&path)),
             model: file_name(&path),
             wants,
             speech_first: AtomicBool::new(false),
@@ -514,6 +710,10 @@ impl Stt {
             retired: AtomicBool::new(false),
             has_smaller,
             gpu_try: gpu.then(|| (m.wake.clone(), m.main.clone())),
+            ears,
+            folders: Ear::ALL.into_iter().filter_map(|e| Some((e, m.folder(e)?.clone()))).collect(),
+            graphics: graphics && !no_fast_gpu,
+            no_fast_gpu,
         })
     }
 
@@ -522,6 +722,9 @@ impl Stt {
     pub fn analyze(m: &SpeechModels, language: &str, gpu: bool, wake_phrase: &str, file: Option<&Path>) -> Result<Self> {
         if let Some(f) = file {
             let _ = std::fs::remove_file(f);
+            for ear in Ear::ALL {
+                let _ = std::fs::remove_file(ear_place(ear, f));
+            }
         }
         ANALYZING.set(true);
         let done = Self::load_knowing(m, language, gpu, wake_phrase, file);
@@ -561,12 +764,14 @@ impl Stt {
             t => Some(t.min(time(model, limit)?)),
         };
         let mut same = true;
-        if self.main.on_cpu {
+        if self.main.on_cpu() {
             let Some(t) = twice(&self.main, SLOW_ON_CPU) else { return false };
             if t >= FAILED {
                 return true; // says nothing about its speed
             }
-            if let Some(slow) = known.cpu {
+            if self.main.ear().is_some() {
+                // What's known of the CPU is about whisper.
+            } else if let Some(slow) = known.cpu {
                 let slower = known.slower_again(speeds::much_slower(slow.smaller, t));
                 known.cpu = slow.again(t, slower);
                 same = known.cpu.is_some();
@@ -694,7 +899,7 @@ impl Stt {
     /// reply always works.
     pub fn wait_for_speech(&self) {
         let t = Instant::now();
-        while self.main.on_cpu && self.speech_first.load(Ordering::Relaxed) && t.elapsed() < SPEECH_FIRST_MAX {
+        while self.main.on_cpu() && self.speech_first.load(Ordering::Relaxed) && t.elapsed() < SPEECH_FIRST_MAX {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -708,6 +913,28 @@ impl Stt {
         *self.language.lock().unwrap_or_else(|e| e.into_inner()) = language.to_string();
     }
 
+    /// These are the models for `language`: an `Ear` for one it knows, unless
+    /// there's a fast GPU and whisper hears it better there; whisper for another.
+    pub fn suits(&self, language: &str) -> bool {
+        let ear = Ear::of(language).filter(|e| self.ears.contains(e) && (self.no_fast_gpu || !models::whisper_hears_better(language)));
+        self.main.ear() == ear
+    }
+
+    /// What's said in `language` ("auto": who knows which) can be heard with
+    /// these models, be there a better one for it or not.
+    pub fn knows(&self, language: &str) -> bool {
+        knows(self.main.ear(), &self.model, language)
+    }
+
+    /// Whisper hears `language` for want of a better one that isn't downloaded:
+    /// where that goes (its encoder), as `wants` says for the first language.
+    pub fn lacks(&self, language: &str) -> Option<PathBuf> {
+        let ear = Ear::of(language).filter(|_| self.no_fast_gpu || !models::whisper_hears_better(language))?;
+        let (_, dir) = self.folders.iter().find(|(e, _)| *e == ear)?;
+        let there = ear.files(dir, self.graphics).iter().all(|m| m.path.exists());
+        (self.main.ear().is_none() && !there).then(|| dir.join(ear.encoder(self.graphics)))
+    }
+
     fn languages(&self) -> (String, String) {
         let language = self.language.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let phrase = self.wake_phrase.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -719,10 +946,19 @@ impl Stt {
         self.languages().0
     }
 
-    /// The wake phrase is said in another language than the rest.
+    /// The wake phrase is said in another language than the rest, so that has
+    /// to be heard again in its own.
     pub fn wake_differs(&self) -> bool {
         let (language, phrase) = self.languages();
-        wake_language(&phrase, &language) != language
+        self.wake_language(&phrase, &language) != language
+    }
+
+    /// `wake_language`, for these models. An `Ear` hears both at once: Parakeet
+    /// can't be told the language, and Cohere hears "custard fish" better as
+    /// it's said in the one that's spoken (145 of 160 in four languages, not
+    /// 102).
+    fn wake_language(&self, phrase: &str, language: &str) -> String {
+        if self.main.ear().is_some() { language.into() } else { wake_language(phrase, language) }
     }
 
     /// What was said, in the language spoken. `pcm`: mono f32 at 16 kHz.
@@ -739,16 +975,20 @@ impl Stt {
     pub fn hear(&self, what: Listen, pcm: &[f32], stop: &AtomicBool) -> Result<String> {
         let _heed = self.heed();
         let (language, phrase) = self.languages();
+        // Whisper isn't told these.
+        let alone = |over| if self.main.ear().is_some() { said_alone(&language, over) } else { Vec::new() };
+        let main = |prompt: &str, known: &[&str]| self.main.run(pcm, Hints { language: &language, prompt, known }, stop);
         match what {
-            Listen::Said => self.main.run(pcm, &language, &prompt_for(&language, &phrase), stop),
-            Listen::Unprompted => self.main.run(pcm, &language, "", stop),
+            Listen::Said => main(&prompt_for(&language, &phrase), &alone(false)),
+            Listen::Unprompted => main("", &[]),
             Listen::Over => {
                 let prompt = if language == "en" { OVER_PROMPT.to_string() } else { prompt_for(&language, &phrase) };
-                self.main.run(pcm, &language, &prompt, stop)
+                main(&prompt, &alone(true))
             }
             Listen::Wake => {
-                let language = wake_language(&phrase, &language);
-                self.wake.as_ref().unwrap_or(&self.main).run(pcm, &language, &prompt_for(&language, &phrase), stop)
+                let language = self.wake_language(&phrase, &language);
+                let hints = Hints { language: &language, prompt: &prompt_for(&language, &phrase), known: &[] };
+                self.wake.as_ref().unwrap_or(&self.main).run(pcm, hints, stop)
             }
         }
     }
@@ -757,7 +997,8 @@ impl Stt {
     pub fn hear_in(&self, language: &str, pcm: &[f32], stop: &AtomicBool) -> Result<String> {
         let _heed = self.heed();
         let (_, phrase) = self.languages();
-        self.main.run(pcm, language, &prompt_for(language, &phrase), stop)
+        let known = if self.main.ear().is_some() { said_alone(language, false) } else { Vec::new() };
+        self.main.run(pcm, Hints { language, prompt: &prompt_for(language, &phrase), known: &known }, stop)
     }
 
     /// How long the main model took last.
@@ -780,20 +1021,20 @@ impl Stt {
     pub fn glance(&self, pcm: &[f32], stop: &AtomicBool) -> Option<Result<String>> {
         let _heed = self.heed();
         let (language, phrase) = self.languages();
-        let language = wake_language(&phrase, &language);
+        let language = self.wake_language(&phrase, &language);
         let prompt = prompt_for(&language, &phrase);
         let model = self.wake.as_ref().unwrap_or(&self.main);
         let steps = glance_window(pcm.len());
         let worth_it = !prompt.is_empty() && model.short_window.is_some_and(|brief| steps < window(pcm.len(), brief));
-        worth_it.then(|| model.run_in(pcm, &language, &prompt, stop, Look::Glance(steps)).map(|(text, _)| text))
+        worth_it.then(|| model.run_in(pcm, Hints { language: &language, prompt: &prompt, known: &[] }, stop, Look::Glance(steps)).map(|(text, _)| text))
     }
 
     /// `transcribe_wake` with another prompt: for the false-wake probe.
     #[cfg(test)]
     pub(crate) fn transcribe_wake_prompted(&self, pcm: &[f32], prompt: &str) -> Result<String> {
         let (language, phrase) = self.languages();
-        let language = wake_language(&phrase, &language);
-        self.wake.as_ref().unwrap_or(&self.main).run(pcm, &language, prompt, &AtomicBool::new(false))
+        let language = self.wake_language(&phrase, &language);
+        self.wake.as_ref().unwrap_or(&self.main).run(pcm, Hints { language: &language, prompt, known: &[] }, &AtomicBool::new(false))
     }
 
     /// Go through whisper's whole window (`None`), or only what the speech
@@ -804,7 +1045,7 @@ impl Stt {
     }
 
     pub fn on_gpu(&self) -> bool {
-        !self.main.on_cpu
+        !self.main.on_cpu()
     }
 
     /// The wake phrase has a (smaller) model of its own: what's said after
@@ -824,7 +1065,24 @@ impl Model {
         let state = ctx.create_state().map_err(|e| anyhow!("{e}"))?;
         // On the GPU it's fast enough as it is.
         let short_window = (!gpu && fsc_core::models::is_small(path)).then_some(LEAST_WINDOW);
-        Ok(Self { name: file_name(path), _ctx: ctx, state: Mutex::new(state), on_cpu: !gpu, short_window, took: AtomicU32::new(0) })
+        Ok(Self::new(file_name(path), Engine::Whisper { _ctx: ctx, state: Mutex::new(state) }, !gpu, short_window))
+    }
+
+    fn new(name: String, engine: Engine, on_cpu: bool, short_window: Option<usize>) -> Self {
+        Self { name, engine, on_cpu: AtomicBool::new(on_cpu), short_window, took: AtomicU32::new(0) }
+    }
+
+    fn on_cpu(&self) -> bool {
+        self.on_cpu.load(Ordering::Relaxed)
+    }
+
+    /// `None`: whisper.
+    fn ear(&self) -> Option<Ear> {
+        match self.engine {
+            Engine::Whisper { .. } => None,
+            Engine::Parakeet(_) => Some(Ear::Parakeet),
+            Engine::Cohere(_) => Some(Ear::Cohere),
+        }
     }
 
     /// How long it takes over a second of silence, after a first run to warm
@@ -834,11 +1092,11 @@ impl Model {
     /// says then is of no use.
     fn time(&self, limit: Duration, known: bool, stop: &AtomicBool) -> Duration {
         let once = || {
-            match self.run_in(&[0.0; 16_000], "en", "", stop, Look::Timed) {
+            match self.run_in(&[0.0; 16_000], Hints { language: "en", ..Hints::default() }, stop, Look::Timed) {
                 Ok((_, t)) => t,
                 Err(_) if stop.load(Ordering::Relaxed) => FAILED,
                 Err(e) => {
-                    eprintln!("fsc: whisper's first run failed: {e:#}");
+                    eprintln!("fsc: {}'s first run failed: {e:#}", self.name);
                     FAILED
                 }
             }
@@ -846,14 +1104,14 @@ impl Model {
         let first = once();
         // On the CPU there's nothing to warm up; and when it's nowhere near,
         // another go would only hold up the start.
-        if (self.on_cpu && (first <= limit || first > limit * 2)) || (known && first <= limit) {
+        if (self.on_cpu() && (first <= limit || first > limit * 2)) || (known && first <= limit) {
             return first;
         }
         let mut best = once();
         if best > limit {
             best = best.min(once());
         }
-        if self.on_cpu { best.min(first) } else { best }
+        if self.on_cpu() { best.min(first) } else { best }
     }
 
     /// Use as much of the window for brief clips as there's time for, `t`
@@ -865,16 +1123,49 @@ impl Model {
         }
     }
 
-    fn run(&self, pcm: &[f32], language: &str, prompt: &str, stop: &AtomicBool) -> Result<String> {
-        self.run_in(pcm, language, prompt, stop, Look::Usual).map(|(text, _)| text)
+    fn run(&self, pcm: &[f32], hints: Hints, stop: &AtomicBool) -> Result<String> {
+        self.run_in(pcm, hints, stop, Look::Usual).map(|(text, _)| text)
+    }
+
+    /// The last run took this long.
+    fn note(&self, ran_for: Duration) {
+        let took = ran_for.as_millis() as u32;
+        #[cfg(test)]
+        let took = match TOOK.load(Ordering::Relaxed) {
+            0 => took,
+            pinned => pinned,
+        };
+        self.took.store(took, Ordering::Relaxed);
     }
 
     /// What's heard, and how long that took (not counting other runs waited for).
-    fn run_in(&self, pcm: &[f32], language: &str, prompt: &str, stop: &AtomicBool, look: Look) -> Result<(String, Duration)> {
+    fn run_in(&self, pcm: &[f32], hints: Hints, stop: &AtomicBool, look: Look) -> Result<(String, Duration)> {
+        let Hints { language, prompt, known } = hints;
+        let state = match &self.engine {
+            Engine::Whisper { state, .. } => state,
+            Engine::Parakeet(parakeet) => {
+                let mut parakeet = parakeet.lock().unwrap_or_else(|e| e.into_inner());
+                let t = Instant::now();
+                let text = parakeet.hear(pcm, known, stop);
+                self.on_cpu.store(parakeet.on() == On::Cpu, Ordering::Relaxed);
+                let text = text?;
+                self.note(t.elapsed());
+                return Ok((text, t.elapsed()));
+            }
+            Engine::Cohere(cohere) => {
+                let mut cohere = cohere.lock().unwrap_or_else(|e| e.into_inner());
+                let t = Instant::now();
+                let text = cohere.hear(pcm, language, known, stop);
+                self.on_cpu.store(cohere.on() == On::Cpu, Ordering::Relaxed);
+                let text = text?;
+                self.note(t.elapsed());
+                return Ok((text, t.elapsed()));
+            }
+        };
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         p.set_language((language != "auto" && !language.is_empty()).then_some(language));
         let threads = crate::cpu::threads();
-        p.set_n_threads(if self.on_cpu { threads } else { threads.min(4) });
+        p.set_n_threads(if self.on_cpu() { threads } else { threads.min(4) });
         p.set_no_timestamps(true);
         p.set_no_context(true);
         p.set_suppress_blank(true);
@@ -905,7 +1196,7 @@ impl Model {
             p.set_temperature_inc(0.0);
             p.set_max_tokens(40);
         }
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
         if stop.load(Ordering::Relaxed) {
             return Err(anyhow!("not wanted any more"));
         }
@@ -922,13 +1213,7 @@ impl Model {
         ran.map_err(|e| anyhow!("{e}"))?;
         let ran_for = t.elapsed();
         if !glance {
-            let took = ran_for.as_millis() as u32;
-            #[cfg(test)]
-            let took = match TOOK.load(Ordering::Relaxed) {
-                0 => took,
-                pinned => pinned,
-            };
-            self.took.store(took, Ordering::Relaxed);
+            self.note(ran_for);
         }
 
         let mut text = String::new();
@@ -1121,6 +1406,19 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_is_only_heard_in_a_language_the_model_knows() {
+        use super::Ear;
+        let whisper = |model: &str, l: &str| super::knows(None, model, l);
+        assert!(whisper("ggml-large-v3-turbo-q5_0.bin", "hi") && whisper("ggml-large-v3-turbo-q5_0.bin", "auto"));
+        assert!(whisper("ggml-small.en.bin", "en") && !whisper("ggml-small.en.bin", "de") && !whisper("ggml-small.en.bin", "auto"));
+        let ear = |ear, l: &str| super::knows(Some(ear), "", l);
+        assert!(["en", "de", "el", "mt", "auto"].iter().all(|l| ear(Ear::Parakeet, l)));
+        assert!(["ja", "ar", "hi", "tr", "id"].iter().all(|l| !ear(Ear::Parakeet, l)));
+        assert!(["en", "de", "el", "ja", "ar", "auto"].iter().all(|l| ear(Ear::Cohere, l)));
+        assert!(["hi", "tr", "sv", "cs"].iter().all(|l| !ear(Ear::Cohere, l)));
+    }
+
+    #[test]
     fn the_window_fits_the_speech() {
         // A word, five seconds, twenty, and too long to shorten.
         let least = super::LEAST_WINDOW;
@@ -1179,7 +1477,7 @@ mod tests {
             known.gpu = Some(SlowGpu { took: Duration::from_secs(1), sure, with_small: true });
             known.write(&file, &key);
             let stt = super::Stt::load_knowing(&m, "en", true, &cfg.wake_phrase, Some(&file)).unwrap();
-            assert_eq!(stt.main.on_cpu, sure);
+            assert_eq!(stt.main.on_cpu(), sure);
             let kept = Speeds::read(&file, &key);
             assert_eq!((kept.gpu.is_some(), kept.gpu_fine), (sure, !sure));
         }

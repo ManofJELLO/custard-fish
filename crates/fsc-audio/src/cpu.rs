@@ -131,6 +131,12 @@ pub fn speech_threads() -> usize {
     std::thread::available_parallelism().map_or(2, |n| n.get()).min(4)
 }
 
+/// How many threads Parakeet gets: one for each core, mostly. The twins many
+/// cores have add nothing to it.
+pub fn hearing_threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get()).div_ceil(2).clamp(2, 6)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

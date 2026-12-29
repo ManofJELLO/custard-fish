@@ -14,7 +14,7 @@ use fsc_audio::{Afar, AudioHandle, HeardAfar, Piece, Unheard as Why};
 use fsc_core::permission::{AskKind, PermissionAsk};
 use fsc_phone::computer::{Computer, Heard, Host, Id, Phone, PhoneId, Said};
 use fsc_core::lang::{self, Language};
-use fsc_phone::message::{NOT_READY, ONLY_ENGLISH, STOPPED, UNHEARD, Voice};
+use fsc_phone::message::{NOT_READY, OTHER_LANGUAGE, STOPPED, UNHEARD, Voice};
 use fsc_phone::sound::{Packer, Spoken};
 
 use crate::AppEvent;
@@ -231,7 +231,7 @@ impl Fscd {
             HeardAfar::Failed(why) => {
                 let why = match why {
                     Why::NotReady => NOT_READY,
-                    Why::OnlyEnglish => ONLY_ENGLISH,
+                    Why::OtherLanguage => OTHER_LANGUAGE,
                     Why::Failed => UNHEARD,
                 };
                 unheard.0.done(id, Some(why.into()));

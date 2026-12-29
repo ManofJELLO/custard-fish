@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Tavo kompiuteris per ilgai to klausėsi."
 "Your computer couldn't hear you." = "Tavo kompiuteris negalėjo tavęs išgirsti."
 "Your computer's speech recognition isn't ready yet." = "Tavo kompiuterio kalbos atpažinimas dar neparuoštas."
-"Your computer's speech recognition only knows English." = "Tavo kompiuterio kalbos atpažinimas moka tik anglų kalbą."
+"Your computer's speech recognition doesn't know this language." = "Tavo kompiuterio kalbos atpažinimas nemoka šios kalbos."
 "This phone's speech recognition failed ({why})." = "Šio telefono kalbos atpažinimas nepavyko ({why})."
 "It was stopped on your computer." = "Tai buvo sustabdyta tavo kompiuteryje."
 "Your computer" = "Tavo kompiuteris"

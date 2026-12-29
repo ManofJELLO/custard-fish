@@ -39,7 +39,7 @@
 "Your computer took too long to hear that." = "Tvoj računalnik je to poslušal predolgo."
 "Your computer couldn't hear you." = "Tvoj računalnik te ni mogel slišati."
 "Your computer's speech recognition isn't ready yet." = "Prepoznavanje govora na tvojem računalniku še ni pripravljeno."
-"Your computer's speech recognition only knows English." = "Prepoznavanje govora na tvojem računalniku zna samo angleško."
+"Your computer's speech recognition doesn't know this language." = "Prepoznavanje govora na tvojem računalniku ne zna tega jezika."
 "This phone's speech recognition failed ({why})." = "Prepoznavanje govora na tem telefonu ni uspelo ({why})."
 "It was stopped on your computer." = "Ustavljeno je bilo na tvojem računalniku."
 "Your computer" = "Tvoj računalnik"
