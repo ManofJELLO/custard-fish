@@ -38,10 +38,12 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
+      # gcc-libs: tags up to 0.40.0 depend on it, and the image no longer has it.
       - name: Install build tools
         run: |
           pacman -Syu --noconfirm --needed git github-cli rust clang cmake vulkan-headers shaderc \
-            qt6-base qt6-declarative qt6-wayland layer-shell-qt pipewire alsa-lib vulkan-icd-loader
+            qt6-base qt6-declarative qt6-wayland layer-shell-qt pipewire alsa-lib vulkan-icd-loader \
+            libgcc libstdc++ gcc-libs
 
       - uses: actions/checkout@v7
         with:

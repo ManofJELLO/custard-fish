@@ -16,7 +16,7 @@ replaces=(fishsticks-and-custard)
 conflicts=(fishsticks-and-custard)
 provides=("fishsticks-and-custard=$pkgver")
 depends=(
-  gcc-libs glibc qt6-base qt6-declarative qt6-wayland wayland layer-shell-qt
+  glibc libgcc libstdc++ qt6-base qt6-declarative qt6-wayland wayland layer-shell-qt
   pipewire alsa-lib vulkan-icd-loader
 )
 makedepends=(git cargo clang cmake vulkan-headers shaderc)
