@@ -389,7 +389,7 @@ done, so it can be done again:
 
 **FSC's own voices** (`voices::OWN`: a British and a New York/New Jersey woman and man, in
 `fsc-audio/voices`, English only) run on the same download. A voice is 50 rows of 256
-numbers for its sound and 8 of 16 for its timing. They were made on 2026-12-27 from VCTK's
+numbers for its sound and 8 of 16 for its timing. They were made from 2026-12-27 on, from VCTK's
 recordings, with scripts that aren't in this repository:
 
 1. The recordings cleaned of hiss and breaths first: Supertonic learns those as part of the
@@ -401,10 +401,25 @@ recordings, with scripts that aren't in this repository:
    Jersey the only four there are, the women's numbers moved by the average difference
    between women and men for the man, and the other way round.
 3. Changes that take it away from every person recorded, leaving the accent, and its timing
-   set so that it talks as fast as F5. The most alike is now 0.51 to 0.56; people's most alike stranger among them is 0.53 on average, 0.66 at
-   most. The plain averages were 0.62 to 0.67. Moved too far, a voice stutters on short
-   phrases ("Sorry, sorry"), which only a literal listener shows: whisper small tidies it.
-   The middle of their pauses is at −100 dB, where F5's and M5's is at −60.
+   set so that it talks as fast as F5. Moved too far, a voice stutters on short phrases
+   ("Sorry, sorry"), which only a literal listener shows: whisper small tidies it.
+4. Crispness, on 2026-12-28. Up to 0.39 they were muddier than Supertonic's ten: an average
+   blurs vowels and treble, turning recordings into voices softens consonants, and the
+   recordings' hiss comes along. Supertonic's eight American voices less VCTK's Americans
+   (women and men apart) share an accent, so what's between them is mostly how clean the
+   sound is; 0.6 of that was added to each voice. At 1.0 they're crisper still, but lose some
+   of their character. Mixing in F5, or going further from the average of the ten, was worse.
+
+| | Before | Now | F5, M5 |
+|---|---|---|---|
+| How far vowels' peaks stand out, women | 6.6 dB | 7.0 to 7.1 | 8.3 |
+| The same, men | 6.6 to 6.8 dB | 7.1 to 7.4 | 7.2 |
+| Change of level at consonants, 3 to 8 kHz | 8.6 to 10.1 dB | 10.0 to 11.6 | 11.1, 9.5 |
+| Sound at 12 to 16 kHz (hiss), women | −24 to −29 dB | −29 to −33 | −41 |
+
+The person recorded who's most like each is 0.42 to 0.53 alike to CAM++; people's most alike
+stranger among them is 0.53 on average, 0.66 at most. The plain averages were 0.62 to 0.67. The
+middle of their pauses is at about −55 dB, as F5's and M5's.
 
 The British ones say "grass" and "path" as F5 and M5 do, the only British ones of
 Supertonic's ten. Nothing measured tells New York from other American accents in these
