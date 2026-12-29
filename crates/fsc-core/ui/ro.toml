@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Unele modele vocale nu sunt descărcate, așa că s-ar putea să nu te audă sau să nu vorbească. Ca să le obții, dă clic dreapta pe pictograma lui și alege „{item}”."
 "The speech models are downloaded: you can talk to it now." = "Modelele vocale sunt descărcate: acum poți vorbi cu el."
 "Couldn't download the speech models: {e}" = "Modelele vocale nu au putut fi descărcate: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Modelele vocale sunt descărcate, dar nu au putut fi încărcate. Jurnalul spune de ce."

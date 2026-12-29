@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Mõned kõnemudelid pole alla laaditud, seega ei pruugi see sind kuulda ega rääkida. Nende saamiseks paremklõpsa tegumiribal selle ikoonil ja vali „{item}“."
 "The speech models are downloaded: you can talk to it now." = "Kõnemudelid on alla laaditud: nüüd võid sellega rääkida."
 "Couldn't download the speech models: {e}" = "Kõnemudeleid ei saanud alla laadida: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Kõnemudelid on alla laaditud, kuid neid ei saanud laadida. Põhjus on logis."

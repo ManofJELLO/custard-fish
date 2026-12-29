@@ -496,9 +496,11 @@ struct Engine<F> {
     /// That's asked for, but the voice is still loading, or another `stt` is:
     /// this PC's speed is timed with nothing else going on.
     analyze_next: Option<Reload>,
-    /// Models that were missing are in: the next to load are those, and then
-    /// the UI hears what's still missing by these settings.
+    /// Models that were missing are in: they're loaded once nobody's talking,
+    /// and then the UI hears what's still missing by these settings.
     downloaded: Option<Box<VoiceConfig>>,
+    /// The next to load (`analyze_next`, or `analyzing`) are those.
+    taken_up: bool,
     /// The same, for what waits for it on another thread.
     busy: Arc<std::sync::atomic::AtomicBool>,
     /// When to check how fast this PC is, how often that was put off, and it
@@ -645,6 +647,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             analyzing: None,
             analyze_next: None,
             downloaded: None,
+            taken_up: false,
             busy: Default::default(),
             check_at: None,
             checks: 0,
@@ -799,9 +802,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             }
             self.checking = None;
         }
-        let talking = self.conversation || self.listening.is_some() || self.held.is_some() || self.learning.is_some();
-        let speaking = self.voice_loading.is_some() || self.being_analyzed() || self.speaking.as_ref().is_some_and(|s| s.active || s.more());
-        if talking || speaking || self.spotted || self.check_at.is_none_or(|t| Instant::now() < t) {
+        if self.in_use() || self.check_at.is_none_or(|t| Instant::now() < t) {
             return;
         }
         self.check_at = None;
@@ -809,6 +810,28 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         if let Some(stt) = self.stt.clone() {
             self.checking = Later::spawn("fsc-speed-check", move || stt.check()).ok();
         }
+    }
+
+    /// Someone's talking, or it is, or models are loading.
+    fn in_use(&self) -> bool {
+        let talking = self.conversation || self.listening.is_some() || self.held.is_some() || self.learning.is_some();
+        let speaking = self.speaking.as_ref().is_some_and(|s| s.active || s.more());
+        talking || speaking || self.spotted || self.voice_loading.is_some() || self.being_analyzed()
+    }
+
+    /// Load the models that were missing, once that cuts nobody short.
+    fn step_downloaded(&mut self) {
+        if self.downloaded.is_none() || self.taken_up || self.in_use() {
+            return;
+        }
+        if let Some(env) = self.env.clone().filter(|_| self.vad.is_none()) {
+            self.vad = load_vad(&env);
+        }
+        if self.known.is_none() {
+            self.load_known();
+        }
+        self.taken_up = true;
+        self.analyze_next = Some(Reload::Language);
     }
 
     /// It's being found out what this PC is fast enough for, or about to be:
@@ -877,8 +900,10 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         };
         self.analyzing = None;
         self.busy.store(false, std::sync::atomic::Ordering::SeqCst);
-        // (Not if these began to load before the download was in.)
-        let downloaded = self.downloaded.take_if(|_| self.analyze_next.is_none());
+        // (An analysis may have been asked for meanwhile: that finds them too.)
+        let done = self.taken_up && self.analyze_next.is_none();
+        let downloaded = self.downloaded.take_if(|_| done);
+        self.taken_up &= !done;
         // The UI is waiting to hear, or thinks there's none. (`Ready` says it
         // of downloaded ones.)
         let tell = analyzed || downloaded.is_none() && self.stt.is_none() && self.analyze_next.is_none();
@@ -1040,6 +1065,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.take_voice();
+            self.step_downloaded();
             self.step_analyze();
             self.take_analysis();
             self.step_check();
@@ -1241,18 +1267,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                     self.analyze_next = Some(Reload::Analysis);
                 }
             }
-            Cmd::Downloaded(cfg) => {
-                if let Some(env) = self.env.clone().filter(|_| self.vad.is_none()) {
-                    self.vad = load_vad(&env);
-                }
-                if self.known.is_none() {
-                    self.load_known();
-                }
-                self.stop_speaking();
-                self.downloaded = Some(cfg);
-                // An analysis that's still to begin finds them itself.
-                self.analyze_next = self.analyze_next.or(Some(Reload::Language));
-            }
+            Cmd::Downloaded(cfg) => (self.downloaded, self.taken_up) = (Some(cfg), false),
             Cmd::ForgetVoice => {
                 if let Some(path) = speaker::print_path() {
                     match std::fs::remove_file(&path) {

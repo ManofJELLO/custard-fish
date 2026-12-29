@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Деякі мовленнєві моделі не завантажено, тож він може не чути вас або не говорити. Щоб завантажити їх, клацніть правою кнопкою значок у треї та виберіть «{item}»."
 "The speech models are downloaded: you can talk to it now." = "Мовленнєві моделі завантажено: тепер із ним можна говорити."
 "Couldn't download the speech models: {e}" = "Не вдалося завантажити мовленнєві моделі: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Мовленнєві моделі завантажено, але запустити їх не вдалося. Причину вказано в журналі."

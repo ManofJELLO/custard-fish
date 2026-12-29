@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Einige Sprachmodelle sind nicht heruntergeladen, daher hört oder spricht es vielleicht nicht. Zum Laden mit rechts auf das Tray-Symbol klicken und „{item}“ wählen."
 "The speech models are downloaded: you can talk to it now." = "Die Sprachmodelle sind geladen: Du kannst jetzt sprechen."
 "Couldn't download the speech models: {e}" = "Die Sprachmodelle konnten nicht geladen werden: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Die Sprachmodelle sind heruntergeladen, ließen sich aber nicht laden. Warum, steht im Log."

@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Beberapa model suara belum diunduh, jadi mungkin ia tidak mendengar Anda atau tidak berbicara. Untuk mengunduhnya, klik kanan ikonnya di baki dan pilih “{item}”."
 "The speech models are downloaded: you can talk to it now." = "Model suara sudah diunduh: sekarang Anda bisa berbicara dengannya."
 "Couldn't download the speech models: {e}" = "Tidak bisa mengunduh model suara: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Model suara sudah diunduh, tetapi tidak bisa dimuat. Alasannya ada di log."

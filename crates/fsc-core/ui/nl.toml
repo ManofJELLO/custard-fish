@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Sommige spraakmodellen zijn niet gedownload, dus misschien hoort het je niet of praat het niet. Klik met rechts op het pictogram in het systeemvak en kies ‘{item}’."
 "The speech models are downloaded: you can talk to it now." = "De spraakmodellen zijn gedownload: je kunt er nu tegen praten."
 "Couldn't download the speech models: {e}" = "De spraakmodellen konden niet worden gedownload: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "De spraakmodellen zijn gedownload, maar konden niet worden geladen. In het logboek staat waarom."

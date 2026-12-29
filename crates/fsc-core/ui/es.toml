@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Faltan modelos de voz por descargar, así que puede que no te oiga o no hable. Para descargarlos, haz clic derecho en su icono de la bandeja y elige «{item}»."
 "The speech models are downloaded: you can talk to it now." = "Los modelos de voz están descargados: ya puedes hablarle."
 "Couldn't download the speech models: {e}" = "No se pudieron descargar los modelos de voz: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Los modelos de voz están descargados, pero no se pudieron cargar. El registro dice por qué."

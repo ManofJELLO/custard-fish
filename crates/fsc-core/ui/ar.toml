@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "بعض نماذج الكلام غير منزَّلة، لذا قد لا يسمعك أو يتكلم. لتنزيلها، انقر بالزر الأيمن على أيقونته في الشريط واختر «{item}»."
 "The speech models are downloaded: you can talk to it now." = "تم تنزيل نماذج الكلام: يمكنك التحدث إليه الآن."
 "Couldn't download the speech models: {e}" = "تعذّر تنزيل نماذج الكلام: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "تم تنزيل نماذج الكلام، لكن تعذّر تحميلها. السجل يوضح السبب."

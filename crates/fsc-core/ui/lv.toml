@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Daži runas modeļi nav lejupielādēti, tāpēc tas var tevi nedzirdēt vai nerunāt. Lai tos iegūtu, ar labo pogu noklikšķini uz ikonas un izvēlies “{item}”."
 "The speech models are downloaded: you can talk to it now." = "Runas modeļi ir lejupielādēti: tagad vari ar to runāt."
 "Couldn't download the speech models: {e}" = "Neizdevās lejupielādēt runas modeļus: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Runas modeļi ir lejupielādēti, bet tos neizdevās ielādēt. Iemesls ir žurnālā."

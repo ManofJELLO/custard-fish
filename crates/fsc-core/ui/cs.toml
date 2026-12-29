@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Některé řečové modely nejsou stažené, takže vás nemusí slyšet ani mluvit. Stáhnete je kliknutím pravým tlačítkem na ikonu v oznamovací oblasti a volbou „{item}“."
 "The speech models are downloaded: you can talk to it now." = "Řečové modely jsou stažené: teď na něj můžete mluvit."
 "Couldn't download the speech models: {e}" = "Řečové modely se nepodařilo stáhnout: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Řečové modely jsou stažené, ale nepodařilo se je načíst. Proč, je v protokolu."

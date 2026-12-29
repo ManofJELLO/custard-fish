@@ -1751,20 +1751,30 @@ fn downloaded_models_are_loaded_and_the_ui_told() {
         let _ = tx.send(ev);
     });
     let none = |why| Some((why, Later::ready(Err(anyhow::anyhow!("no models")))));
-    // One of a language chosen before: it began without them.
+    let done = |e: &mut Engine<_>| {
+        e.analyzing = none(e.analyze_next.take().unwrap());
+        e.take_analysis();
+    };
+    // Not while a language's are loading, which began without them, nor
+    // while someone's talking.
     e.analyzing = none(Reload::Language);
     e.command(Cmd::Downloaded(Box::default()));
+    e.step_downloaded();
     e.take_analysis();
-    assert!(e.analyze_next == Some(Reload::Language) && events.try_recv().is_err());
-    (e.analyze_next, e.analyzing) = (None, none(Reload::Language));
-    e.take_analysis();
+    assert!(matches!(events.try_iter().collect::<Vec<_>>()[..], [AudioEvent::Analyzed(None)]) && e.downloaded.is_some());
+    e.conversation = true;
+    e.step_downloaded();
+    assert!(!e.being_analyzed());
+    e.conversation = false;
+    e.step_downloaded();
+    done(&mut e);
     assert!(matches!(events.try_iter().collect::<Vec<_>>()[..], [AudioEvent::Ready { stt: false, .. }]));
-    // An analysis that's about to begin finds them: it answers both.
-    e.command(Cmd::Analyze);
+    // An analysis that's asked for just then finds them: it answers both.
     e.command(Cmd::Downloaded(Box::default()));
+    e.step_downloaded();
+    e.command(Cmd::Analyze);
     assert_eq!(e.analyze_next, Some(Reload::Analysis));
-    (e.analyze_next, e.analyzing) = (None, none(Reload::Analysis));
-    e.take_analysis();
+    done(&mut e);
     assert!(matches!(events.try_iter().collect::<Vec<_>>()[..], [AudioEvent::Analyzed(None), AudioEvent::Ready { .. }]));
     assert!(e.downloaded.is_none());
 }

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use fsc_core::config::VoiceConfig;
+use fsc_core::config::{Config, VoiceConfig};
 use fsc_core::ipc::Reply;
 use fsc_core::models::{self, ModelFile};
 use fsc_core::ui_text::{fill, tr, upper};
@@ -20,7 +20,8 @@ pub enum ModelsEvent {
     Missing(Vec<ModelFile>),
     /// How far it is, in percent.
     Progress(u32),
-    Done(Result<(), String>),
+    /// How many files came, and what went wrong with the rest.
+    Done(usize, Result<(), String>),
 }
 
 impl Controller {
@@ -30,9 +31,8 @@ impl Controller {
         VoiceConfig { language: self.st.language.clone(), piper_voice: self.st.piper_voice.clone(), ..self.cfg.voice.clone() }
     }
 
-    /// Take what's `missing` into the menu. Whether something is that the
-    /// user has to fetch: not what's on its way, nor what's only for slower
-    /// PCs.
+    /// Take what's `missing` into the menu, except what's on its way. Whether
+    /// the user is to be told: not of what's only for slower PCs.
     fn take_missing(&mut self, missing: &[ModelFile]) -> bool {
         if matches!(self.st.models, ModelsShown::Fetching(_)) {
             return false;
@@ -46,10 +46,9 @@ impl Controller {
             coming.extend(models::live_files(code));
         }
         let left: Vec<ModelFile> = missing.iter().filter(|m| !coming.contains(m)).cloned().collect();
-        let needed = left.iter().any(|m| !models::spare(&v, m));
-        self.st.models = if needed { ModelsShown::Missing(models::download_mb(&left)) } else { ModelsShown::Here };
+        self.st.models = if left.is_empty() { ModelsShown::Here } else { ModelsShown::Missing(models::download_mb(&left)) };
         self.push_tray();
-        needed
+        left.iter().any(|m| !models::spare(&v, m))
     }
 
     /// The models are loaded, but for these.
@@ -62,13 +61,20 @@ impl Controller {
         if needed {
             eprintln!("fsc: not downloaded: {}", missing.iter().map(|m| m.path.display().to_string()).collect::<Vec<_>>().join(", "));
             let item = tr("Download missing models");
-            notify(&fill(
-                "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”.",
-                &[("item", item)],
-            ));
+            // (Just tried: they've been told why it failed.)
+            if !fetched {
+                notify(&fill(
+                    "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”.",
+                    &[("item", item)],
+                ));
+            }
             self.flash_meta_for(&upper(item), Duration::from_secs(10));
-        } else if fetched && hears {
-            notify(tr("The speech models are downloaded: you can talk to it now."));
+        } else if fetched {
+            notify(if hears {
+                tr("The speech models are downloaded: you can talk to it now.")
+            } else {
+                tr("The speech models are downloaded, but couldn't be loaded. The log says why.")
+            });
             self.restore_meta();
         }
         needed
@@ -99,11 +105,15 @@ impl Controller {
         if !self.st.voice.loaded {
             return Reply::err("the voice models are still loading: try again in a moment");
         }
+        let clicked = self.asked.is_none_or(|a| a.by != "fsc command");
+        // `fsc fetch-models` went by the settings file, which may name other models by now.
+        if !clicked && Config::load().is_ok_and(|file| models::required(&file.voice) != models::required(&self.voice_now())) {
+            return Reply::err("the settings file names other speech models than these: restart to use them");
+        }
         if let ModelsShown::Fetching(pct) = self.st.models {
             return Reply::state(format!("already downloading: {pct}%"));
         }
-        // (Not for `fsc fetch-models`, which has its say in the terminal.)
-        let clicked = self.asked.is_none_or(|a| a.by != "fsc command");
+        // (The command has its say in the terminal.)
         if clicked && !self.headless() && self.st.dictating.is_none() {
             self.st.spot_opened = false; // it stays, wake phrase or not
             self.show(false);
@@ -115,8 +125,8 @@ impl Controller {
                 let send = |e| {
                     let _ = tx.send_blocking(AppEvent::Models(e));
                 };
-                let got = models::download_all(&models::to_fetch(&v), |pct| send(ModelsEvent::Progress(pct)));
-                send(ModelsEvent::Done(got.map_err(|e| format!("{e:#}"))));
+                let (came, got) = models::download_all(&models::to_fetch(&v), |pct| send(ModelsEvent::Progress(pct)));
+                send(ModelsEvent::Done(came, got.map_err(|e| format!("{e:#}"))));
             });
         }
         Reply::state("downloading the missing speech models: the tray menu says how far it is")
@@ -134,17 +144,23 @@ impl Controller {
                 self.take_missing(&files);
             }
             ModelsEvent::Progress(pct) => self.models_progress(pct),
-            ModelsEvent::Done(Ok(())) => {
+            ModelsEvent::Done(_, Ok(())) => {
                 eprintln!("fsc: downloaded the missing models");
                 // Until they're loaded, which `Ready` says.
                 self.models_progress(100);
                 self.audio.downloaded(self.voice_now());
             }
-            ModelsEvent::Done(Err(e)) => {
+            ModelsEvent::Done(came, Err(e)) => {
                 eprintln!("fsc: could not download the missing models: {e}");
-                // The part that did arrive isn't fetched again.
-                self.st.models = ModelsShown::Missing(None);
-                self.look_for_missing();
+                if came > 0 {
+                    // Those may be all that hearing takes. `Ready` says what's
+                    // still missing.
+                    self.st.models = ModelsShown::Fetching(100);
+                    self.audio.downloaded(self.voice_now());
+                } else {
+                    self.st.models = ModelsShown::Missing(None);
+                    self.look_for_missing();
+                }
                 self.restore_meta();
                 notify(&fill("Couldn't download the speech models: {e}", &[("e", &e)]));
                 self.push_tray();

@@ -338,3 +338,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "कुछ स्पीच मॉडल डाउनलोड नहीं हुए हैं, इसलिए शायद यह आपको सुन या बोल न पाए। इन्हें पाने के लिए ट्रे आइकन पर राइट-क्लिक करें और “{item}” चुनें।"
 "The speech models are downloaded: you can talk to it now." = "स्पीच मॉडल डाउनलोड हो गए हैं: अब आप इससे बात कर सकते हैं।"
 "Couldn't download the speech models: {e}" = "स्पीच मॉडल डाउनलोड नहीं हो सके: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "स्पीच मॉडल डाउनलोड हो गए हैं, लेकिन लोड नहीं हो सके। कारण लॉग में है।"

@@ -1379,19 +1379,23 @@ fn missing_models_are_fetched_from_the_menu() {
     r.with(|c| c.command(Command::FetchModels));
     assert_eq!((r.c.st.models, r.c.meta()), (Fetching(40), "DOWNLOADING MODELS · 40%"));
     assert!(!r.told().1.contains(&"downloaded"));
-    r.with(|c| c.handle(AppEvent::Models(ModelsEvent::Done(Ok(())))));
+    r.with(|c| c.handle(AppEvent::Models(ModelsEvent::Done(1, Ok(())))));
     assert!(r.told().1.contains(&"downloaded") && r.c.st.models == Fetching(100));
     r.audio(ready(true, vec![]));
     assert!(r.c.st.models == Here && r.c.st.voice.stt && !r.c.meta().contains("DOWNLOAD"));
     // Failed: it can be tried again.
     r.audio(ready(false, vad()));
     r.with(|c| c.command(Command::FetchModels));
-    r.with(|c| c.handle(AppEvent::Models(ModelsEvent::Done(Err("no network".into())))));
-    assert_eq!(r.c.st.models, Missing(None));
-    // Only what a slower PC would use: nothing to be done.
+    r.with(|c| c.handle(AppEvent::Models(ModelsEvent::Done(0, Err("no network".into())))));
+    assert!(r.c.st.models == Missing(None) && !r.told().1.contains(&"downloaded"));
+    // Some came: they're loaded.
+    r.with(|c| c.command(Command::FetchModels));
+    r.with(|c| c.handle(AppEvent::Models(ModelsEvent::Done(2, Err("no network".into())))));
+    assert!(r.c.st.models == Fetching(100) && r.told().1.contains(&"downloaded"));
+    // Only what a slower PC would use: it can be fetched, but isn't asked for.
     let spare = models::required(&Default::default()).into_iter().filter(|m| models::spare(&Default::default(), m)).collect();
     r.audio(ready(true, spare));
-    assert_eq!(r.c.st.models, Here);
+    assert!(r.c.st.models == Missing(Some(82)) && !r.c.meta().contains("DOWNLOAD"));
     // The voice comes by itself.
     r.c.st.fetching = Some((r.c.st.voice_name.clone(), 0));
     r.audio(ready(true, models::voice_files(&r.c.st.voice_name)));

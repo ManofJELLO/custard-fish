@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Neki govorni modeli nisu preuzeti pa te možda neće čuti ili neće govoriti. Za preuzimanje desnom tipkom klikni ikonu u traci i odaberi „{item}”."
 "The speech models are downloaded: you can talk to it now." = "Govorni modeli su preuzeti: sada mu možeš govoriti."
 "Couldn't download the speech models: {e}" = "Govorni modeli nisu se mogli preuzeti: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Govorni modeli su preuzeti, ali se nisu mogli učitati. Razlog je u zapisniku."

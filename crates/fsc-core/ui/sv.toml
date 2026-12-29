@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Några talmodeller är inte nedladdade, så den kanske inte hör dig eller kan tala. Ladda ner dem genom att högerklicka på ikonen i systemfältet och välja ”{item}”."
 "The speech models are downloaded: you can talk to it now." = "Talmodellerna är nedladdade: nu kan du prata med den."
 "Couldn't download the speech models: {e}" = "Kunde inte ladda ner talmodellerna: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Talmodellerna är nedladdade men kunde inte läsas in. Loggen säger varför."

@@ -501,8 +501,10 @@ pub fn required(v: &VoiceConfig) -> Vec<ModelFile> {
     if crate::paths::voice_print().is_some_and(|p| p.exists()) {
         out.push(speaker_file());
     }
-    if v.live_text {
-        out.extend(live_files(v.spoken().code));
+    // (With the language unknown, there's no saying whose.)
+    let spoken = v.spoken();
+    if v.live_text && spoken.whisper == spoken.code {
+        out.extend(live_files(spoken.code));
     }
     out
 }
@@ -538,16 +540,14 @@ static COMING: (Mutex<Vec<PathBuf>>, Condvar) = (Mutex::new(Vec::new()), Condvar
 struct Coming(PathBuf);
 
 impl Coming {
-    /// Waits for another download of the same file to end first. Whether
-    /// there was one.
-    fn start(path: &std::path::Path) -> (Self, bool) {
+    /// Waits for another download of the same file to end first.
+    fn start(path: &std::path::Path) -> Self {
         let mut all = COMING.0.lock().unwrap_or_else(|e| e.into_inner());
-        let waits = all.iter().any(|p| p == path);
         while all.iter().any(|p| p == path) {
             all = COMING.1.wait(all).unwrap_or_else(|e| e.into_inner());
         }
         all.push(path.to_path_buf());
-        (Self(path.to_path_buf()), waits)
+        Self(path.to_path_buf())
     }
 }
 
@@ -559,24 +559,38 @@ impl Drop for Coming {
 }
 
 /// Download all of `files`. `progress` is called with how far that is, in
-/// percent, whenever it changes.
-pub fn download_all(files: &[ModelFile], mut progress: impl FnMut(u32)) -> anyhow::Result<()> {
+/// percent, whenever it changes. One that can't be had doesn't keep the rest
+/// from coming, unless several in a row can't. How many came, and what went
+/// wrong first.
+pub fn download_all(files: &[ModelFile], mut progress: impl FnMut(u32)) -> (usize, anyhow::Result<()>) {
     // One whose size isn't known is a large one.
     let size = |m: &ModelFile| m.mb().unwrap_or(600.0);
     let all: f32 = files.iter().map(size).sum();
     let (mut before, mut last) = (0.0, 0);
+    let (mut came, mut failed, mut result) = (0, 0, Ok(()));
     for m in files {
-        download(m, |done, total| {
+        let got = download(m, |done, total| {
             let part = total.map_or(0.0, |t| done as f32 / t.max(1) as f32);
             let pct = (((before + size(m) * part) / all * 100.0) as u32).min(99);
             if pct > last {
                 last = pct;
                 progress(pct);
             }
-        })?;
+        });
         before += size(m);
+        match got {
+            Ok(()) => (came, failed) = (came + 1, 0),
+            Err(e) => {
+                failed += 1;
+                result = result.and(Err(e));
+                // The network is gone, most likely.
+                if failed == 3 {
+                    break;
+                }
+            }
+        }
     }
-    Ok(())
+    (came, result)
 }
 
 /// Download `m` into place (through a `.part` file, so a broken download
@@ -585,8 +599,9 @@ pub fn download(m: &ModelFile, mut progress: impl FnMut(u64, Option<u64>)) -> an
     use anyhow::{Context, bail};
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
-    let (_coming, waited) = Coming::start(&m.path);
-    if waited && m.path.exists() && verified(m) {
+    let _coming = Coming::start(&m.path);
+    // Another download may have got it since it was missing.
+    if m.path.exists() && verified(m) {
         return Ok(());
     }
     let Some(url) = m.url.as_deref() else {
@@ -736,13 +751,39 @@ mod tests {
     #[test]
     fn a_second_download_of_a_file_waits_for_the_first() {
         let path = std::path::Path::new("some/model.bin");
-        let (first, waited) = super::Coming::start(path);
-        assert!(!waited && !super::Coming::start(std::path::Path::new("some/other.bin")).1);
-        let second = std::thread::spawn(|| super::Coming::start(std::path::Path::new("some/model.bin")).1);
+        let first = super::Coming::start(path);
+        drop(super::Coming::start(std::path::Path::new("some/other.bin")));
+        let second = std::thread::spawn(|| drop(super::Coming::start(std::path::Path::new("some/model.bin"))));
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!second.is_finished());
         drop(first);
-        assert!(second.join().unwrap());
+        second.join().unwrap();
+    }
+
+    /// What's there already isn't downloaded again, and what can't be had
+    /// doesn't keep the rest from coming.
+    #[test]
+    fn a_failed_download_leaves_the_others() {
+        let dir = std::env::temp_dir().join(format!("fsc-download-all-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str| super::ModelFile { label: "test", url: None, path: dir.join(name), optional: false };
+        std::fs::write(dir.join("here"), "x").unwrap();
+        let (came, result) = super::download_all(&[file("gone"), file("here"), file("gone")], |_| {});
+        assert!(came == 1 && result.is_err());
+        // Several in a row: it gives up.
+        let (came, _) = super::download_all(&[file("gone"), file("gone"), file("gone"), file("here")], |_| {});
+        assert_eq!(came, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn live_text_needs_a_language() {
+        use crate::config::VoiceConfig;
+        let live = |language: &str| {
+            let v = VoiceConfig { language: language.into(), live_text: true, ..Default::default() };
+            super::required(&v).iter().any(|m| m.label.starts_with("live text"))
+        };
+        assert!(live("en") && !live("auto") && !live("fr"));
     }
 
     #[test]

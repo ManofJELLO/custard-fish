@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Joitakin puhemalleja ei ole ladattu, joten se ei ehkä kuule sinua tai puhu. Lataa ne napsauttamalla ilmaisinalueen kuvaketta oikealla ja valitsemalla ”{item}”."
 "The speech models are downloaded: you can talk to it now." = "Puhemallit on ladattu: voit nyt puhua sille."
 "Couldn't download the speech models: {e}" = "Puhemalleja ei voitu ladata: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Puhemallit on ladattu, mutta niitä ei voitu ottaa käyttöön. Syy on lokissa."

@@ -338,3 +338,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "部分语音模型尚未下载，它可能听不到你说话或无法发声。要下载，请右键点击托盘图标并选择“{item}”。"
 "The speech models are downloaded: you can talk to it now." = "语音模型已下载：现在可以和它说话了。"
 "Couldn't download the speech models: {e}" = "无法下载语音模型：{e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "语音模型已下载，但无法加载。原因见日志。"

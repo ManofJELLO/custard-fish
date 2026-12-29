@@ -337,3 +337,4 @@
 "Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Nogle talemodeller er ikke hentet, så den hører dig måske ikke eller kan ikke tale. Hent dem ved at højreklikke på ikonet i bakken og vælge “{item}”."
 "The speech models are downloaded: you can talk to it now." = "Talemodellerne er hentet: nu kan du tale til den."
 "Couldn't download the speech models: {e}" = "Talemodellerne kunne ikke hentes: {e}"
+"The speech models are downloaded, but couldn't be loaded. The log says why." = "Talemodellerne er hentet, men kunne ikke indlæses. Loggen siger hvorfor."
