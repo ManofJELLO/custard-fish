@@ -1,0 +1,5 @@
+{"1-one-woman":[["rec ctell2-26","fr"],["ctell2-26 8","fr"],["ctell2-26 -room .7 crisp","fr"],["ctell2-26 -room .7 crisp","en"]],
+"2-one-man":[["rec ctell2-30","fr"],["ctell2-30 8","fr"],["ctell2-30 -room .7 crisp","fr"],["ctell2-30 -room .7 crisp","en"]],
+"3-four-similar-women":[["F+0.6","fr"],["alike F -room .7 crisp","fr"],["alike F -room .7 crisp","en"]],
+"4-four-similar-men":[["M+0.6","fr"],["alike M -room .7 crisp","fr"],["alike M -room .7 crisp","en"]],
+"5-ways-to-remove-noise":[["ctell2-30 8","fr"],["ctell2-30 own8","fr"],["ctell2-30 own9","fr"],["ctell2-30 -room .7 crisp","fr"]]}

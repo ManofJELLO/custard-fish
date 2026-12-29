@@ -1,0 +1,200 @@
+# Voices lab
+
+How Custard Fish's own voices were made, what was learned on the way, and what's worth
+trying next. Nothing here is part of the app: the scripts are kept as they were run, on one
+PC, so that the work can be picked up again. What the app ships is `crates/fsc-audio/voices`,
+and `docs/DEVELOPING.md` ("Supertonic's voices") describes that.
+
+The branch is `voices`. Recordings, real people's voice files and trained steps aren't in
+git: they're on the author's PC, in `~/.local/share/custard-fish-voices` (kept) and
+`~/.cache/fsc-vctk`, `~/.cache/fsc-aaf` (can be downloaded or made again).
+
+## What a voice is
+
+Supertonic 3 is frozen: its makers released no training code or recordings. A voice is a
+small file it reads: 50 rows of 256 numbers for the sound, 8 rows of 16 for the timing, each
+row of length 1. A new voice is new numbers, not a new model.
+
+- **It isn't tied to a language.** The language is a tag on the text. F5 keeps its pitch
+  (162 to 173 Hz) in six languages; voices from French speakers speak English.
+- **No single row is pitch or brightness.** The effect is spread over many. Sums of the ten
+  ready voices explain measured pitch, brightness, loudness spread and clearness to 68-88%, but melody only 11%.
+- **It only picks what the model knows.** See "Accents".
+
+## Adjusting a voice without recordings
+
+`steer/` (December 2026) solves for the mix of the ten ready voices that has a wanted pitch,
+brightness or pace: measure what small steps towards each voice do (`probe.py`), then take the
+combination that reaches the target and holds the rest still (`steer.py`).
+
+- "F5 two semitones lower" gave −1.8 on sentences it hadn't seen, the rest nearly still, and
+  2.0-2.8 lower in six languages. M5 follows less exactly.
+- 0.7% of letters misheard over eight such voices. Melody can't be steered this way.
+- It only runs the model, with no training, so it could be written in Rust and be part of the app.
+
+## Making a voice from recordings
+
+| Step | Script | What it does |
+|---|---|---|
+| 1. Clean | `vctk/clean.py`, `french/prep.py` | Each speaker's steady hiss out, breaths and clicks in pauses silenced, long pauses shortened |
+| 2. Recording to latent | `vctk/enc.py`, `french/enc8.py`, `french/enc9.py` | A small network, taught on Supertonic's own speech (both sides known), turns sound into the 144 numbers per 70 ms that Supertonic works with |
+| 3. Fit | `vctk/person.py`, `french/fit8.py` | The voice file with which the frozen model best explains those latents: 300 steps, about a minute a person on an RX 9060 XT |
+| 4. Average | `vctk/mix.py`, `vctk/ours.py` | A group's mean, women and men apart, each row brought back to length 1 |
+| 5. Away from people | `vctk/shape2.py` | A search for changes that move it from every person recorded, holding accent, steadiness and pitch |
+| 6. Crisp | `vctk/shape4_head.py`, `vctk/crisp4.py` | See below |
+| 7. Pace | `paced()` in `shape4_head.py` | The timing set so that it talks as fast as F5 |
+| 8. Check | `vctk/steady3.py`, `vctk/meas.py`, the app's `supertonic_round_trip` | Short phrases without stutter, crispness, letters misheard |
+
+`safe.sh` runs one job at a time with a limit on memory: use it. The graphics card's memory
+needs its own limit (`set_per_process_memory_fraction`); a job without one filled the card
+and took the desktop down.
+
+### What went wrong once and needn't again
+
+- **Quiet around clips.** Supertonic's own speech has 0.43 s before and 0.53 s after. With
+  0.25 s, voices spoke 1.4 times too slowly, and the predicted length didn't show it.
+- **Noise in the recordings becomes the voice.** Hiss and breaths come out louder than they went in.
+- **Groups differ in sex.** Men's shares differed between accents, and male voices looked
+  "Northern". Compare and average women and men apart.
+- **Moved too far, a voice stutters** on "Sorry" or "Okay". Whisper tidies that away: listen
+  with a phoneme reader (`steady3.py`).
+- **Respelling for an accent sounds bad** ("booss" becomes "boost").
+
+## Cleaner and crisper
+
+Our first four voices were muddier than the makers' (heard by the user, then measured with
+`vctk/meas.py`). Where it's lost (`vctk/stages.py`, British women):
+
+| | 4-8 kHz | 8-12 kHz | Consonants | Vowels' peaks |
+|---|---|---|---|---|
+| Recordings, cleaned | −21.4 dB | −25.7 | 10.6 | 7.29 |
+| Each person's voice | −23.4 | −28.8 | 8.8 | 7.14 |
+| Average of them | −26.5 | −31.6 | 8.6 | 6.57 |
+| Makers' voices | −22.2 | −21.8 | 10.2 | 7.93 |
+
+**What works:** add the difference between two groups with the same accent but different
+sound quality: the makers' eight American voices less VCTK's Americans, women and men apart
+(`QUS`). At 0.6 it's crisper and still the same character (0.86-0.90 alike); at 1.0 crisper
+still, but, by ear, less of a character of its own. The app has 0.6 since 0.40.0.
+
+**What doesn't:** mixing in F5 (becomes F5), going further from the average of the ten
+voices (more hiss), the makers' 8 steps in place of our 4 (the same), subtracting what the
+method loses on ready voices (duller).
+
+## Accents
+
+- **British and American carry** into averages, and "British less American" works as a dial:
+  F5 becomes American, F1 British. A difference inside Britain (Northern "bus") doesn't.
+- New York / New Jersey can't be told from other American by any measurement tried, but the
+  user hears it. An ear beats these rulers.
+- **Cameroonian French doesn't carry** (below). The likely reason: a voice file picks from
+  the accents the model learned, and that one isn't among them.
+
+## Voices from Cameroonian French speakers (December 2026)
+
+An experiment, not meant for the app. 84 speakers in OpenSLR 57 (Yaoundé part, 16 kHz);
+the ten women and ten men with the cleanest recordings were used. `french/lab.py` has the measures:
+
+- **Speech / background / all:** Microsoft's DNSMOS, 1 to 5, a guess at what listeners would say.
+- **Accent:** 0 = the makers' voices, 1 = the speakers themselves, from a phoneme reader; rolled r apart.
+- **Like them:** likeness to the speaker (CAM++). Two different people are mostly under 0.5.
+
+### Round 1: averages of ten
+
+The accent nearly vanishes: 0.03-0.09, and 1-2% of r's rolled where the speakers roll about
+56%. The user, on the English: "like the created french voice trying to copy an american
+accent", "someone trying to speak 'proper' and restraining themselves". Some of the original
+accent is heard in the French; the woman's voice has more of it. And "a lot of digital noise".
+
+### Round 2: where the noise comes from
+
+| | Background | Speech |
+|---|---|---|
+| The recordings (four speakers) | 3.66-4.03 | 3.36-3.61 |
+| The same, cleaned, then through step 2 | 4.11-4.19 | 3.52-3.61 |
+| Each person's voice file (20) | 3.55-3.93 | 3.10-3.32 |
+| Average of ten, no crispness | 3.57 women, 3.68 men | 3.22, 3.16 |
+| F5 fitted again from its own speech | 4.17 | 3.61 |
+| Makers' voices | 4.20-4.22 | 3.65-3.72 |
+
+So it's **the fit (step 3)**, not the cleaning, step 2 or the averaging, and only with real
+recordings: a voice file fitted to Supertonic's own speech is clean. The likely reason: the
+fit bends the voice file to explain things about a real recording that the model has no
+clean way to say.
+
+What was tried against it (two people, a woman / a man):
+
+| | Background | Accent | Like them |
+|---|---|---|---|
+| As it was | 3.74 / 3.58 | 0.57 / 0.26 | 0.87 / 0.87 |
+| **The user's idea**: the voice's own speech, cleaned, fitted again (`own8`) | 3.62 / 3.68 | 0.46 / 0.28 | 0.81 / 0.84 |
+| The same through a step 2 that hears past noise (`own9`) | 3.80 / 3.77 | 0.43 / 0.36 | 0.82 / 0.86 |
+| Recordings through that step 2 (`9`) | 3.35 / 3.52 | 0.44 / 0.15 | 0.86 / 0.89 |
+| A fit with less freedom (`rank 12`) | 3.73 / 3.65 | 0.35 / 0.16 | 0.85 / 0.86 |
+| Kept near the common voice (`pull .3`) | 3.20 / 3.41 | 0.18 / 0.01 | 0.77 / 0.71 |
+| 60% of the way from the common voice (`shrunk 0.6`) | 4.15 / 4.16 | 0.04 / 0.08 | 0.73 / 0.71 |
+| **The room's mark taken out, and crispness 0.6** | 3.99 / 4.00 | 0.38 / 0.28 | 0.88 / 0.86 |
+
+**The room's mark** (`french/unroom.py`): six ready voices speak; their speech is fitted once
+clean and once after noise, echo and our own cleaning. The difference is alike across voices
+(0.55-0.65), so its average is what a bad recording does to a voice file. Taking 0.7 of it out
+helps, though the two people's files don't measurably contain it (0.03, −0.05): it may work as a
+general push towards clean speech, as the crispness does. 1.4 gains nothing clear. These are
+single runs on a few sentences: differences under about 0.1 mean little, and the ear decides.
+
+The app's own four voices score 4.21-4.23 already, like the makers', and the mark taken out of
+them changes nothing (at most 0.03).
+
+### Round 2: similar speakers
+
+Theory (the user's): the more the speakers differ in pitch and pace, the more muted their
+average. `french/simil.py` picks the four most alike of each sex.
+
+| | Background | Accent | Vowels' peaks |
+|---|---|---|---|
+| Four similar women | 3.62 | 0.08 | 5.98 |
+| Any four women, three draws | 3.56-3.73 | 0.07-0.12 | 5.66-5.94 |
+| Four similar men | 3.57 | 0.04 | 7.57 |
+| Any four men, three draws | 3.61-3.66 | 0.02-0.09 | 6.23-7.40 |
+
+Vowels are slightly less blurred, by little more than chance; the accent doesn't come back,
+because each of those people's own voice files has lost most of it already (0.04-0.23).
+With the room's mark out and crispness, the similar women reach 4.10 and the men 4.03.
+
+### Round 2: one person
+
+The most accent a voice file kept: 0.57 (the woman above). The other 19 kept 0.03-0.37, where
+the four speakers measured themselves are at 0.76-1.15. So averaging isn't what loses most of it. The likely reason, not proven: **the
+model never learned to say it**.
+One person's voice is recognisably theirs (0.75-0.90), so it's for listening only.
+
+## Rules for the app's voices
+
+- No real person's recognisable voice, and nobody's from family or friends: averages, moved
+  away from everyone recorded.
+- Licences: Supertonic 3's model is OpenRAIL-M (its use limits go along with it); VCTK is
+  CC BY 4.0 (named in the app's credits); OpenSLR 57 is Apache 2.0.
+- No recordings and no single person's voice file in git.
+
+## Worth trying next
+
+1. **Teach the model an accent.** The only way likely to give a real one. Small corrections
+   to the model (low rank, as `fast/` does for the 4-step version), taught on accented
+   recordings with step 2's latents as the target, together with the part that reads the text. Start
+   with OpenSLR 57's 84 speakers. Risks: other languages get worse, the recordings' sound comes along,
+   and the app would carry an extra file per accent. First check: do rolled r's appear?
+2. **Room's mark, properly.** Learn it from many voices and kinds of room, or fit a person's
+   voice and their room at once, and keep only the voice.
+3. **Better recordings.** 44.1 kHz and quiet, with a strong accent, would tell the fit's limits from the recordings'.
+4. **The accent as a direction.** Average of accented speakers less average of neutral speakers
+   of the same language, with the same recording quality, added in steps, as for British.
+5. **Voices from other languages**, as a source of new timbres: they needn't sound foreign.
+6. **More crispness for single voices**, if the user hears the need in daily use.
+
+## Running it again
+
+`~/.cache/fsc-vctk` and `~/.cache/fsc-aaf` hold the corpora and a Python with PyTorch for the graphics card
+(`gpu/bin/python`). The scripts expect to sit there, not here, and `steer/` uses
+`~/.cache/fsc-vctk/steer`. If the cache is gone: fetch VCTK 0.92 and OpenSLR 57 again,
+and take the trained steps and voice files from `~/.local/share/custard-fish-voices`.
+Round 2's order: `prep2`, `where`, `enc9`, `runloop`, `hold`, `unroom`, `listen3`.

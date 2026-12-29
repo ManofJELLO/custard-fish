@@ -1,0 +1,7 @@
+__pycache__/
+*.wav
+*.pt
+*.npz
+*.pkl
+*.f32
+*.onnx
