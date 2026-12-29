@@ -390,7 +390,7 @@ done, so it can be done again:
 **FSC's own voices** (`voices::OWN`: a British and a New York/New Jersey woman and man, in
 `fsc-audio/voices`, English only) run on the same download. A voice is 50 rows of 256
 numbers for its sound and 8 of 16 for its timing. They were made from 2026-12-27 on, from VCTK's
-recordings, with scripts that aren't in this repository:
+recordings, with the scripts on the branch `voices` (`voices-lab/README.md` has what was learned):
 
 1. The recordings cleaned of hiss and breaths first: Supertonic learns those as part of the
    voice, and the first try had them in every pause. Then, for each of 47 people, the numbers
