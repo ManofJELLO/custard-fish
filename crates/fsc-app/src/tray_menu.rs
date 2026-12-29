@@ -210,7 +210,7 @@ pub fn items(muted: bool, m: &MenuState, mics: &Mics) -> Vec<Item> {
         position_menu(m),
         style_menu(m),
         action(tr("Settings…"), "preferences-system-symbolic", Command::Settings { own: false }),
-        action(tr("Connect a phone…"), "phone-symbolic", Command::ConnectPhone),
+        action(&format!("{}…", connect_phone()), "phone-symbolic", Command::ConnectPhone),
         report_item(m.report),
         analyze_item(m.analyzing),
         action(tr("Restart"), "view-refresh-symbolic", Command::Restart),
@@ -227,6 +227,12 @@ pub fn items(muted: bool, m: &MenuState, mics: &Mics) -> Vec<Item> {
         items.insert(restart, update_item(&m.update));
     }
     items
+}
+
+/// "Connect a phone (alpha)", as the app isn't released yet. (That word is the
+/// same in every language.)
+pub fn connect_phone() -> String {
+    format!("{} (alpha)", tr("Connect a phone…").trim_end_matches('…').trim())
 }
 
 /// "Send performance report…", greyed out while one is on its way and once a
@@ -495,6 +501,12 @@ mod tests {
         assert_eq!(head(&m, true), says("Wake phrase: “custard fish”"));
         m.wake_phrase = "hey computer".into();
         assert_eq!(head(&m, false), says("Wake phrase: “hey computer”"));
+    }
+
+    #[test]
+    fn the_phone_app_is_still_an_alpha() {
+        let all = items(false, &state(), &Mics::default());
+        assert!(all.iter().any(|i| matches!(i, Item::Action { label, cmd: Command::ConnectPhone, .. } if label == "Connect a phone (alpha)…")));
     }
 
     #[test]

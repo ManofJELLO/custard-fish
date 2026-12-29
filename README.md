@@ -555,7 +555,7 @@ The menu:
 | **Style** | How the popup is drawn: original, neumorphic, neubrutalism or acrylic (see [Settings](#settings)). |
 | **Colours** | Linux: takes the popup's colours from your Qt theme, your GTK theme, or its own black and white. |
 | **Settings…** | Opens your settings (see [Settings](#settings)). |
-| **Connect a phone…** | Shows a code for the phone app to scan, so that you can talk to this computer's assistant from there. See [Your phone](#your-phone). |
+| **Connect a phone (alpha)…** | Shows a code for the phone app to scan, so that you can talk to this computer's assistant from there. See [Your phone](#your-phone). |
 | **Send performance report…** | Shows how quick FSC is on your computer, and sends that to its developer if you click **SEND** (see [Privacy](#privacy)). Up to 3 a day. |
 | **Analyze PC** | Finds out again which speech models your PC is fast enough for, and uses those. It does this by itself the first time it starts; do it yourself after changing hardware or a driver, or if it chose while the PC was busy. It can't hear you meanwhile (up to half a minute on a slow PC). |
 | **Restart** | Closes the assistant and starts it again, for changes to the settings file to take effect. It remembers what it would when you quit. If the file has a mistake in it, it says so and carries on instead. |
@@ -612,7 +612,7 @@ full list.
 | `fsc palette [qt\|gtk\|app]` | Linux: shows where the popup's colours come from, or switches. |
 | `fsc history [n] [--open]` | Lists saved conversations, or prints one; `--open` shows them in the popup. |
 | `fsc settings` | Opens your settings. |
-| `fsc connect-phone` | The same as **Connect a phone…**, and prints the code. |
+| `fsc connect-phone` | The same as **Connect a phone (alpha)…**, and prints the code. |
 | `fsc log [--path]` | Shows the log in your file manager and prints where it is; `--path` only prints. Works when the assistant isn't running. |
 | `fsc analyze` | Finds out again which speech models this PC is fast enough for (see **Analyze PC** above). |
 | `fsc report` | Quit the assistant first. Tests how fast this PC hears and speaks, then saves a report with that and with how quick it was in use: the popup coming up, the wake phrase, answers. Nothing you said is in it. |
@@ -843,7 +843,7 @@ with the same assistant, conversation and permissions. The computer has to be on
 [build it yourself](docs/PHONE.md).
 
 1. On the phone, install the app. It needs Android 12, and Android 13 to hear you by itself.
-2. On the computer, right-click the tray icon and choose **Connect a phone…**.
+2. On the computer, right-click the tray icon and choose **Connect a phone (alpha)…**.
 3. In the app, tap **Scan the code**.
 
 To talk by holding the power button, make Custard Fish the phone's assistant: Android's settings ▸ Apps ▸
