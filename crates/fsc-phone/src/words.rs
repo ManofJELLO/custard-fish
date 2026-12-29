@@ -56,12 +56,13 @@ pub fn words(tag: &str) -> HashMap<String, String> {
     file.and_then(|(_, text)| fsc_core::ui_text::parse(text).ok()).unwrap_or_default()
 }
 
-/// For hearing what a voice is like in the language of this tag.
+/// For hearing what a voice is like in the language of this tag. (Nothing about
+/// politics, war or religion.)
 #[uniffi::export]
 pub fn sample(tag: &str) -> String {
     match of(tag) {
         Some(l) if !l.is_english() => l.phrases.sample.into(),
-        _ => "The cause of World War One was complicated. Alliances, rivalry and nationalism had built up for years, and one shot in Sarajevo set it off.".into(),
+        _ => "An octopus has three hearts, and one of them stops while it swims. Perhaps that's why it would rather crawl along the sea floor.".into(),
     }
 }
 
