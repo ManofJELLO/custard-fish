@@ -81,11 +81,14 @@ pub static SUPERTONIC: &[VoiceInfo] =
 
 /// FSC's own voices, each made from the averages of many people's (see
 /// docs/DEVELOPING.md). English only: that's where their accents were tried.
+/// Called by language, not by region: a voice keeps only part of an accent. The
+/// keys of the US ones still say where their speakers came from, as people's
+/// settings have them.
 pub static OWN: &[VoiceInfo] = &[
-    VoiceInfo { lang: "en", key: "en-BritishWoman-supertonic", label: "British woman" },
-    VoiceInfo { lang: "en", key: "en-BritishMan-supertonic", label: "British man" },
-    VoiceInfo { lang: "en", key: "en-NewYorkWoman-supertonic", label: "New York/New Jersey woman" },
-    VoiceInfo { lang: "en", key: "en-NewYorkMan-supertonic", label: "New York/New Jersey man" },
+    VoiceInfo { lang: "en", key: "en-BritishWoman-supertonic", label: "British English woman" },
+    VoiceInfo { lang: "en", key: "en-BritishMan-supertonic", label: "British English man" },
+    VoiceInfo { lang: "en", key: "en-NewYorkWoman-supertonic", label: "US English woman" },
+    VoiceInfo { lang: "en", key: "en-NewYorkMan-supertonic", label: "US English man" },
 ];
 
 #[cfg(test)]

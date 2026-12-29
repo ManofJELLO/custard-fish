@@ -708,7 +708,7 @@ are in `crates/fsc-core/ui/`, one file per language: corrections are welcome.
 
 The **Voice** menu lists the voices: five women's (F1 to F5) and five men's (M1 to M5),
 which each speak every language and stay with you when you change it, and for English four
-more, British and New York/New Jersey. They all come in one download (400 MB).
+more, British and US English. They all come in one download (400 MB).
 
 The wake phrase doesn't change with the language, but say it with your own accent: it's
 recognised however the speech model spells it ("Кастерд фиш", "カスタードフィッシュ"). To use one

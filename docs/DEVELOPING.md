@@ -387,7 +387,7 @@ done, so it can be done again:
 
 `FSC_TEST_SHORTCUT=none` has the tests go the makers' way, and a file's name another one's.
 
-**FSC's own voices** (`voices::OWN`: a British and a New York/New Jersey woman and man, in
+**FSC's own voices** (`voices::OWN`: a British and a US English woman and man, in
 `fsc-audio/voices`, English only) run on the same download. A voice is 50 rows of 256
 numbers for its sound and 8 of 16 for its timing. They were made from 2026-12-27 on, from VCTK's
 recordings, with the scripts on the branch `voices` (`voices-lab/README.md` has what was learned):
