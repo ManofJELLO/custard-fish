@@ -328,3 +328,12 @@
 "No phones yet" = "Nie ma jeszcze telefonów"
 "Remove it" = "Usuń go"
 "If you've lost it, or don't use it any more." = "Jeśli go zgubisz albo już go nie używasz."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Pobierz brakujące modele"
+"Download missing models ({mb} MB)" = "Pobierz brakujące modele ({mb} MB)"
+"All models downloaded" = "Wszystkie modele pobrane"
+"Downloading models · {pct}%" = "Pobieranie modeli · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Niektóre modele mowy nie są pobrane, więc może cię nie słyszeć lub nie mówić. Aby je pobrać, kliknij prawym przyciskiem ikonę w zasobniku i wybierz „{item}”."
+"The speech models are downloaded: you can talk to it now." = "Modele mowy są pobrane: możesz już do niego mówić."
+"Couldn't download the speech models: {e}" = "Nie udało się pobrać modeli mowy: {e}"

@@ -56,8 +56,24 @@ pub struct MenuState {
     pub update: UpdateShown,
     /// Whether a performance report can be sent now.
     pub report: ReportShown,
+    /// Whether speech models are missing, or being downloaded.
+    pub models: ModelsShown,
     /// It's finding out how fast this PC is.
     pub analyzing: bool,
+}
+
+/// The state of "Download missing models" (`models_item`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum ModelsShown {
+    /// Not looked yet: they're loading.
+    #[default]
+    Unknown,
+    /// None are missing.
+    Here,
+    /// Some are: how many MB that is, if it's known.
+    Missing(Option<u32>),
+    /// They're being downloaded (percent), or at 100 loaded.
+    Fetching(u32),
 }
 
 /// The performance report item's state (`report_item`).
@@ -115,6 +131,7 @@ impl MenuState {
             live_fetching: None,
             update: UpdateShown::default(),
             report: if fsc_core::perf::Sent::read().enough() { ReportShown::Enough } else { ReportShown::Ready },
+            models: ModelsShown::default(),
             analyzing: false,
         }
     }
@@ -212,13 +229,14 @@ pub fn items(muted: bool, m: &MenuState, mics: &Mics) -> Vec<Item> {
         action(tr("Settings…"), "preferences-system-symbolic", Command::Settings { own: false }),
         action(tr("Connect a phone…"), "phone-symbolic", Command::ConnectPhone),
         report_item(m.report),
+        models_item(m.models),
         analyze_item(m.analyzing),
         action(tr("Restart"), "view-refresh-symbolic", Command::Restart),
         action(tr("Quit"), "", Command::Quit),
     ];
     // macOS and Windows: the popup follows the system's colours.
     if cfg!(target_os = "linux") {
-        let settings = items.len() - 6;
+        let settings = items.len() - 7;
         items.insert(settings, palette_menu(m));
     }
     // Windows: no package manager updates the zip (see `fsc_core::update`).
@@ -234,6 +252,22 @@ pub fn items(muted: bool, m: &MenuState, mics: &Mics) -> Vec<Item> {
 pub fn report_item(r: ReportShown) -> Item {
     let label = if r == ReportShown::Enough { tr("Performance report: limit reached today") } else { tr("Send performance report…") };
     Item::Action { label: label.into(), icon: "document-send-symbolic", enabled: r == ReportShown::Ready, cmd: Command::SendReport }
+}
+
+/// What `models_item` says.
+pub fn models_label(s: ModelsShown) -> String {
+    match s {
+        ModelsShown::Unknown | ModelsShown::Missing(None) => tr("Download missing models").into(),
+        ModelsShown::Missing(Some(mb)) => fill("Download missing models ({mb} MB)", &[("mb", &mb.to_string())]),
+        ModelsShown::Here => tr("All models downloaded").into(),
+        ModelsShown::Fetching(pct) => fill("Downloading models · {pct}%", &[("pct", &pct.to_string())]),
+    }
+}
+
+/// "Download missing models", greyed out unless there are any.
+pub fn models_item(s: ModelsShown) -> Item {
+    let enabled = matches!(s, ModelsShown::Missing(_));
+    Item::Action { label: models_label(s), icon: "folder-download-symbolic", enabled, cmd: Command::FetchModels }
 }
 
 /// "Analyze PC", greyed out while it does.
@@ -466,6 +500,7 @@ mod tests {
             live_fetching: None,
             update: UpdateShown::Unchecked,
             report: ReportShown::Ready,
+            models: ModelsShown::Here,
             analyzing: false,
         }
     }
@@ -511,7 +546,22 @@ mod tests {
         let at = all.iter().position(|i| matches!(i, Item::Action { cmd: Command::Settings { .. }, .. })).unwrap();
         assert!(matches!(&all[at + 1], Item::Action { enabled: true, cmd: Command::ConnectPhone, .. }));
         assert_eq!(all[at + 2], report_item(ReportShown::Ready));
-        assert_eq!(all[at + 3], analyze_item(false));
+        assert_eq!(all[at + 3], models_item(ModelsShown::Here));
+        assert_eq!(all[at + 4], analyze_item(false));
+    }
+
+    #[test]
+    fn models_can_be_fetched_only_when_some_are_missing() {
+        for (s, on, text) in [
+            (ModelsShown::Unknown, false, "Download missing models"),
+            (ModelsShown::Here, false, "All models downloaded"),
+            (ModelsShown::Missing(Some(574)), true, "Download missing models (574 MB)"),
+            (ModelsShown::Missing(None), true, "Download missing models"),
+            (ModelsShown::Fetching(40), false, "Downloading models · 40%"),
+        ] {
+            let Item::Action { label, enabled, cmd, .. } = models_item(s) else { panic!() };
+            assert_eq!((label.as_str(), enabled, cmd), (text, on, Command::FetchModels));
+        }
     }
 
     #[test]
@@ -549,6 +599,7 @@ mod tests {
         m.agents = [true; AgentKind::ALL.len()];
         let mics = Mics { now: vec![Microphone { id: "7".into(), name: "USB".into() }], ..Default::default() };
         m.report = ReportShown::Enough;
+        m.models = ModelsShown::Fetching(3);
         m.analyzing = true;
         m.speed = 115;
         assert_eq!(items(true, &m, &mics).len(), before);

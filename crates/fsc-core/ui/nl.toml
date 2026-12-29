@@ -328,3 +328,12 @@
 "No phones yet" = "Nog geen telefoons"
 "Remove it" = "Verwijderen"
 "If you've lost it, or don't use it any more." = "Als je hem kwijt bent of niet meer gebruikt."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Ontbrekende modellen downloaden"
+"Download missing models ({mb} MB)" = "Ontbrekende modellen downloaden ({mb} MB)"
+"All models downloaded" = "Alle modellen gedownload"
+"Downloading models · {pct}%" = "Modellen downloaden · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Sommige spraakmodellen zijn niet gedownload, dus misschien hoort het je niet of praat het niet. Klik met rechts op het pictogram in het systeemvak en kies ‘{item}’."
+"The speech models are downloaded: you can talk to it now." = "De spraakmodellen zijn gedownload: je kunt er nu tegen praten."
+"Couldn't download the speech models: {e}" = "De spraakmodellen konden niet worden gedownload: {e}"

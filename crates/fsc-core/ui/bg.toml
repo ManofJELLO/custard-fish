@@ -328,3 +328,12 @@
 "No phones yet" = "Още няма телефони"
 "Remove it" = "Премахни го"
 "If you've lost it, or don't use it any more." = "Ако си го загубил или вече не го използваш."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Изтегляне на липсващите модели"
+"Download missing models ({mb} MB)" = "Изтегляне на липсващите модели ({mb} MB)"
+"All models downloaded" = "Всички модели са изтеглени"
+"Downloading models · {pct}%" = "Изтегляне на модели · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Някои говорни модели не са изтеглени, затова може да не те чува или да не говори. За да ги изтеглиш, щракни с десен бутон върху иконата в лентата и избери „{item}“."
+"The speech models are downloaded: you can talk to it now." = "Говорните модели са изтеглени: вече можеш да му говориш."
+"Couldn't download the speech models: {e}" = "Говорните модели не можаха да се изтеглят: {e}"

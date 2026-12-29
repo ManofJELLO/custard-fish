@@ -557,6 +557,7 @@ The menu:
 | **Settings…** | Opens your settings (see [Settings](#settings)). |
 | **Connect a phone…** | Shows a code for the phone app to scan, so that you can talk to this computer's assistant from there. See [Your phone](#your-phone). |
 | **Send performance report…** | Shows how quick FSC is on your computer, and sends that to its developer if you click **SEND** (see [Privacy](#privacy)). Up to 3 a day. |
+| **Download missing models** | Downloads the speech models that aren't there and starts using them, without a restart. A notification tells you if any are missing; otherwise this is greyed out. |
 | **Analyze PC** | Finds out again which speech models your PC is fast enough for, and uses those. It does this by itself the first time it starts; do it yourself after changing hardware or a driver, or if it chose while the PC was busy. It can't hear you meanwhile (up to half a minute on a slow PC). |
 | **Restart** | Closes the assistant and starts it again, for changes to the settings file to take effect. It remembers what it would when you quit. If the file has a mistake in it, it says so and carries on instead. |
 | **Quit** | Closes the assistant. |
@@ -1014,7 +1015,8 @@ list to be asked again, or add one to `deny` to refuse it every time.
 - **No reply, or an error about signing in:** run the agent's sign-in command (see
   [Choosing an agent](#choosing-an-agent)). The popup names the command.
 - **It doesn't hear you:** check the tray's **Microphone** menu, and that **Mute wake
-  word** isn't ticked. Run `fscd --self-test` to check the speech models.
+  word** isn't ticked. If the menu says **Download missing models**, choose that. Run
+  `fscd --self-test` to check the speech models.
 - **Answers take long:** it should say what it's looking up before a lookup, or if the
   agent leaves that out, "Let me check" after 4 seconds. The log has a line for each answer that says where the time
   went, such as `answered after 17.4s: Claude 5.1s, its tools 12.0s, fsc 0.3s`. "Its
@@ -1111,7 +1113,8 @@ input), then restart it the same way. To uninstall, run `fsc setup-keys --remove
 `fsc autostart off`, then `nix profile remove custard-fish` (or turn the
 module off).
 
-If the update notes ask for new speech models, run `fsc fetch-models`. Version 0.10.0
+If an update needs new speech models, a notification says so: choose **Download missing
+models** in the tray menu, or run `fsc fetch-models`. Version 0.10.0
 adds a small model for the wake phrase (about 250 MB); until you fetch it, the wake phrase
 is heard by the full model, more slowly.
 

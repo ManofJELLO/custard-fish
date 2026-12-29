@@ -328,3 +328,12 @@
 "No phones yet" = "Henüz telefon yok"
 "Remove it" = "Kaldır"
 "If you've lost it, or don't use it any more." = "Kaybettiyseniz ya da artık kullanmıyorsanız."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Eksik modelleri indir"
+"Download missing models ({mb} MB)" = "Eksik modelleri indir ({mb} MB)"
+"All models downloaded" = "Tüm modeller indirildi"
+"Downloading models · {pct}%" = "Modeller indiriliyor · %{pct}"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Bazı konuşma modelleri indirilmemiş, bu yüzden sizi duymayabilir veya konuşmayabilir. İndirmek için tepsi simgesine sağ tıklayın ve “{item}” seçeneğini seçin."
+"The speech models are downloaded: you can talk to it now." = "Konuşma modelleri indirildi: artık onunla konuşabilirsiniz."
+"Couldn't download the speech models: {e}" = "Konuşma modelleri indirilemedi: {e}"

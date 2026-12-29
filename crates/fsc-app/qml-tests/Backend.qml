@@ -54,6 +54,7 @@ QtObject {
     signal scrollToEnd(bool force)
     signal clearPick()
     signal showPast(string path)
+    signal notify(string text)
     signal showPopup(bool focus)
     signal hidePopup()
     signal repaint(string part)

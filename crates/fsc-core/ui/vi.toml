@@ -329,3 +329,12 @@
 "No phones yet" = "Chưa có điện thoại nào"
 "Remove it" = "Gỡ bỏ"
 "If you've lost it, or don't use it any more." = "Nếu bạn làm mất hoặc không dùng nó nữa."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Tải các mô hình còn thiếu"
+"Download missing models ({mb} MB)" = "Tải các mô hình còn thiếu ({mb} MB)"
+"All models downloaded" = "Đã tải đủ mô hình"
+"Downloading models · {pct}%" = "Đang tải mô hình · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Một số mô hình giọng nói chưa được tải, nên có thể nó không nghe được bạn hoặc không nói. Để tải, nhấp chuột phải vào biểu tượng ở khay và chọn “{item}”."
+"The speech models are downloaded: you can talk to it now." = "Đã tải xong các mô hình giọng nói: giờ bạn có thể nói chuyện với nó."
+"Couldn't download the speech models: {e}" = "Không tải được các mô hình giọng nói: {e}"

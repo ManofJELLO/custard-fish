@@ -92,10 +92,12 @@ pub enum AudioEvent {
     /// What's being said so far (`[voice] live_text`), as the live-text
     /// model hears it: only to watch; `Transcript` has what was said.
     Live(String),
-    /// Models finished loading. `stt`/`tts` say which halves work.
+    /// Models finished loading: at the start, and once missing ones were
+    /// downloaded. `stt`/`tts` say which halves work, `missing` which files
+    /// aren't there (`models::to_fetch`).
     /// `cpu_fallback`: there's no GPU, or a slow one, so a smaller speech
     /// model is used.
-    Ready { stt: bool, tts: bool, missing_models: bool, cpu_fallback: bool },
+    Ready { stt: bool, tts: bool, missing: Vec<models::ModelFile>, cpu_fallback: bool },
     /// The mic is open but delivering silence (e.g. Bluetooth earbuds still
     /// switching to their headset profile, which can take several seconds).
     MicWaiting,
@@ -215,6 +217,9 @@ enum Cmd {
     Who { mine: OnlyMyVoice, quieter: f32, interrupt: bool },
     /// Find out afresh what this PC is fast enough for.
     Analyze,
+    /// Models that were missing are downloaded: load them. With the settings
+    /// as they are now, which say what else there should be.
+    Downloaded(Box<VoiceConfig>),
     /// Hear what comes from a phone.
     HearAfar(Afar, mpsc::Receiver<Piece>, afar::Say),
 }
@@ -245,6 +250,7 @@ impl AudioHandle {
             Cmd::StopSpeaking => "stop speaking",
             Cmd::ReleaseMic => "release mic",
             Cmd::Analyze => "analyze",
+            Cmd::Downloaded(_) => "downloaded",
             Cmd::Asking(true) => "asking",
             _ => "other",
         };
@@ -357,6 +363,10 @@ impl AudioHandle {
     pub fn analyze(&self) {
         let _ = self.tx.send(Cmd::Analyze);
     }
+    /// Models that were missing are here: load them. Answered with `Ready`.
+    pub fn downloaded(&self, cfg: VoiceConfig) {
+        let _ = self.tx.send(Cmd::Downloaded(Box::new(cfg)));
+    }
 
     /// Hear what comes in on `from`: said elsewhere than at this PC, whose
     /// microphone goes on as it was. `say` is called on a thread of its own.
@@ -467,6 +477,7 @@ enum Reload {
     Analysis,
     /// Another language has better ones. Those there are stay until then: what's
     /// being said is still recorded, and they're kept if the others don't load.
+    /// (Or some were missing, and are downloaded now: `Engine::downloaded`.)
     Language,
 }
 
@@ -485,6 +496,9 @@ struct Engine<F> {
     /// That's asked for, but the voice is still loading, or another `stt` is:
     /// this PC's speed is timed with nothing else going on.
     analyze_next: Option<Reload>,
+    /// Models that were missing are in: the next to load are those, and then
+    /// the UI hears what's still missing by these settings.
+    downloaded: Option<Box<VoiceConfig>>,
     /// The same, for what waits for it on another thread.
     busy: Arc<std::sync::atomic::AtomicBool>,
     /// When to check how fast this PC is, how often that was put off, and it
@@ -630,6 +644,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             language: String::new(),
             analyzing: None,
             analyze_next: None,
+            downloaded: None,
             busy: Default::default(),
             check_at: None,
             checks: 0,
@@ -666,7 +681,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             eprintln!("fsc: voice.wake_phrase: {e}; it may not wake, or wake too often");
         }
         let t = Instant::now();
-        let missing = !models::missing(&self.cfg).is_empty();
+        let missing = models::to_fetch(&self.cfg);
         took(Step::StartFiles, t.elapsed());
         let t = Instant::now();
         let env = match onnx() {
@@ -679,15 +694,9 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         took(Step::StartOnnx, t.elapsed());
         if let Some(env) = &env {
             let t = Instant::now();
-            match Vad::load(env, &models::vad_path()) {
-                Ok(v) => {
-                    took(Step::StartPauses, t.elapsed());
-                    self.vad = Some(v);
-                }
-                Err(e) => {
-                    went_wrong(Problem::SpeechDetector);
-                    eprintln!("fsc: VAD unavailable: {e:#}");
-                }
+            self.vad = load_vad(env);
+            if self.vad.is_some() {
+                took(Step::StartPauses, t.elapsed());
             }
             if self.cfg.smart_turn {
                 let t = Instant::now();
@@ -740,7 +749,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             // What there is to say meanwhile waits for it, and should it not
             // load, that's an event of its own.
             tts: self.voice_loading.is_some(),
-            missing_models: missing,
+            missing,
             cpu_fallback,
         });
     }
@@ -868,8 +877,11 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         };
         self.analyzing = None;
         self.busy.store(false, std::sync::atomic::Ordering::SeqCst);
-        // The UI is waiting to hear, or thinks there's none.
-        let tell = analyzed || self.stt.is_none() && self.analyze_next.is_none();
+        // (Not if these began to load before the download was in.)
+        let downloaded = self.downloaded.take_if(|_| self.analyze_next.is_none());
+        // The UI is waiting to hear, or thinks there's none. (`Ready` says it
+        // of downloaded ones.)
+        let tell = analyzed || downloaded.is_none() && self.stt.is_none() && self.analyze_next.is_none();
         if analyzed {
             // Where the voice runs best is found out afresh too.
             if let Some(file) = voice_place_file() {
@@ -879,7 +891,11 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         }
         match found {
             Ok(stt) => {
-                let done = if analyzed { "analyzed" } else { "loaded for this language" };
+                let done = match &downloaded {
+                    _ if analyzed => "analyzed",
+                    Some(_) => "loaded what was downloaded",
+                    None => "loaded for this language",
+                };
                 eprintln!("fsc: {done}: speech is heard with {}, on the {}", stt.model, if stt.on_gpu() { "GPU" } else { "CPU" });
                 if let Some(path) = &stt.wants {
                     self.fetch_wanted(path);
@@ -897,7 +913,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             Err(e) => {
                 went_wrong(Problem::SpeechModel);
                 if self.stt.is_some() {
-                    eprintln!("fsc: the speech models for this language didn't load, so those before are kept: {e:#}");
+                    eprintln!("fsc: the new speech models didn't load, so those before are kept: {e:#}");
                 } else {
                     eprintln!("fsc: speech recognition unavailable: {e:#}");
                 }
@@ -905,6 +921,20 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                     (self.emit)(AudioEvent::Analyzed(None));
                 }
             }
+        }
+        if let Some(cfg) = downloaded {
+            if !analyzed {
+                self.check_at = self.stt.as_ref().is_some_and(|s| s.unchecked).then(|| Instant::now() + CHECK_AFTER);
+            }
+            if self.tts.is_none() && self.voice_loading.is_none() {
+                self.load_voice();
+            }
+            (self.emit)(AudioEvent::Ready {
+                stt: self.stt.is_some() && self.vad.is_some(),
+                tts: self.tts.is_some() || self.voice_loading.is_some(),
+                missing: models::to_fetch(&cfg),
+                cpu_fallback: self.stt.as_ref().is_some_and(|s| s.cpu_fallback.is_some()),
+            });
         }
         self.say_unsaid();
     }
@@ -1210,6 +1240,18 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                     self.stop_speaking();
                     self.analyze_next = Some(Reload::Analysis);
                 }
+            }
+            Cmd::Downloaded(cfg) => {
+                if let Some(env) = self.env.clone().filter(|_| self.vad.is_none()) {
+                    self.vad = load_vad(&env);
+                }
+                if self.known.is_none() {
+                    self.load_known();
+                }
+                self.stop_speaking();
+                self.downloaded = Some(cfg);
+                // An analysis that's still to begin finds them itself.
+                self.analyze_next = self.analyze_next.or(Some(Reload::Language));
             }
             Cmd::ForgetVoice => {
                 if let Some(path) = speaker::print_path() {
@@ -1993,6 +2035,16 @@ pub(crate) fn test_voice(cfg: &VoiceConfig) -> Option<String> {
         println!("No voice speaks this language: trying it with an English one.");
         english.to_string()
     })
+}
+
+/// What tells speech from other sounds.
+fn load_vad(env: &ort::environment::Environment) -> Option<Vad> {
+    Vad::load(env, &models::vad_path())
+        .inspect_err(|e| {
+            went_wrong(Problem::SpeechDetector);
+            eprintln!("fsc: VAD unavailable: {e:#}");
+        })
+        .ok()
 }
 
 /// `fscd --self-test`: speak a sentence with the voice in use, transcribe it back with

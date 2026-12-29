@@ -328,3 +328,12 @@
 "No phones yet" = "Ingen telefoner endnu"
 "Remove it" = "Fjern den"
 "If you've lost it, or don't use it any more." = "Hvis du har mistet den eller ikke bruger den længere."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Hent manglende modeller"
+"Download missing models ({mb} MB)" = "Hent manglende modeller ({mb} MB)"
+"All models downloaded" = "Alle modeller er hentet"
+"Downloading models · {pct}%" = "Henter modeller · {pct} %"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Nogle talemodeller er ikke hentet, så den hører dig måske ikke eller kan ikke tale. Hent dem ved at højreklikke på ikonet i bakken og vælge “{item}”."
+"The speech models are downloaded: you can talk to it now." = "Talemodellerne er hentet: nu kan du tale til den."
+"Couldn't download the speech models: {e}" = "Talemodellerne kunne ikke hentes: {e}"

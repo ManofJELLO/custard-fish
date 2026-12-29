@@ -115,6 +115,9 @@ pub enum Command {
     SendReport,
     /// Find out afresh which speech models this PC is fast enough for.
     Analyze,
+    /// Download the models that are missing (as `fsc fetch-models` does), and
+    /// load them.
+    FetchModels,
     /// Show a code for a phone to read, which connects it.
     ConnectPhone,
     /// Quit as `Quit` does, and start again: for changes to the settings file.

@@ -328,3 +328,12 @@
 "No phones yet" = "Ni še telefonov"
 "Remove it" = "Odstrani ga"
 "If you've lost it, or don't use it any more." = "Če je izgubljen ali ga ne uporabljaš več."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Prenesi manjkajoče modele"
+"Download missing models ({mb} MB)" = "Prenesi manjkajoče modele ({mb} MB)"
+"All models downloaded" = "Vsi modeli so preneseni"
+"Downloading models · {pct}%" = "Prenašanje modelov · {pct} %"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Nekateri govorni modeli niso preneseni, zato te morda ne bo slišal ali govoril. Za prenos z desno tipko klikni ikono v pladnju in izberi »{item}«."
+"The speech models are downloaded: you can talk to it now." = "Govorni modeli so preneseni: zdaj lahko govoriš z njim."
+"Couldn't download the speech models: {e}" = "Govornih modelov ni bilo mogoče prenesti: {e}"

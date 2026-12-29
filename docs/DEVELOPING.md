@@ -123,6 +123,11 @@ packaging/        Hyprland snippet, example config, Arch PKGBUILD + signing key,
   ones come and go.
 - **Starting:** what hearing the wake phrase takes loads first, and the reply voice after it
   in the background (`Engine::load`). What's to be said before it's in waits (`unsaid`).
+- **Missing models** (`controller/downloads.rs`): at the start `AudioEvent::Ready` lists the
+  files that aren't there. The voice and the live-text model are fetched at once; for
+  anything else there's a notification, and the tray's **Download missing models** fetches
+  what `fsc fetch-models` would. `AudioHandle::downloaded` then loads them without a restart.
+  On Windows notifications are shown by the tray icon (`platform::notify_by_tray`).
 - **Slow PCs:** how fast speech recognition is on this PC, and so which models it uses, is
   kept in `speech-speeds.json` beside the log (`fsc-audio/src/speeds.rs`). It's timed at the
   first start, with other models or hardware, and by **Analyze PC** (`Stt::analyze`); on the

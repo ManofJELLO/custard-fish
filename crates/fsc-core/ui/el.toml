@@ -328,3 +328,12 @@
 "No phones yet" = "Κανένα τηλέφωνο ακόμα"
 "Remove it" = "Αφαίρεσέ το"
 "If you've lost it, or don't use it any more." = "Αν το έχασες ή δεν το χρησιμοποιείς πια."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Λήψη μοντέλων που λείπουν"
+"Download missing models ({mb} MB)" = "Λήψη μοντέλων που λείπουν ({mb} MB)"
+"All models downloaded" = "Όλα τα μοντέλα έχουν ληφθεί"
+"Downloading models · {pct}%" = "Λήψη μοντέλων · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Κάποια μοντέλα ομιλίας δεν έχουν ληφθεί, οπότε ίσως δεν σε ακούει ή δεν μιλά. Για να τα λάβεις, κάνε δεξί κλικ στο εικονίδιό του και διάλεξε «{item}»."
+"The speech models are downloaded: you can talk to it now." = "Τα μοντέλα ομιλίας λήφθηκαν: μπορείς να του μιλήσεις τώρα."
+"Couldn't download the speech models: {e}" = "Δεν ήταν δυνατή η λήψη των μοντέλων ομιλίας: {e}"

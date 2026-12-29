@@ -328,3 +328,12 @@
 "No phones yet" = "Vēl nav tālruņu"
 "Remove it" = "Noņemt to"
 "If you've lost it, or don't use it any more." = "Ja esi to pazaudējis vai vairs nelieto."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Lejupielādēt trūkstošos modeļus"
+"Download missing models ({mb} MB)" = "Lejupielādēt trūkstošos modeļus ({mb} MB)"
+"All models downloaded" = "Visi modeļi lejupielādēti"
+"Downloading models · {pct}%" = "Lejupielādē modeļus · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Daži runas modeļi nav lejupielādēti, tāpēc tas var tevi nedzirdēt vai nerunāt. Lai tos iegūtu, ar labo pogu noklikšķini uz ikonas un izvēlies “{item}”."
+"The speech models are downloaded: you can talk to it now." = "Runas modeļi ir lejupielādēti: tagad vari ar to runāt."
+"Couldn't download the speech models: {e}" = "Neizdevās lejupielādēt runas modeļus: {e}"

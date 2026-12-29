@@ -328,3 +328,12 @@
 "No phones yet" = "Telefone veel pole"
 "Remove it" = "Eemalda see"
 "If you've lost it, or don't use it any more." = "Kui oled selle kaotanud või ei kasuta seda enam."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Laadi puuduvad mudelid alla"
+"Download missing models ({mb} MB)" = "Laadi puuduvad mudelid alla ({mb} MB)"
+"All models downloaded" = "Kõik mudelid on alla laaditud"
+"Downloading models · {pct}%" = "Mudelite allalaadimine · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Mõned kõnemudelid pole alla laaditud, seega ei pruugi see sind kuulda ega rääkida. Nende saamiseks paremklõpsa tegumiribal selle ikoonil ja vali „{item}“."
+"The speech models are downloaded: you can talk to it now." = "Kõnemudelid on alla laaditud: nüüd võid sellega rääkida."
+"Couldn't download the speech models: {e}" = "Kõnemudeleid ei saanud alla laadida: {e}"

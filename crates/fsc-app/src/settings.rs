@@ -376,7 +376,9 @@ fn computer(v: &View) -> Vec<Row> {
     }
     let open = Choice { label: tr("Open the file").into(), enabled: true, to: Some(Change::OpenFile) };
     rows.extend([
-        Row::new(tr("Speech models"), Control::Buttons(vec![button(tray::analyze_item(m.analyzing))]))
+        // (A row each: this one's text changes its length as it goes.)
+        Row::new(tr("Speech models"), Control::Buttons(vec![button(tray::models_item(m.models))])),
+        Row::new("", Control::Buttons(vec![button(tray::analyze_item(m.analyzing))]))
             .note(tr("Finds out which ones this computer is fast enough for.")),
         Row::new(tr("Help make it faster"), Control::Buttons(vec![button(tray::report_item(m.report))]))
             .note(tr("You see all of it before it's sent.")),

@@ -329,3 +329,12 @@
 "No phones yet" = "还没有手机"
 "Remove it" = "移除"
 "If you've lost it, or don't use it any more." = "如果手机丢了，或者不再使用。"
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "下载缺少的模型"
+"Download missing models ({mb} MB)" = "下载缺少的模型 ({mb} MB)"
+"All models downloaded" = "所有模型均已下载"
+"Downloading models · {pct}%" = "正在下载模型 · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "部分语音模型尚未下载，它可能听不到你说话或无法发声。要下载，请右键点击托盘图标并选择“{item}”。"
+"The speech models are downloaded: you can talk to it now." = "语音模型已下载：现在可以和它说话了。"
+"Couldn't download the speech models: {e}" = "无法下载语音模型：{e}"

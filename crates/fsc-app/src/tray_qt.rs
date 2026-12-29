@@ -184,6 +184,7 @@ mod tests {
                 live_fetching: None,
                 update: Default::default(),
                 report: Default::default(),
+                models: tray_menu::ModelsShown::Here,
                 analyzing: false,
             }),
             ..Default::default()

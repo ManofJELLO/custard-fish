@@ -328,3 +328,12 @@
 "No phones yet" = "まだスマートフォンがありません"
 "Remove it" = "削除する"
 "If you've lost it, or don't use it any more." = "なくしたときや、もう使わないときに。"
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "不足しているモデルをダウンロード"
+"Download missing models ({mb} MB)" = "不足しているモデルをダウンロード ({mb} MB)"
+"All models downloaded" = "すべてのモデルをダウンロード済み"
+"Downloading models · {pct}%" = "モデルをダウンロード中 · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "一部の音声モデルがダウンロードされていないため、声が聞こえなかったり話せなかったりすることがあります。トレイのアイコンを右クリックして「{item}」を選んでください。"
+"The speech models are downloaded: you can talk to it now." = "音声モデルをダウンロードしました。もう話しかけられます。"
+"Couldn't download the speech models: {e}" = "音声モデルをダウンロードできませんでした: {e}"

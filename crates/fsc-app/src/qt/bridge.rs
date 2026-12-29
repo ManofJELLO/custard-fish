@@ -254,6 +254,10 @@ pub mod qobject {
         #[cxx_name = "showPast"]
         fn show_past(self: Pin<&mut Backend>, path: &QString);
 
+        /// Have the Qt tray's icon show a desktop notification.
+        #[qsignal]
+        fn notify(self: Pin<&mut Backend>, text: &QString);
+
         /// Put the popup up; `focus`: with the text field focused.
         #[qsignal]
         #[cxx_name = "showPopup"]
@@ -636,6 +640,7 @@ impl qobject::Backend {
                     self.settings_refresh();
                 }
             }
+            AppEvent::Notify(text) => self.notify(&QString::from(&text)),
             ev => self.as_mut().with_ctl(|c| c.handle(ev)),
         }
     }

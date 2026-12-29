@@ -2,14 +2,34 @@
 //! notifications, opening a file or program detached, and quit signals.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
-/// A desktop notification (`notify-send` on Linux). Long text is cut short.
+use crate::AppEvent;
+
+/// Where notifications go that the Qt tray's icon shows.
+static BY_TRAY: OnceLock<async_channel::Sender<AppEvent>> = OnceLock::new();
+
+/// From now on the tray icon shows notifications: on Windows, which has no
+/// program to ask for them (and on Linux while trying the Qt tray).
+pub fn notify_by_tray(events: async_channel::Sender<AppEvent>) {
+    if !cfg!(target_os = "macos") {
+        let _ = BY_TRAY.set(events);
+    }
+}
+
+/// A desktop notification (`notify-send` on Linux). Long text is cut short:
+/// Windows shows no more than about 255 characters.
 pub fn notify(text: &str) {
-    let mut body: String = text.trim().chars().take(280).collect();
-    if text.trim().chars().count() > 280 {
+    let mut body: String = text.trim().chars().take(250).collect();
+    if text.trim().chars().count() > 250 {
         body.push('…');
     }
     if body.is_empty() || cfg!(test) {
+        return;
+    }
+    if let Some(tx) = BY_TRAY.get() {
+        eprintln!("fsc: {body}");
+        let _ = tx.try_send(AppEvent::Notify(body));
         return;
     }
     #[cfg(target_os = "linux")]
@@ -30,9 +50,6 @@ pub fn notify(text: &str) {
         }
         let _ = cmd.arg("--").arg(&body).status().await;
     });
-    // TODO(windows): a toast.
-    #[cfg(windows)]
-    eprintln!("fsc: {body}");
 }
 
 /// Windows: whether the system can blur behind the popup (Windows 11 22H2

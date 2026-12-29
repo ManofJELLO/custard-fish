@@ -24,10 +24,12 @@ use fsc_core::ui_text::{fill, tr, upper};
 use fsc_phone::computer::Id;
 
 mod asides;
+mod downloads;
 mod phones;
 mod reports;
 mod settings;
 mod updates;
+pub use downloads::ModelsEvent;
 pub use reports::ReportEvent;
 #[cfg(test)]
 pub(crate) use reports::REPORT_BUTTONS;
@@ -348,6 +350,8 @@ struct State {
     updates: updates::Updates,
     /// The performance report being shown or sent, and how many today.
     reports: reports::Reports,
+    /// Whether speech models are missing, or being downloaded.
+    models: tray::ModelsShown,
     /// The audio engine is finding out how fast this PC is.
     analyzing: bool,
     /// That's asked for, but something said is still being written out.
@@ -681,6 +685,7 @@ impl Controller {
                 live_fetching: None,
                 updates: updates::Updates::default(),
                 reports: reports::Reports::new(),
+                models: tray::ModelsShown::default(),
                 analyzing: false,
                 analyze_waits: false,
                 wanted: None,
@@ -830,6 +835,7 @@ impl Controller {
             AppEvent::VoiceFetch { voice, progress } => self.voice_fetch(voice, progress),
             AppEvent::SpeakerFetch(progress) => self.speaker_fetch(progress),
             AppEvent::LiveFetch(progress) => self.live_fetch(progress),
+            AppEvent::Models(e) => self.models_event(e),
             AppEvent::Dictation(outcome, text) => self.dictation_done(outcome, text),
             AppEvent::Selection(r) => self.selection(r),
             AppEvent::Copied { serial, allowed } => self.effects.push(Effect::TakeCopied { serial, allowed }),
@@ -849,7 +855,7 @@ impl Controller {
             AppEvent::MicName(name) => self.flash_meta(&short_meta(&fill("MIC: {name}", &[("name", &name.to_uppercase())]))),
             AppEvent::Flush => self.flush(),
             // The Qt tray's, taken by the bridge before they get here.
-            AppEvent::Tray(_) | AppEvent::TrayMics(_) => {}
+            AppEvent::Tray(_) | AppEvent::TrayMics(_) | AppEvent::Notify(_) => {}
         }
     }
 
@@ -1039,6 +1045,7 @@ impl Controller {
             Command::Update { install } => return self.update_command(install),
             Command::SendReport => return self.send_report(),
             Command::Analyze => return self.analyze(),
+            Command::FetchModels => return self.fetch_models(),
             Command::ConnectPhone => return self.connect_phone(),
             Command::Speed { percent } => return self.set_speed(percent),
             Command::Restart => return self.restart(),
@@ -1318,17 +1325,16 @@ impl Controller {
         match e {
             AudioEvent::Cancelled => {} // above
             AudioEvent::Dictated(text) => self.dictated(text),
-            AudioEvent::Ready { stt, tts, missing_models, cpu_fallback } => {
+            AudioEvent::Ready { stt, tts, missing, cpu_fallback } => {
                 self.st.voice = Voice { stt, tts, loaded: true };
                 self.fetch_live();
                 let voice = self.st.voice_name.clone();
-                if missing_models && !voice.is_empty() && !fsc_core::models::has_voice(&voice) && stt {
-                    // Only the voice is missing (a new language, or the
-                    // locale's after an update): fetch it now.
+                if !missing.is_empty() && !voice.is_empty() && !fsc_core::models::has_voice(&voice) && stt {
+                    // It hears, but the voice is missing (a new language, or
+                    // the locale's after an update): fetch it now.
                     self.fetch_voice(&voice);
-                } else if missing_models {
-                    self.flash_meta(tr("MODELS MISSING · FSC FETCH-MODELS"));
-                } else if cpu_fallback {
+                }
+                if !self.models_ready(&missing, stt) && cpu_fallback && self.st.fetching.is_none() {
                     self.flash_meta_for(tr("NO FAST GPU · USING A SMALLER SPEECH MODEL"), Duration::from_secs(10));
                 }
             }
@@ -1654,7 +1660,7 @@ impl Controller {
             return self.marker_for(tr("VOICE MODELS STILL LOADING"), MARKER_NOTE);
         }
         if !voice.stt {
-            return self.marker_for(tr("NO SPEECH MODEL · FSC FETCH-MODELS"), MARKER_NOTE);
+            return self.marker_for(&self.no_speech_model(), MARKER_NOTE);
         }
         if self.st.learning.is_some() {
             return;
@@ -2798,6 +2804,7 @@ impl Controller {
                     self.audio.set_language(whisper, voice);
                     self.restore_meta();
                 }
+                self.look_for_missing();
             }
             Err(e) => {
                 eprintln!("fsc: could not download voice {voice}: {e}");
@@ -2811,6 +2818,7 @@ impl Controller {
                     self.flash_meta_for(tr("VOICE DOWNLOAD FAILED"), Duration::from_secs(8));
                     notify(&fill("Couldn't download the voice {voice}: {e}", &[("voice", &voice), ("e", &e.to_string())]));
                 }
+                self.look_for_missing();
             }
         }
         self.push_tray();
@@ -3035,11 +3043,13 @@ impl Controller {
                 self.flash_meta_for(tr(if on { "LIVE TEXT ON" } else { "LIVE TEXT OFF" }), Duration::from_secs(4));
                 // The language may have changed meanwhile.
                 self.fetch_live();
+                self.look_for_missing();
             }
             Err(e) => {
                 eprintln!("fsc: could not download the live-text model: {e}");
                 self.st.live_fetching = None;
                 self.flash_meta_for(tr("LIVE TEXT: DOWNLOAD FAILED"), Duration::from_secs(8));
+                self.look_for_missing();
             }
         }
         self.push_tray();
@@ -3807,7 +3817,7 @@ impl Controller {
             return;
         }
         if !voice.stt {
-            self.flash_meta(tr("NO SPEECH MODEL · FSC FETCH-MODELS"));
+            self.flash_meta(&self.no_speech_model());
             return;
         }
         if self.st.learning.is_some() {
@@ -4496,6 +4506,7 @@ impl Controller {
             live_fetching: st.live_fetching,
             update: st.updates.shown.clone(),
             report: st.reports.shown(),
+            models: st.models,
             analyzing: st.analyzing,
         }
     }

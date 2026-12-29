@@ -10,10 +10,12 @@
 //! revision, unchecked, and the log says so.
 
 use std::path::PathBuf;
+use std::sync::{Condvar, Mutex};
 
 use crate::config::VoiceConfig;
 use crate::model_hashes::{COHERE_REV, MOONSHINE_REV, PARAKEET_REV, SHA256, SILERO_REV, SPEAKER_REV, SUPERTONIC_REV, WHISPER_REV};
 
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModelFile {
     /// What it's for, shown while downloading.
     pub label: &'static str,
@@ -37,6 +39,40 @@ impl ModelFile {
         let key = folder.map_or_else(|| name.to_string(), |f| format!("{f}/{name}"));
         SHA256.iter().find(|(n, _)| *n == key).map(|(_, sha)| *sha)
     }
+
+    /// About how big it is, in MB: `None` for a whisper model that isn't one
+    /// of the usual ones.
+    fn mb(&self) -> Option<f32> {
+        let name = self.path.file_name()?.to_str()?;
+        match SIZES.iter().find(|(n, _)| *n == name) {
+            Some((_, mb)) => Some(*mb),
+            None => (!name.starts_with("ggml-")).then_some(0.3),
+        }
+    }
+}
+
+/// The files that make up most of a download, in MB, by name. (The rest are
+/// small.)
+const SIZES: &[(&str, f32)] = &[
+    ("ggml-large-v3-turbo-q5_0.bin", 574.0),
+    ("ggml-small-q8_0.bin", 264.5),
+    ("ggml-base-q8_0.bin", 81.8),
+    ("silero_vad.onnx", 2.3),
+    ("3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx", 28.3),
+    ("vector_estimator.onnx", 256.5),
+    ("vocoder.onnx", 101.4),
+    ("text_encoder.onnx", 36.4),
+    ("duration_predictor.onnx", 3.7),
+    ("decoder_kv.ort", 32.7),
+    ("encoder.ort", 7.7),
+    ("frontend.weights.ort", 2.1),
+    ("adapter.ort", 1.3),
+    ("cross_kv.ort", 1.3),
+];
+
+/// About how much `files` are to download, in MB, if that's known.
+pub fn download_mb(files: &[ModelFile]) -> Option<u32> {
+    files.iter().map(ModelFile::mb).sum::<Option<f32>>().map(|mb| mb.ceil() as u32)
 }
 
 /// The local data folder: on Windows `%LOCALAPPDATA%`, so ~1 GB of models
@@ -495,12 +531,64 @@ fn clear_old_parts(path: &std::path::Path) {
     }
 }
 
+/// This program's downloads under way, by the file each is for.
+static COMING: (Mutex<Vec<PathBuf>>, Condvar) = (Mutex::new(Vec::new()), Condvar::new());
+
+/// One of them, until it's dropped.
+struct Coming(PathBuf);
+
+impl Coming {
+    /// Waits for another download of the same file to end first. Whether
+    /// there was one.
+    fn start(path: &std::path::Path) -> (Self, bool) {
+        let mut all = COMING.0.lock().unwrap_or_else(|e| e.into_inner());
+        let waits = all.iter().any(|p| p == path);
+        while all.iter().any(|p| p == path) {
+            all = COMING.1.wait(all).unwrap_or_else(|e| e.into_inner());
+        }
+        all.push(path.to_path_buf());
+        (Self(path.to_path_buf()), waits)
+    }
+}
+
+impl Drop for Coming {
+    fn drop(&mut self) {
+        COMING.0.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != self.0);
+        COMING.1.notify_all();
+    }
+}
+
+/// Download all of `files`. `progress` is called with how far that is, in
+/// percent, whenever it changes.
+pub fn download_all(files: &[ModelFile], mut progress: impl FnMut(u32)) -> anyhow::Result<()> {
+    // One whose size isn't known is a large one.
+    let size = |m: &ModelFile| m.mb().unwrap_or(600.0);
+    let all: f32 = files.iter().map(size).sum();
+    let (mut before, mut last) = (0.0, 0);
+    for m in files {
+        download(m, |done, total| {
+            let part = total.map_or(0.0, |t| done as f32 / t.max(1) as f32);
+            let pct = (((before + size(m) * part) / all * 100.0) as u32).min(99);
+            if pct > last {
+                last = pct;
+                progress(pct);
+            }
+        })?;
+        before += size(m);
+    }
+    Ok(())
+}
+
 /// Download `m` into place (through a `.part` file, so a broken download
 /// never looks finished). `progress(done, total)` is called as it goes.
 pub fn download(m: &ModelFile, mut progress: impl FnMut(u64, Option<u64>)) -> anyhow::Result<()> {
     use anyhow::{Context, bail};
     use sha2::{Digest, Sha256};
     use std::io::{Read, Write};
+    let (_coming, waited) = Coming::start(&m.path);
+    if waited && m.path.exists() && verified(m) {
+        return Ok(());
+    }
     let Some(url) = m.url.as_deref() else {
         bail!("there's no download for the {}", m.label);
     };
@@ -604,6 +692,12 @@ pub fn to_fetch(v: &VoiceConfig) -> Vec<ModelFile> {
     required(v).into_iter().filter(|m| !m.path.exists() || !verified(m)).collect()
 }
 
+/// Whether `m` is only there in case this PC turns out to be slow: nothing
+/// that's switched on fails without it, unlike the other optional ones.
+pub fn spare(v: &VoiceConfig, m: &ModelFile) -> bool {
+    m.optional && [cpu_path(v), slow_path(v)].contains(&Some(m.path.clone()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::separate_wake;
@@ -620,6 +714,35 @@ mod tests {
         super::download(&config, |_, _| {}).unwrap();
         assert!(config.path.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_a_download_comes_to() {
+        use crate::config::VoiceConfig;
+        // (Whether the user's voice is learned depends on the computer.)
+        let files = |v: &VoiceConfig| super::required(v).into_iter().filter(|m| m.path != super::speaker_path()).collect::<Vec<_>>();
+        let v = VoiceConfig { language: "en".into(), ..Default::default() };
+        let all = files(&v);
+        assert_eq!(super::download_mb(&all), Some(1324));
+        // The voice's part is what its menu says it is.
+        assert!(super::download_mb(&super::voice_files(&v.voice())).unwrap().abs_diff(crate::voices::DOWNLOAD_MB) <= 3);
+        assert_eq!(all.iter().filter(|m| super::spare(&v, m)).map(|m| m.path.file_name().unwrap()).collect::<Vec<_>>(), ["ggml-base-q8_0.bin"]);
+        assert!(super::live_files("en").iter().all(|m| !super::spare(&v, m)));
+        // One that isn't known here: no telling.
+        assert_eq!(super::download_mb(&files(&VoiceConfig { whisper_model: "my-own".into(), ..v })), None);
+    }
+
+    /// Asked for twice at once, a file is downloaded once.
+    #[test]
+    fn a_second_download_of_a_file_waits_for_the_first() {
+        let path = std::path::Path::new("some/model.bin");
+        let (first, waited) = super::Coming::start(path);
+        assert!(!waited && !super::Coming::start(std::path::Path::new("some/other.bin")).1);
+        let second = std::thread::spawn(|| super::Coming::start(std::path::Path::new("some/model.bin")).1);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!second.is_finished());
+        drop(first);
+        assert!(second.join().unwrap());
     }
 
     #[test]

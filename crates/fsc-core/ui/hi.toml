@@ -329,3 +329,12 @@
 "No phones yet" = "अभी कोई फ़ोन नहीं"
 "Remove it" = "इसे हटाएँ"
 "If you've lost it, or don't use it any more." = "अगर वह खो गया है, या आप उसे अब इस्तेमाल नहीं करते।"
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "बाकी मॉडल डाउनलोड करें"
+"Download missing models ({mb} MB)" = "बाकी मॉडल डाउनलोड करें ({mb} MB)"
+"All models downloaded" = "सभी मॉडल डाउनलोड हो चुके हैं"
+"Downloading models · {pct}%" = "मॉडल डाउनलोड हो रहे हैं · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "कुछ स्पीच मॉडल डाउनलोड नहीं हुए हैं, इसलिए शायद यह आपको सुन या बोल न पाए। इन्हें पाने के लिए ट्रे आइकन पर राइट-क्लिक करें और “{item}” चुनें।"
+"The speech models are downloaded: you can talk to it now." = "स्पीच मॉडल डाउनलोड हो गए हैं: अब आप इससे बात कर सकते हैं।"
+"Couldn't download the speech models: {e}" = "स्पीच मॉडल डाउनलोड नहीं हो सके: {e}"

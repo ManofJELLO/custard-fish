@@ -329,3 +329,12 @@
 "No phones yet" = "아직 휴대폰이 없음"
 "Remove it" = "제거"
 "If you've lost it, or don't use it any more." = "잃어버렸거나 더 이상 쓰지 않는 경우."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "없는 모델 다운로드"
+"Download missing models ({mb} MB)" = "없는 모델 다운로드 ({mb} MB)"
+"All models downloaded" = "모든 모델 다운로드됨"
+"Downloading models · {pct}%" = "모델 다운로드 중 · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "일부 음성 모델이 다운로드되지 않아 말을 듣거나 하지 못할 수 있습니다. 받으려면 트레이 아이콘을 마우스 오른쪽 버튼으로 클릭하고 “{item}”를 선택하세요."
+"The speech models are downloaded: you can talk to it now." = "음성 모델을 다운로드했습니다. 이제 말을 걸 수 있습니다."
+"Couldn't download the speech models: {e}" = "음성 모델을 다운로드하지 못했습니다: {e}"

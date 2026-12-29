@@ -328,3 +328,12 @@
 "No phones yet" = "Még nincs telefon"
 "Remove it" = "Eltávolítás"
 "If you've lost it, or don't use it any more." = "Ha elvesztetted, vagy már nem használod."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Hiányzó modellek letöltése"
+"Download missing models ({mb} MB)" = "Hiányzó modellek letöltése ({mb} MB)"
+"All models downloaded" = "Minden modell letöltve"
+"Downloading models · {pct}%" = "Modellek letöltése · {pct}%"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Néhány beszédmodell nincs letöltve, ezért lehet, hogy nem hall téged, vagy nem beszél. A letöltéshez kattints jobb gombbal a tálcaikonjára, és válaszd ezt: „{item}”."
+"The speech models are downloaded: you can talk to it now." = "A beszédmodellek letöltődtek: most már beszélhetsz hozzá."
+"Couldn't download the speech models: {e}" = "A beszédmodelleket nem sikerült letölteni: {e}"

@@ -328,3 +328,12 @@
 "No phones yet" = "Telefonų dar nėra"
 "Remove it" = "Pašalinti"
 "If you've lost it, or don't use it any more." = "Jei jį pametei arba nebenaudoji."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Atsisiųsti trūkstamus modelius"
+"Download missing models ({mb} MB)" = "Atsisiųsti trūkstamus modelius ({mb} MB)"
+"All models downloaded" = "Visi modeliai atsisiųsti"
+"Downloading models · {pct}%" = "Atsisiunčiami modeliai · {pct} %"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Kai kurie kalbos modeliai neatsisiųsti, todėl jis gali tavęs negirdėti arba nekalbėti. Kad juos gautum, dešiniuoju mygtuku spustelėk piktogramą ir pasirink „{item}“."
+"The speech models are downloaded: you can talk to it now." = "Kalbos modeliai atsisiųsti: dabar gali su juo kalbėti."
+"Couldn't download the speech models: {e}" = "Nepavyko atsisiųsti kalbos modelių: {e}"

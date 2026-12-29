@@ -82,7 +82,9 @@ fn fetch_all(report: Option<&Report>) -> Result<()> {
         })
         .with_context(|| format!("downloading {}", m.url.as_deref().unwrap_or(m.label)))?;
     }
-    println!("done. Restart fscd to load them.");
+    // A running one loads them (and one from before it could says so).
+    let loads = fsc_core::ipc::is_running() && fsc_core::ipc::send(&fsc_core::ipc::Command::FetchModels).is_ok_and(|r| r.ok);
+    println!("{}", if loads { "done. The running fscd is loading them." } else { "done. If fscd is running, restart it to load them." });
     Ok(())
 }
 

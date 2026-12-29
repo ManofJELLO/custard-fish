@@ -27,6 +27,12 @@ Item {
             compare(Backend.calls, tray.mac ? [] : [["trayClicked"]])
         }
 
+        // (Shown by the system: here only that it's asked for without error.)
+        function test_a_notification_comes_from_the_icon() {
+            failOnWarning(/.*/)
+            Backend.notify("Some speech models aren't downloaded")
+        }
+
         function test_an_open_menus_list_is_redone_once_its_closed_and_the_click_is_in() {
             Backend.trayMenu = menu(["Default"])
             compare(labels(), ["Default"])

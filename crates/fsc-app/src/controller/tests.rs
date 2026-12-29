@@ -1358,6 +1358,46 @@ fn analyzing_the_pc_is_asked_for_once_at_a_time() {
     assert!(!r.c.st.voice.stt);
 }
 
+/// What's missing is said, fetched when that's chosen, and then loaded.
+#[test]
+fn missing_models_are_fetched_from_the_menu() {
+    use fsc_core::models;
+    use tray::ModelsShown::{Fetching, Here, Missing};
+    let mut r = Rig::new(|_| {});
+    r.c.st.voice.loaded = false;
+    assert!(!r.with(|c| c.command(Command::FetchModels)).ok, "still loading");
+    let vad = || models::required(&Default::default()).into_iter().filter(|m| m.path == models::vad_path()).collect::<Vec<_>>();
+    let ready = |stt, missing| AudioEvent::Ready { stt, tts: false, missing, cpu_fallback: false };
+    r.audio(ready(false, vad()));
+    assert_eq!((r.c.st.models, r.c.meta()), (Missing(Some(3)), "DOWNLOAD MISSING MODELS"));
+    r.told();
+    assert!(r.with(|c| c.command(Command::FetchModels)).ok);
+    assert!(r.c.is_open() && r.c.st.models == Fetching(0));
+    r.with(|c| c.handle(AppEvent::Models(ModelsEvent::Progress(40))));
+    // The talk key says why it can't be used, and a second click does nothing.
+    r.with(|c| c.command(Command::Listen));
+    r.with(|c| c.command(Command::FetchModels));
+    assert_eq!((r.c.st.models, r.c.meta()), (Fetching(40), "DOWNLOADING MODELS · 40%"));
+    assert!(!r.told().1.contains(&"downloaded"));
+    r.with(|c| c.handle(AppEvent::Models(ModelsEvent::Done(Ok(())))));
+    assert!(r.told().1.contains(&"downloaded") && r.c.st.models == Fetching(100));
+    r.audio(ready(true, vec![]));
+    assert!(r.c.st.models == Here && r.c.st.voice.stt && !r.c.meta().contains("DOWNLOAD"));
+    // Failed: it can be tried again.
+    r.audio(ready(false, vad()));
+    r.with(|c| c.command(Command::FetchModels));
+    r.with(|c| c.handle(AppEvent::Models(ModelsEvent::Done(Err("no network".into())))));
+    assert_eq!(r.c.st.models, Missing(None));
+    // Only what a slower PC would use: nothing to be done.
+    let spare = models::required(&Default::default()).into_iter().filter(|m| models::spare(&Default::default(), m)).collect();
+    r.audio(ready(true, spare));
+    assert_eq!(r.c.st.models, Here);
+    // The voice comes by itself.
+    r.c.st.fetching = Some((r.c.st.voice_name.clone(), 0));
+    r.audio(ready(true, models::voice_files(&r.c.st.voice_name)));
+    assert_eq!(r.c.st.models, Here);
+}
+
 #[test]
 fn analyzing_waits_for_what_was_said() {
     let mut r = Rig::new(|_| {});

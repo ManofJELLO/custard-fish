@@ -104,6 +104,8 @@ pub enum AppEvent {
     /// The live-text model's download (`[voice] live_text`) moved on, as
     /// `VoiceFetch`.
     LiveFetch(Result<Option<u32>, String>),
+    /// News of the speech models that were missing.
+    Models(controller::ModelsEvent),
     /// Windows: news of looking for, or installing, a newer version.
     Update(controller::UpdateEvent),
     /// The performance report is gathered, or has gone.
@@ -129,6 +131,8 @@ pub enum AppEvent {
     /// For the Qt tray (`tray_qt`), which lives on the Qt thread.
     Tray(tray_menu::TrayUpdate),
     TrayMics(Vec<fsc_audio::Microphone>),
+    /// A desktop notification that the Qt tray's icon shows (`platform::notify`).
+    Notify(String),
 }
 
 pub const APP_ID: &str = "dev.fsc.FishsticksAndCustard";
@@ -284,6 +288,7 @@ fn run() -> Result<()> {
     };
     let first_menu = tray_menu::MenuState::new(&cfg);
     if qt_tray() {
+        platform::notify_by_tray(ev_tx.clone());
         rt.spawn(tray_qt::run(first_icon, first_menu, tray_rx, ev_tx.clone()));
     } else {
         #[cfg(target_os = "linux")]

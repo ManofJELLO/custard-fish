@@ -1743,6 +1743,32 @@ fn the_pc_is_analyzed_after_a_change_of_language() {
     assert!(events.try_recv().is_err(), "the UI waits for the analysis");
 }
 
+/// Missing models that were downloaded are loaded, and the UI hears it once.
+#[test]
+fn downloaded_models_are_loaded_and_the_ui_told() {
+    let (tx, events) = mpsc::channel();
+    let mut e = Engine::new(VoiceConfig::default(), move |ev| {
+        let _ = tx.send(ev);
+    });
+    let none = |why| Some((why, Later::ready(Err(anyhow::anyhow!("no models")))));
+    // One of a language chosen before: it began without them.
+    e.analyzing = none(Reload::Language);
+    e.command(Cmd::Downloaded(Box::default()));
+    e.take_analysis();
+    assert!(e.analyze_next == Some(Reload::Language) && events.try_recv().is_err());
+    (e.analyze_next, e.analyzing) = (None, none(Reload::Language));
+    e.take_analysis();
+    assert!(matches!(events.try_iter().collect::<Vec<_>>()[..], [AudioEvent::Ready { stt: false, .. }]));
+    // An analysis that's about to begin finds them: it answers both.
+    e.command(Cmd::Analyze);
+    e.command(Cmd::Downloaded(Box::default()));
+    assert_eq!(e.analyze_next, Some(Reload::Analysis));
+    (e.analyze_next, e.analyzing) = (None, none(Reload::Analysis));
+    e.take_analysis();
+    assert!(matches!(events.try_iter().collect::<Vec<_>>()[..], [AudioEvent::Analyzed(None), AudioEvent::Ready { .. }]));
+    assert!(e.downloaded.is_none());
+}
+
 #[test]
 fn own_voice_covers_every_mention() {
     let mut e = Engine::new(VoiceConfig::default(), |_| {});

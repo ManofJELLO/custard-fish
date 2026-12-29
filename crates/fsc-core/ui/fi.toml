@@ -328,3 +328,12 @@
 "No phones yet" = "Ei vielä puhelimia"
 "Remove it" = "Poista se"
 "If you've lost it, or don't use it any more." = "Jos olet kadottanut sen tai et enää käytä sitä."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Lataa puuttuvat mallit"
+"Download missing models ({mb} MB)" = "Lataa puuttuvat mallit ({mb} Mt)"
+"All models downloaded" = "Kaikki mallit on ladattu"
+"Downloading models · {pct}%" = "Ladataan malleja · {pct} %"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Joitakin puhemalleja ei ole ladattu, joten se ei ehkä kuule sinua tai puhu. Lataa ne napsauttamalla ilmaisinalueen kuvaketta oikealla ja valitsemalla ”{item}”."
+"The speech models are downloaded: you can talk to it now." = "Puhemallit on ladattu: voit nyt puhua sille."
+"Couldn't download the speech models: {e}" = "Puhemalleja ei voitu ladata: {e}"

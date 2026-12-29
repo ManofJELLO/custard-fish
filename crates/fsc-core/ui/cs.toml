@@ -328,3 +328,12 @@
 "No phones yet" = "Zatím žádné telefony"
 "Remove it" = "Odebrat"
 "If you've lost it, or don't use it any more." = "Pokud jste ho ztratili nebo ho už nepoužíváte."
+
+# Speech models that aren't downloaded: the tray's item, and notifications
+"Download missing models" = "Stáhnout chybějící modely"
+"Download missing models ({mb} MB)" = "Stáhnout chybějící modely ({mb} MB)"
+"All models downloaded" = "Všechny modely jsou stažené"
+"Downloading models · {pct}%" = "Stahování modelů · {pct} %"
+"Some speech models aren't downloaded, so it may not hear you or speak. To get them, right-click its tray icon and choose “{item}”." = "Některé řečové modely nejsou stažené, takže vás nemusí slyšet ani mluvit. Stáhnete je kliknutím pravým tlačítkem na ikonu v oznamovací oblasti a volbou „{item}“."
+"The speech models are downloaded: you can talk to it now." = "Řečové modely jsou stažené: teď na něj můžete mluvit."
+"Couldn't download the speech models: {e}" = "Řečové modely se nepodařilo stáhnout: {e}"

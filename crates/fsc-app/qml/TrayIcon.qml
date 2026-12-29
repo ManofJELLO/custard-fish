@@ -82,6 +82,8 @@ P.SystemTrayIcon {
     property Connections updates: Connections {
         target: Backend
         function onTrayMenuChanged() { tray.show() }
+        // Windows: its notifications come from the icon.
+        function onNotify(text) { tray.showMessage("Custard Fish", text, P.SystemTrayIcon.NoIcon, 10000) }
     }
 
     // Menus take "&" as a mnemonic marker; double it to show one.
