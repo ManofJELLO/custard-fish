@@ -168,17 +168,84 @@ the four speakers measured themselves are at 0.76-1.15. So averaging isn't what 
 model never learned to say it**.
 One person's voice is recognisably theirs (0.75-0.90), so it's for listening only.
 
+The user on these samples: better, "but there is still significant high pitch scratching",
+which the app's voices don't have. They were right, see the next section: **DNSMOS listens up to
+8 kHz only**, so the background scores in the tables above miss it.
+
+## The scratching, and voices from around the world (29 December 2026)
+
+The user's direction: voices from different parts of the world rather than mostly English
+speakers. Some accent is lost, but a voice keeps something of its native language. They're
+**named by language only** (US English, British English, French), never by region.
+
+**The scratching** is streaks at 8 to 12 kHz in the pauses (`french/pauses.py`: the share of the
+pauses in which that band is louder than −60 dB under the speech):
+
+| | Pauses with scratches |
+|---|---|
+| F5, M5, the app's own voices | 0-2% |
+| Round 1's averages | 89% |
+| Round 2's, "noise removed" | 27-59% |
+| Through the "step that hears past noise" (`enc9`) | 94-96% |
+| Recordings turned to latents and back (`enc8`) | 58% |
+
+It's in the voices, not in how the samples are played or stored. 16 kHz recordings hold nothing
+over 8 kHz, so step 2 makes the treble up; in speech it does that well, in near-silence it
+made streaks, and the fit then made them louder. VCTK's 48 kHz recordings don't have the
+problem, so the app's voices don't either.
+
+**The cure** is `french/enc10.py`: 3,000 more rounds for step 2 in which treble over a quiet moment
+costs. Recordings through it: 77% to 0-1%. A person's voice fitted from them: 59% to 3%, with
+better DNSMOS background too (3.58 to 3.85), and the accent as before. Pasting Supertonic's own silence
+into the pauses instead is worse (23-45%).
+
+**Six voices** (`world/`, a woman and a man each):
+
+| Recordings | Licence | People averaged |
+|---|---|---|
+| Cameroonian French: OpenSLR 57 | Apache 2.0 | 10 women, 10 men |
+| Korean: Zeroth, OpenSLR 40 | CC BY 4.0 | 10 women, 10 men of 105 |
+| Arabic, Egypt: FLEURS `ar_eg` | CC BY 4.0 | 10 women of 28, 6 men of 7 |
+
+FLEURS doesn't name its speakers: `people.py` groups clips by voice. Its Japanese has one man,
+too few for an average, hence Korean. Tunisian Arabic (OpenSLR 46, Apache 2.0, 118 speakers)
+and FLEURS's Persian, Hebrew and Turkish are there for more.
+
+Order: `wprep` (clean the quietest rooms), `wfit` (a file a person, through `enc10`), `wmake`
+(average, crispness 0.6, pace of F5), `wgreedy` (a step away from whoever is nearest, again
+and again; the random search in `waway` got stuck), `wsay`, `wear`.
+
+| | Scratches | Background | Nearest person | Two real people of the group |
+|---|---|---|---|---|
+| Cameroon, woman / man | 1% / 1% | 4.05 / 4.07 | 0.53 / 0.51 | 0.55 / 0.64 |
+| Korea, woman / man | 7% / 2% | 3.99 / 4.00 | 0.61 / 0.51 | 0.62 / 0.60 |
+| Egypt, woman / man | 7% / 5% | 4.07 / 4.01 | 0.48 / 0.46 | 0.57 / 0.41 |
+
+(Last column: how alike each person and their most alike stranger are, on average. Two of the
+Cameroonian men are 0.86 alike, so probably one man recorded twice.) All six are duller than
+F5 over 8 kHz (−36 to −47 dB against −26).
+
+Understood by whisper large-v3-turbo (12 short sentences a voice at most, one try each): Korea and Egypt as
+well as F5 and M5, in their own language and in English (0-2.4% of letters wrong). **Cameroon at F5's
+pace swallows a word now and then** (2.1-2.4% wrong in English, "in five minutes" became "in
+minutes"); at 1.25 times the length nothing is lost (0%), since those speakers talk more slowly.
+So a voice's pace shouldn't be set to F5's regardless of its people's: F5's pace first, then
+slower until nothing is lost.
+
+What the user thinks of these six is still to come.
+
 ## Rules for the app's voices
 
 - No real person's recognisable voice, and nobody's from family or friends: averages, moved
   away from everyone recorded.
+- Named by language, not by region.
 - Licences: Supertonic 3's model is OpenRAIL-M (its use limits go along with it); VCTK is
-  CC BY 4.0 (named in the app's credits); OpenSLR 57 is Apache 2.0.
+  CC BY 4.0 (named in the app's credits); OpenSLR 57 is Apache 2.0; Zeroth and FLEURS are CC BY 4.0 (to be named in the credits if used).
 - No recordings and no single person's voice file in git.
 
 ## Worth trying next
 
-1. **Teach the model an accent.** The only way likely to give a real one. Small corrections
+1. **Teach the model an accent** (the user: "save the thought and idea for an experiment later"). The only way likely to give a real one. Small corrections
    to the model (low rank, as `fast/` does for the 4-step version), taught on accented
    recordings with step 2's latents as the target, together with the part that reads the text. Start
    with OpenSLR 57's 84 speakers. Risks: other languages get worse, the recordings' sound comes along,
@@ -188,7 +255,8 @@ One person's voice is recognisably theirs (0.75-0.90), so it's for listening onl
 3. **Better recordings.** 44.1 kHz and quiet, with a strong accent, would tell the fit's limits from the recordings'.
 4. **The accent as a direction.** Average of accented speakers less average of neutral speakers
    of the same language, with the same recording quality, added in steps, as for British.
-5. **Voices from other languages**, as a source of new timbres: they needn't sound foreign.
+5. **More voices from other languages**: begun, see above.
+   Treble over 8 kHz for voices from 16 kHz recordings; FLEURS-R (the same clips restored to 24 kHz, CC BY 4.0) may help.
 6. **More crispness for single voices**, if the user hears the need in daily use.
 
 ## Running it again
@@ -197,4 +265,4 @@ One person's voice is recognisably theirs (0.75-0.90), so it's for listening onl
 (`gpu/bin/python`). The scripts expect to sit there, not here, and `steer/` uses
 `~/.cache/fsc-vctk/steer`. If the cache is gone: fetch VCTK 0.92 and OpenSLR 57 again,
 and take the trained steps and voice files from `~/.local/share/custard-fish-voices`.
-Round 2's order: `prep2`, `where`, `enc9`, `runloop`, `hold`, `unroom`, `listen3`.
+`world/` belongs in `~/.cache/fsc-world`. Round 2's order: `prep2`, `where`, `enc9`, `runloop`, `hold`, `unroom`, `listen3`.
