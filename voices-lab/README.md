@@ -284,7 +284,26 @@ two quietest women and men with full treble of each country (12 women, 10 men; n
 | Spanish, man | −7 dB | 1% | 4.22 | 0 / 1.1% (only "9" for "nueve") | 0.48 |
 
 Stepping away from the nearest person raised the woman's pitch from 194 to 239 Hz; `F` in `made.pt` is
-the lower one, nearest person 0.64. The user's verdict is still to come.
+the lower one, nearest person 0.64.
+
+**Volume.** The user heard "volume fluctuations" in these two, and they were right: some sentences swelled
+by 4-5 dB from first to last third, where the app's voices fall by about 2. Crispness 0.6 (the same as in the
+app's voices) adds to it in Spanish, not in English, and so does the step away from people. No setting
+of those two cures it, so `wsearch.py` looks for the group's shares and the crispness together (it
+chose 0.36 and 0.38), and `wsteadycheck.py` tests on takes the search never used, mostly with other sentences:
+
+| | Wavers, Spanish / English | Between sentences, Spanish | Worst swell | "s" | Pitch | Nearest person |
+|---|---|---|---|---|---|---|
+| The app's British woman / man | 0.7 / 0.7; 0.9 / 1.0 dB | 0.6; 0.7 dB | 0.4; −0.5 dB | −1; −4 dB | 192; 121 Hz | |
+| Spanish woman, first | 1.8 / 1.3 | 0.8 | 4.4 | 1 | 239 | 0.52 |
+| **Spanish woman, steady** | 1.3 / 0.9 | 0.4 | 1.1 | −1 | 212 | 0.55 |
+| Spanish man, first | 1.2 / 0.9 | 0.9 | 2.0 | −7 | 127 | 0.47 |
+| **Spanish man, steady** | 1.0 / 1.0 | 0.7 | 0.8 | −15 | 118 | 0.54 |
+| Nigerian English, woman / man | 1.2 / 1.2; 1.2 / 1.0 | 0.7; 0.9 | 1.5; 1.4 | 3; −6 | 217; 125 | 0.60; 0.55 |
+
+A sample for judging volume needs one gain for a whole voice (`wsteadysay.py`); `wfinal.py`'s evens out each sentence.
+The user's verdict on the steady pair is still to come. Names, by the user: the source voice type
+("Nigerian English"), not people's names or numbers.
 
 **Common Voice's conditions** (Mozilla Data Collective, read 30 December 2026). The 28.0 sets: "Do not use
 this dataset to clone or imitate any speaker's voice". Southern American English 26.0: no "voice-cloning
