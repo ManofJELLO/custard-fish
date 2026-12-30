@@ -272,13 +272,24 @@ Collections at 48 kHz with many speakers, in languages Supertonic speaks:
 | | Licence | |
 |---|---|---|
 | Nigerian English, OpenSLR 70 | CC BY-SA 4.0 | used above |
-| Spanish of Argentina, Chile, Colombia, Peru, Venezuela, Puerto Rico: OpenSLR 61, 71-75 | CC BY-SA 4.0 | same makers, quality not yet measured |
+| Spanish of Argentina, Chile, Colombia, Peru, Venezuela, Puerto Rico: OpenSLR 61, 71-75 | CC BY-SA 4.0 | same makers, made for speech synthesis; used below |
 | Common Voice: Japanese, Arabic and others | CC0 plus conditions on each page, see below | MP3, about a third of the speakers have full treble; no voice made |
+
+**Latin American Spanish** (30 December 2026, `CORPUS=spanish`): 174 speakers, all 48 kHz. `nfid.py 2` picked the
+two quietest women and men with full treble of each country (12 women, 10 men; no men from Puerto Rico).
+
+| | "s" | Scratchy pauses | Background | Letters wrong, English / Spanish | Nearest person |
+|---|---|---|---|---|---|
+| Spanish, woman | 1 dB | 2% | 4.21 | 0 / 0% | 0.53 |
+| Spanish, man | −7 dB | 1% | 4.22 | 0 / 1.1% (only "9" for "nueve") | 0.48 |
+
+Stepping away from the nearest person raised the woman's pitch from 194 to 239 Hz; `F` in `made.pt` is
+the lower one, nearest person 0.64. The user's verdict is still to come.
 
 **Common Voice's conditions** (Mozilla Data Collective, read 30 December 2026). The 28.0 sets: "Do not use
 this dataset to clone or imitate any speaker's voice". Southern American English 26.0: no "voice-cloning
 systems with this data". The 26.0 sets for Arabic, Brazilian Portuguese, Malaysian and Australian English forbid
-only identifying speakers (the English ones also re-hosting). Our method makes a voice file of each
+only identifying speakers (the English ones also re-hosting). On hold by the user's decision. Our method makes a voice file of each
 single speaker before averaging, which comes close to what is forbidden. So read each page first.
 
 Whether ShareAlike reaches a voice file averaged from such recordings isn't clear: to be settled
