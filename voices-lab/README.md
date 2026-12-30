@@ -253,9 +253,12 @@ English (OpenSLR 70, ten women of 19 and ten men of 12), `CORPUS=nigeria`:
 
 0-1.1% of letters wrong at F5's pace; nearest person 0.58 and 0.51 (two real people there: 0.61, 0.58).
 
-It isn't the missing treble alone: five British women of VCTK cut to 16 kHz and put through the
-treble step kept theirs (−2 dB, against 1 whole; `fidelity.py`). The three collections are poorer in
-other ways too (phones, noise removal, compression).
+**The user's verdict: the Nigerian voices "do sound clean".**
+
+**The cut to 16 kHz is enough by itself.** Five British women of VCTK, their good recordings cut to
+16 kHz and put through the treble step (`fidelity.py`), "did have scratches" to the user, though
+the "s" measure called them fine (−2 dB, against 1 whole). So that measure catches missing treble,
+not made-up treble that sounds wrong, and no 16 kHz collection will do, however good.
 
 **Before using a collection:** 44.1 or 48 kHz files, "s" above −15 dB by `nfid.py` (a file can say
 48 kHz and hold less), quiet rooms. **Before trusting a voice:** `wfinal.py`'s numbers, a
