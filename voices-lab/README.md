@@ -232,7 +232,46 @@ minutes"); at 1.25 times the length nothing is lost (0%), since those speakers t
 So a voice's pace shouldn't be set to F5's regardless of its people's: F5's pace first, then
 slower until nothing is lost.
 
-What the user thinks of these six is still to come.
+**The user's verdict on these six: no.** "There is a scratchy noise in all the recordings for
+cameroon, korea, and egypt", and none in the app's British woman. The cure above was for the
+pauses only, and so were the numbers. Their rule: **"we shouldn't use recordings that don't
+have enough fidelity".**
+
+## Only full-quality recordings
+
+All three collections above are 16 kHz and went through the step that makes treble up. In the
+voices made from them, "s" stops flat at 7.5 kHz, with a haze between the words. The same method
+as for the app's voices (`enc.pt`, nothing cut, nothing made up) on **48 kHz** recordings of Nigerian
+English (OpenSLR 70, ten women of 19 and ten men of 12), `CORPUS=nigeria`:
+
+| | "s": 8-14 against 4-8 kHz | Scratchy pauses | Background |
+|---|---|---|---|
+| F5 / M5 | −4 / −9 dB | 3% / 3% | 4.17 / 4.20 |
+| The app's British woman / man | 0 / −5 dB | 3% / 3% | 4.21 / 4.21 |
+| **Nigerian English, woman / man** | 3 / −4 dB | 4% / 5% | 4.22 / 4.19 |
+| Egypt, woman; Korea, man (16 kHz) | −32; −36 dB | 10%; 2% | 4.17; 4.03 |
+
+0-1.1% of letters wrong at F5's pace; nearest person 0.58 and 0.51 (two real people there: 0.61, 0.58).
+
+It isn't the missing treble alone: five British women of VCTK cut to 16 kHz and put through the
+treble step kept theirs (−2 dB, against 1 whole; `fidelity.py`). The three collections are poorer in
+other ways too (phones, noise removal, compression).
+
+**Before using a collection:** 44.1 or 48 kHz files, "s" above −15 dB by `nfid.py` (a file can say
+48 kHz and hold less), quiet rooms. **Before trusting a voice:** `wfinal.py`'s numbers, a
+spectrogram beside the app's voices, and then the user's ear, which beat the numbers twice.
+
+Collections at 48 kHz with many speakers, in languages Supertonic speaks:
+
+| | Licence | |
+|---|---|---|
+| Nigerian English, OpenSLR 70 | CC BY-SA 4.0 | used above |
+| Spanish of Argentina, Chile, Colombia, Peru, Venezuela, Puerto Rico: OpenSLR 61, 71-75 | CC BY-SA 4.0 | same makers, quality not yet measured |
+| Common Voice: Japanese, Arabic and others | CC0, behind an account and terms | MP3, quality differs by speaker; not tried |
+
+Whether ShareAlike reaches a voice file averaged from such recordings isn't clear: to be settled
+before one goes into the app, given the planned commercial licence. `openslr.elda.org` downloads
+much faster than `www.openslr.org` from here.
 
 ## Rules for the app's voices
 
@@ -256,7 +295,7 @@ What the user thinks of these six is still to come.
 4. **The accent as a direction.** Average of accented speakers less average of neutral speakers
    of the same language, with the same recording quality, added in steps, as for British.
 5. **More voices from other languages**: begun, see above.
-   Treble over 8 kHz for voices from 16 kHz recordings; FLEURS-R (the same clips restored to 24 kHz, CC BY 4.0) may help.
+   Full-quality recordings only; Asia and the Middle East still need a collection.
 6. **More crispness for single voices**, if the user hears the need in daily use.
 
 ## Running it again
