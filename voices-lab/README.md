@@ -301,6 +301,10 @@ chose 0.36 and 0.38), and `wsteadycheck.py` tests on takes the search never used
 | **Spanish man, steady** | 1.0 / 1.0 | 0.7 | 0.8 | −15 | 118 | 0.54 |
 | Nigerian English, woman / man | 1.2 / 1.2; 1.2 / 1.0 | 0.7; 0.9 | 1.5; 1.4 | 3; −6 | 217; 125 | 0.60; 0.55 |
 
+**The steady man is too near one real speaker for the app:** 0.54, where the two most alike of the ten men score 0.50
+(mean 0.43). The first man, 0.47, is under that. The women's: 0.63 and 0.54, so 0.55 is ordinary. To do: search again
+for the man with a stricter limit, and with the treble of "s" in the cost.
+
 A sample for judging volume needs one gain for a whole voice (`wsteadysay.py`); `wfinal.py`'s evens out each sentence.
 The user's verdict on the steady pair is still to come. Names, by the user: the source voice type
 ("Nigerian English"), not people's names or numbers.
