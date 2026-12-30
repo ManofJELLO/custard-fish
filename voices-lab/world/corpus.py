@@ -1,7 +1,7 @@
 # one way in for every collection of recordings: CORPUS=egypt|korea|yaounde -> people {name: [(clip, text)]}, load(clip) at 44.1 kHz
 import os,sys,json,re,unicodedata; W0=os.path.expanduser('~/.cache/fsc-world/'); V=os.path.expanduser('~/.cache/fsc-vctk'); AAF=os.path.expanduser('~/.cache/fsc-aaf'); sys.path[:0]=[V,AAF,W0]
 C_NAME=os.environ.get('CORPUS','egypt'); HOME=W0+C_NAME+'/' if C_NAME!='yaounde' else AAF+'/'; os.makedirs(HOME+'clean',exist_ok=True)
-LANG_={'egypt':'ar','korea':'ko','yaounde':'fr','nigeria':'en'}[C_NAME]
+LANG_={'egypt':'ar','korea':'ko','yaounde':'fr','nigeria':'en','arabic':'ar','brazil':'pt','malaysia':'en','australia':'en'}[C_NAME]; FULL=C_NAME not in('egypt','korea','yaounde')
 def plain(t): return not re.search(r'[\d<\[(*%&/A-Za-z]' if LANG_ in('ar','ko') else r'[\d<\[(*]',t)
 if C_NAME=='egypt':
     J=json.load(open(W0+'ar_eg.people.json')); PATH=lambda k:W0+f'fleurs/ar_eg/train/{k}.wav'; PEOPLE={p:[(k,t) for k,t in c if plain(t)] for p,c in J.items()}
@@ -13,6 +13,14 @@ elif C_NAME=='nigeria': # 48 kHz: 'ngf_06136_0123' is a woman, 'ngm_' a man
         for l in open(HOME+g+'.tsv',encoding='utf8'):
             k,t=l.rstrip('\n').split('\t')[:2]; t=t.strip()
             if plain(t) and os.path.exists(PATH(k)): PEOPLE.setdefault(g[0].upper()+k.split('_')[1],[]).append((k,t))
+elif C_NAME in('arabic','brazil','malaysia','australia'): # Common Voice: the speakers cvpick.py found good, most treble first
+    import csv,glob; csv.field_size_limit(10**9); CV=W0+'cv/'; FILES={}; PEOPLE={}; PATH=lambda k:FILES[k]
+    for c in{'arabic':('arF','arM'),'brazil':('br',),'malaysia':('my',),'australia':('au',)}[C_NAME]:
+        good={t['id']:t for t in json.load(open(CV+c+'.good.json')) if t['g'][:1] in('f','m')}
+        for f in sorted(glob.glob(CV+c+'/**/*.tsv',recursive=True)):
+            for r in csv.DictReader(open(f,encoding='utf8'),delimiter='\t',quoting=csv.QUOTE_NONE):
+                t=good.get(r['client_id']); p=os.path.dirname(f)+'/clips/'+r['path']
+                if t and plain(r['sentence']) and os.path.exists(p): k=r['path'][:-4]; FILES[k]=p; PEOPLE.setdefault(t['g'][0].upper()+t['id'][:8],[]).append((k,r['sentence'].strip()))
 else:
     from spk import TX,R as REC; PATH=lambda k:REC+f'speech/train/yaounde/read/{k[:-5]}/{k}.wav'; w=json.load(open(HOME+'who.json')); ck=sorted(json.load(open(HOME+'clean.json'))); PEOPLE={g[0]+'_'+s:[(k,TX[k]) for k in ck if k.startswith(s)] for g in 'FM' for s in w[g]}
 TEXT={k:t for c in PEOPLE.values() for k,t in c}

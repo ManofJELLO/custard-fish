@@ -260,6 +260,9 @@ English (OpenSLR 70, ten women of 19 and ten men of 12), `CORPUS=nigeria`:
 the "s" measure called them fine (−2 dB, against 1 whole). So that measure catches missing treble,
 not made-up treble that sounds wrong, and no 16 kHz collection will do, however good.
 
+**The treble step (`enc8`, `enc9`, `enc10`) isn't used on anything any more** (the user, 30 December 2026);
+`wfit.py` refuses recordings that stop at 8 kHz.
+
 **Before using a collection:** 44.1 or 48 kHz files, "s" above −15 dB by `nfid.py` (a file can say
 48 kHz and hold less), quiet rooms. **Before trusting a voice:** `wfinal.py`'s numbers, a
 spectrogram beside the app's voices, and then the user's ear, which beat the numbers twice.
@@ -270,7 +273,13 @@ Collections at 48 kHz with many speakers, in languages Supertonic speaks:
 |---|---|---|
 | Nigerian English, OpenSLR 70 | CC BY-SA 4.0 | used above |
 | Spanish of Argentina, Chile, Colombia, Peru, Venezuela, Puerto Rico: OpenSLR 61, 71-75 | CC BY-SA 4.0 | same makers, quality not yet measured |
-| Common Voice: Japanese, Arabic and others | CC0, behind an account and terms | MP3, quality differs by speaker; not tried |
+| Common Voice: Japanese, Arabic and others | CC0 plus conditions on each page, see below | MP3, about a third of the speakers have full treble; no voice made |
+
+**Common Voice's conditions** (Mozilla Data Collective, read 30 December 2026). The 28.0 sets: "Do not use
+this dataset to clone or imitate any speaker's voice". Southern American English 26.0: no "voice-cloning
+systems with this data". The 26.0 sets for Arabic, Brazilian Portuguese, Malaysian and Australian English forbid
+only identifying speakers (the English ones also re-hosting). Our method makes a voice file of each
+single speaker before averaging, which comes close to what is forbidden. So read each page first.
 
 Whether ShareAlike reaches a voice file averaged from such recordings isn't clear: to be settled
 before one goes into the app, given the planned commercial licence. `openslr.elda.org` downloads
