@@ -390,9 +390,9 @@ done, so it can be done again:
 
 `FSC_TEST_SHORTCUT=none` has the tests go the makers' way, and a file's name another one's.
 
-**FSC's own voices** (`voices::OWN`: a woman and a man each of British, US and Nigerian English
-and Latin American Spanish, in `fsc-audio/voices`) run on the same download. A voice file isn't
-tied to a language, so each is listed for all of them. A voice is 50 rows of 256
+**FSC's own voices** (`voices::OWN`: a woman and a man each of British, US, Nigerian and Australian
+English, Latin American Spanish and Arabic, and a Canadian French man, in `fsc-audio/voices`) run
+on the same download. A voice file isn't tied to a language, so each is listed for all of them. A voice is 50 rows of 256
 numbers for its sound and 8 of 16 for its timing. The British and US ones were made from 2026-12-27 on, from VCTK's
 recordings, with the scripts on the branch `voices` (`voices-lab/README.md` has what was learned):
 
@@ -441,8 +441,26 @@ recorded. So their shares and the crispness were searched for together, for a st
 | Nigerian English woman, man | 1.2 / 1.2, 1.2 / 1.0 dB | 1.5, 1.4 dB | 3, −6 dB | 0.60, 0.55 |
 | Latin American Spanish woman, man | 1.3 / 0.9, 0.8 / 1.1 dB | 1.1, 1.6 dB | −1, −8 dB | 0.55, 0.49 |
 
-All eight in all 31 languages through the app (2026-12-30, 13 of FSC's own phrases each): 0.8 to 1.5% of
+The eight before them in all 31 languages through the app (2026-12-30, 13 of FSC's own phrases each): 0.8 to 1.5% of
 letters misheard on average, F5 and M5 1.5 and 1.2%; worst in Hindi, for F5 and M5 too (8 to 16%).
+
+**Australian English, Canadian French and Arabic**, later that day: from Mozilla Common Voice 26.0, which
+people record at home, so its speakers were measured first and only those kept whose recordings are 48 kHz
+with sound to 13 kHz or more, in a quiet room. Searched for as the Spanish ones were:
+
+| | People | Volume off the usual course, own / English | Worst swell | Most like someone recorded | The two most alike of them |
+|---|---|---|---|---|---|
+| Australian English woman, man | 12, 12 | 1.1 / 1.0, 0.9 / 0.8 dB | 1.4, 1.0 dB | 0.41, 0.41 | 0.57, 0.52 |
+| Canadian French man | 12 | 0.7 / 1.0 dB | 1.0 dB | 0.37 | 0.58 |
+| Arabic woman, man | 5, 13 | 0.9 / 0.7, 1.2 / 1.1 dB | 1.0, 0.5 dB | 0.50, 0.34 | 0.60, 0.59 |
+
+At F5's pace the Canadian and the Australian man slurred short questions in other languages ("May I delete a
+file?"), which their own language and English didn't show: try a new voice in all of them. Taking 1.15
+times as long as F5 helped, a different crispness didn't. A Canadian woman, of only 6 people, stayed too
+near one of them or swelled, and was left out.
+
+These five in all 31 languages: 1.4 to 1.7% of letters misheard on average, F5 1.5% (the two men 2.3 and 2.7%
+at F5's pace); over 5% only in Hindi (9 to 12%).
 
 **"Read"** is said as in "I read it yesterday" by all the voices, Supertonic's own too, and in some it
 was taken for "write" in up to 16 of 40 takes of "May I read a file?". `present.rs` spells it "reed"
