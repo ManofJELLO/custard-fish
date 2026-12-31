@@ -365,3 +365,18 @@ much faster than `www.openslr.org` from here.
 `~/.cache/fsc-vctk/steer`. If the cache is gone: fetch VCTK 0.92 and OpenSLR 57 again,
 and take the trained steps and voice files from `~/.local/share/custard-fish-voices`.
 `world/` belongs in `~/.cache/fsc-world`. Round 2's order: `prep2`, `where`, `enc9`, `runloop`, `hold`, `unroom`, `listen3`.
+
+## Australian English and Canadian French (30 December 2026)
+
+From Common Voice 26.0 (Mozilla Data Collective), only speakers with 48 kHz, sound to 13 kHz and a quiet room (`cvfid.py`,
+`cvpick.py`), then `wprep.py 12`, `wfit.py`, `wmake.py` and `pair.sh`. Checked on takes the search never saw:
+
+| voice | people | nearest person | two most alike people | wavers own / en | worst swell | "s" |
+|---|---|---|---|---|---|---|
+| Australian woman | 12 | 0.41 | 0.57 | 1.1 / 1.0 | 1.4 dB | -5 |
+| Australian man | 12 | 0.40 | 0.52 | 1.1 / 0.9 | 0.1 dB | -7 |
+| Canadian woman | 6 | 0.45 | 0.51 | 1.3 / 1.4 | 1.8 dB | -4 |
+| Canadian man | 12 | 0.36 | 0.58 | 0.9 / 0.7 | 0.1 dB | -3 |
+
+F5 there: 0.6 to 0.7 / 0.8, 0.7 to 0.8 dB, -3. The Canadian woman is the weakest: few people, the most crispness (0.73) and
+the most noise in the pauses (7%, F5 2%). Not in the app; waiting for the user's ear.
