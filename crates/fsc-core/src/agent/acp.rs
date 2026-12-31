@@ -23,7 +23,7 @@
 //! behind the user's back.
 
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -222,6 +222,8 @@ pub(crate) struct AcpConn {
     outbox: Vec<Value>,
     /// A tool ran since the last reply text: the next text is a new block.
     after_tool: bool,
+    /// The tools running that may yet turn out to search the web, by their ids.
+    may_search: HashSet<String>,
     /// In the middle of a citation (`without_citations`).
     citing: bool,
     /// What the session offers, and which config option (if any) sets
@@ -255,6 +257,7 @@ impl AcpConn {
             pending: Vec::new(),
             outbox: Vec::new(),
             after_tool: false,
+            may_search: HashSet::new(),
             citing: false,
             choices: Choices::default(),
             via: [None, None],
@@ -505,16 +508,23 @@ impl AcpConn {
                 let mut out = vec![Event::ToolUse { name: name.to_string() }];
                 if let Some(id) = u["toolCallId"].as_str() {
                     // Not the title, which may have the command or file in it.
-                    out.push(Event::ToolRuns { id: id.to_string(), kind: timed_kind(u).to_string() });
-                    out.extend(tool_done(u));
+                    let (kind, done) = (timed_kind(u), tool_done(u));
+                    if matches!(kind, "other" | "search files") && done.is_none() {
+                        self.may_search.insert(id.to_string());
+                    }
+                    out.push(Event::ToolRuns { id: id.to_string(), kind: kind.to_string() });
+                    out.extend(done);
                 }
                 out
             }
             Some("tool_call_update") => {
                 // What it's looking for may only come now, and says what it is.
+                // (An update has only what's new, so mostly not the kind.)
+                let done = tool_done(u);
                 let web = matches!(u["kind"].as_str(), None | Some("other" | "search")) && u["rawInput"]["query"].is_string();
-                let known = u["toolCallId"].as_str().filter(|_| web).map(|id| Event::ToolRuns { id: id.to_string(), kind: "search".into() });
-                known.into_iter().chain(tool_done(u)).collect()
+                let known = u["toolCallId"].as_str().filter(|id| (web || done.is_some()) && self.may_search.remove(*id) && web);
+                let known = known.map(|id| Event::ToolRuns { id: id.to_string(), kind: "search".into() });
+                known.into_iter().chain(done).collect()
             }
             // The agent changed its own mode (say, leaving plan mode).
             Some("current_mode_update") => {
@@ -566,6 +576,7 @@ impl AcpConn {
         }
         self.prompt_id = None;
         self.after_tool = false;
+        self.may_search.clear();
         self.citing = false;
         self.cancel_pending();
         let end = match v.get("error") {
@@ -1174,6 +1185,21 @@ mod tests {
         a.update("s1", json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed" })).await;
         let ev = events(&mut c, 1).await;
         assert!(matches!(&ev[..], [Event::ToolsDone(ids)] if ids == &["t1"]));
+
+        // One that turns out to search the web is known as that, once. Not one
+        // of another kind, nor one that has ended.
+        for (id, kind) in [("t3", "other"), ("t4", "execute"), ("t5", "other")] {
+            a.update("s1", json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": "x", "kind": kind, "rawInput": {} })).await;
+        }
+        a.update("s1", json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t5", "status": "completed" })).await;
+        for id in ["t3", "t3", "t4", "t5"] {
+            a.update("s1", json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "rawInput": { "query": "SELECT 1" } })).await;
+        }
+        a.update("s1", json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t4", "status": "completed" })).await;
+        let ev = events(&mut c, 9).await;
+        assert!(matches!(&ev[6], Event::ToolsDone(ids) if ids == &["t5"]));
+        assert!(matches!(&ev[7], Event::ToolRuns { id, kind } if id == "t3" && kind == "search"));
+        assert!(matches!(&ev[8], Event::ToolsDone(ids) if ids == &["t4"]), "{ev:?}");
 
         // Text after a tool starts a new block.
         a.update("s1", json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Done." } })).await;

@@ -464,6 +464,9 @@ const QUIET: Duration = Duration::from_secs(60);
 const FETCH_AGAIN: Duration = Duration::from_secs(600);
 /// ...and after so many tries it's left to the next start.
 const FETCHES: u32 = 5;
+/// How long other models wait for one that's loading in the background, which
+/// nobody wants any more, to be out of their way.
+const BETTER_ENDS: Duration = Duration::from_secs(8);
 
 /// What's known of this PC's speed (`speeds`).
 fn speeds_file() -> Option<std::path::PathBuf> {
@@ -1006,7 +1009,13 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         let (models, language) = (models::speech_models(&self.cfg), self.language.clone());
         let (gpu, phrase) = (self.cfg.gpu, self.cfg.wake_phrase.clone());
         let work = move || {
-            drop(better.and_then(Later::wait));
+            // (Not for long: someone may have asked something meanwhile.)
+            if let Some(mut better) = better {
+                let t = Instant::now();
+                while matches!(better.try_recv(), Err(mpsc::TryRecvError::Empty)) && t.elapsed() < BETTER_ENDS {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
             // The models now in use go first, for their memory: once what's
             // still being heard with them is done.
             if let Some(before) = before {

@@ -19,7 +19,7 @@ const HOW: [&str; 12] = ["also", "always", "even", "ever", "first", "just", "nev
 pub fn spelled(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let said = words.iter().enumerate().map(|(i, w)| match verb(w) {
-        Some(at) if w[at + 4..].starts_with('-') || is_present(&words[..i]) => {
+        Some(at) if w[at + 4..].starts_with('-') || is_present(&words[..i]) && !is_state(&words[..i], w, i + 1 == words.len()) => {
             let a = if w.as_bytes()[at + 2] == b'A' { "E" } else { "e" };
             format!("{}{a}{}", &w[..at + 2], &w[at + 3..])
         }
@@ -55,6 +55,17 @@ fn is_present(before: &[&str]) -> bool {
     words.next().is_some_and(|w| BEFORE.contains(&w.as_str()) && (w != "to" || who.is_none_or(|who| who == "not")))
 }
 
+/// Whether "to read" after these words is what messages are marked as: "from
+/// unread to read", "I've set them all to read."
+fn is_state(before: &[&str], read: &str, last: bool) -> bool {
+    let near = |n: usize, any: &[&str]| {
+        before.iter().rev().take(n).any(|w| any.contains(&w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str()))
+    };
+    let to = before.last().is_some_and(|w| w.eq_ignore_ascii_case("to"));
+    let ends = last || read.ends_with(['.', ',', '!', '?', ';', ':', ')', '"', '”']);
+    to && (near(4, &["unread"]) || ends && near(7, &["set", "mark", "marked", "marking", "change", "changed", "changing", "switched"]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::spelled;
@@ -72,6 +83,8 @@ mod tests {
             ("I'd like to not read it.", "I'd like to not reed it."),
             ("The disk is read-only (Read-Write before).", "The disk is reed-only (Reed-Write before)."),
             ("TO READ", "TO REED"),
+            ("I set a reminder to read it.", "I set a reminder to reed it."),
+            ("You have 12 unread messages. Do you want me to read them?", "You have 12 unread messages. Do you want me to reed them?"),
         ] {
             assert_eq!(spelled(text), said);
         }
@@ -87,6 +100,8 @@ mod tests {
             "What I just read was short.",
             "The letter sent to me read well.",
             "If you can, read it.",
+            "I changed the 12 messages from unread to read.",
+            "I've set them all to read. They went from “unread” to read just now.",
             "to readme.txt, to read.txt, to ready, to reading, already",
             "to read2 it, to “ready”, to é, to",
             "read",
