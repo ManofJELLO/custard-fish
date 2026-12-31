@@ -416,7 +416,6 @@ pub fn sentences(text: &str, lang: &str) -> Vec<String> {
     let longest = if matches!(lang, "ko" | "ja") { LONGEST_DENSE } else { LONGEST };
     let mut out = Vec::new();
     for line in text.lines() {
-        let line = &crate::file_names::said(line, lang);
         let line = if lang == "en" { &crate::present::spelled(&crate::numbers::in_words(line)) } else { line };
         let mut start = 0;
         for (i, c) in line.char_indices() {
@@ -431,11 +430,11 @@ pub fn sentences(text: &str, lang: &str) -> Vec<String> {
             // "14. März", "Dr. Smith", and "Yes.", which is too short to say alone.
             let goes_on = c == '.' && (before.ends_with(|c: char| c.is_ascii_digit()) || fsc_core::short_words::goes_on(before, &line[end..]));
             if !goes_on && so_far.chars().count() >= crate::tts::LEAST_PART {
-                split_long(so_far, longest, &mut out);
+                split_long(&crate::file_names::said(so_far, lang), longest, &mut out);
                 start = end;
             }
         }
-        split_long(line[start..].trim(), longest, &mut out);
+        split_long(&crate::file_names::said(line[start..].trim(), lang), longest, &mut out);
     }
     out
 }
@@ -509,6 +508,10 @@ mod tests {
         assert_eq!(sentences("Τι καιρό θα κάνει αύριο; Θα έχει ήλιο.", "el").len(), 2);
         assert_eq!(all("Version 3.5 is out now"), ["Version three point five is out now"]);
         assert_eq!(all("one line\nand another\n\n"), ["one line", "and another"]);
+        assert_eq!(all("You can now run ./build.sh to start it."), ["You can now run build dot ess aitch to start it."]);
+        // The last letter of a file's name isn't an initial.
+        let de = sentences("Ich habe alles in notes.txt. Danach kommt der Rest.", "de");
+        assert_eq!(de, ["Ich habe alles in notes Punkt T-X-T.", "Danach kommt der Rest."]);
         assert!(all(" ").is_empty());
     }
 

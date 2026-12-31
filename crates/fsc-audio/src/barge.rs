@@ -146,7 +146,7 @@ impl Tail {
 pub(crate) fn only_over(text: &str, said: &[String], language: &str) -> bool {
     let asked = said.last().is_some_and(|s| s.trim_end().ends_with(|c| fsc_core::lang::asks(c, language)));
     let said: Vec<&str> = said.iter().map(String::as_str).collect();
-    (!asked && just_a_nod(text, language)) || sounds_like_ours(text, &said)
+    (!asked && just_a_nod(text, language)) || sounds_like_ours(text, &said, language)
 }
 
 /// With fewer words than this left of what was said over our speech, it may
@@ -374,8 +374,9 @@ pub(crate) fn only_stop(text: &str, language: &str) -> bool {
 
 /// Most of `heard` is words from `spoken`: our own voice coming back. Written
 /// without spaces (Japanese, Chinese), it's pairs of letters instead: single
-/// ones are in any sentence.
-pub(crate) fn sounds_like_ours(heard: &str, spoken: &[&str]) -> bool {
+/// ones are in any sentence. A file's name comes back as it's written or as
+/// it was said ("notes.txt", "notes dot tee ex tee").
+pub(crate) fn sounds_like_ours(heard: &str, spoken: &[&str], language: &str) -> bool {
     let unspaced = heard.chars().any(fsc_core::lang::is_unspaced);
     let parts = |s: &str| -> Vec<String> {
         if !unspaced {
@@ -385,7 +386,7 @@ pub(crate) fn sounds_like_ours(heard: &str, spoken: &[&str]) -> bool {
         letters.windows(2).map(|p| p.iter().collect()).collect()
     };
     let heard = parts(heard);
-    let ours: std::collections::HashSet<String> = spoken.iter().flat_map(|s| parts(s)).collect();
+    let ours: std::collections::HashSet<String> = spoken.iter().flat_map(|s| parts(s).into_iter().chain(parts(&crate::file_names::said(s, language)))).collect();
     if heard.len() < if unspaced { 5 } else { 3 } || ours.is_empty() {
         return false;
     }
@@ -626,9 +627,9 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             not_them(format!("a voice that isn't the user's ({:.2} like theirs)", voice.unwrap_or_default()))
         } else if words_of(&text).is_empty() && !text.chars().any(char::is_alphanumeric) {
             not_them("no words in it".to_string())
-        } else if sounds_like_ours(&text, &spoken) {
+        } else if sounds_like_ours(&text, &spoken, &language) {
             not_them("our own voice coming back".to_string())
-        } else if !self.asking && command.is_none() && sounds_like_ours(&text, &[stt::OVER_PROMPT]) {
+        } else if !self.asking && command.is_none() && sounds_like_ours(&text, &[stt::OVER_PROMPT], &language) {
             // Whisper can make noise into its prompt (a command made of its
             // words, "say that again", is one).
             not_them(format!("the prompt echoed back, {:?}", first_words(&text, 4)))

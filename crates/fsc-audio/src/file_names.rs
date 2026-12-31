@@ -142,13 +142,21 @@ fn word(word: &str, lang: &str) -> Option<String> {
         return None;
     }
     let mut found = false;
-    let parts = word.split(['/', '\\']).map(|part| {
+    let mut out = String::with_capacity(word.len() + 16);
+    for part in word.split(['/', '\\']) {
+        // The dots of "./build.sh" would end the sentence.
+        if !part.contains(char::is_alphanumeric) {
+            out.extend(part.chars().filter(|c| *c != '.'));
+            continue;
+        }
+        if !out.is_empty() && !out.ends_with(['"', '“', '„', '«', '(', '\'', '‘']) {
+            out.push(' ');
+        }
         let said = name(part, lang);
         found |= said.is_some();
-        said.unwrap_or_else(|| part.to_string())
-    });
-    let parts = parts.collect::<Vec<_>>().join(" ");
-    found.then_some(parts)
+        out.push_str(said.as_deref().unwrap_or(part));
+    }
+    found.then_some(out)
 }
 
 /// A file's name with whatever is joined to it, or `None` if it's nothing
@@ -175,8 +183,8 @@ fn name(text: &str, lang: &str) -> Option<String> {
         return None;
     }
     let bare = stem.trim_start_matches(|c: char| !c.is_alphanumeric());
-    // Not the "a.c." of some abbreviation, nor "...text".
-    if end.len() == 1 && bare.chars().count() < 2 || bare.is_empty() && stem.ends_with('.') {
+    // Not the "a.c." and "N.Y.C." of abbreviations, nor "...text".
+    if end.len() == 1 && bare.split('.').all(|part| part.chars().count() < 2) || bare.is_empty() && stem.ends_with('.') {
         return None;
     }
     let line = after.strip_prefix(':').filter(|a| a.starts_with(|c: char| c.is_ascii_digit()));
@@ -185,7 +193,7 @@ fn name(text: &str, lang: &str) -> Option<String> {
         Some(line) => {
             let digits = line.find(|c: char| !c.is_ascii_digit()).unwrap_or(line.len());
             let rest = line[digits..].trim_start_matches(|c: char| c == ':' || c.is_ascii_digit());
-            format!("{}{}{rest}", if lang == "en" { " line " } else { " " }, &line[..digits])
+            format!("{}{}{rest}", if lang == "en" { ", line " } else { ", " }, &line[..digits])
         }
         None => after.to_string(),
     };
@@ -204,11 +212,12 @@ mod tests {
         for (text, want) in [
             ("May I edit notes.txt?", "May I edit notes dot tee ex tee?"),
             ("I saved it in \"report.docx\", and (photo.PNG).", "I saved it in \"report dot dock ex\", and (photo dot pee en gee)."),
-            ("See src/main.rs:42 or lib.rs:7:3.", "See source main dot are ess line 42 or lib dot are ess line 7."),
+            ("See src/main.rs:42 or lib.rs:7:3.", "See source main dot are ess, line 42 or lib dot are ess, line 7."),
             ("The README, and README.md", "The reed me, and reed me dot em dee"),
             ("Add it to ~/.bashrc, .gitignore and .env.", "Add it to ~ dot bash are see, dot git ignore and dot ee en vee."),
             ("backup.tar.gz, vite.config.js, all .txt files", "backup dot tar dot gee zee, vite dot config dot jay ess, all dot tee ex tee files"),
             ("Node.js reads package.json: song.mp3's too", "Node dot jay ess reads package dot jason: song dot em pee three's too"),
+            ("Run ./build.sh, (../src/lib.rs) and \"./a.py\"", "Run build dot ess aitch, (source lib dot are ess) and \"a dot pie\""),
             ("a.txt,b.txt", "a dot tee ex tee,b dot tee ex tee"),
         ] {
             assert_eq!(said(text, "en"), want);
@@ -222,7 +231,7 @@ mod tests {
             ("fr", "Je lis src/notes.txt.", "Je lis src notes point té ixe té."),
             ("ja", "notes.txtを読みました。", "notes ドット T X Tを読みました。"),
             ("ko", "package.json을 열까요?", "package 점 jason을 열까요?"),
-            ("es", "Lee main.rs:42, por favor", "Lee main punto R S 42, por favor"),
+            ("es", "Lee main.rs:42, por favor", "Lee main punto R S, 42, por favor"),
         ] {
             assert_eq!(said(text, lang), want);
         }
@@ -235,6 +244,7 @@ mod tests {
             "wiki.archlinux.org, example.com and me@example.sh",
             "It's done.Log in again... and so on.",
             "and/or, ./configure, .NET, a.c. and ...text",
+            "He moved to N.Y.C. from a G.m.b.H. in D.C.",
             "main.rs.example.com, 15:30, 16:9 and z.B. d.h.",
             "",
         ] {

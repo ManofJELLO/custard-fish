@@ -571,15 +571,19 @@ fn talking_over_a_reply_is_read_right() {
     assert!(!just_a_nod("Yeah, but what about Friday?", "en"));
     assert!(!just_a_nod("", "en"));
     let spoken = ["On Tuesday the plumber comes between two and four.", "So someone needs to be home."];
-    assert!(sounds_like_ours("the plumber comes between two", &spoken));
-    assert!(!sounds_like_ours("what about the plumber on Friday?", &spoken));
-    assert!(!sounds_like_ours("plumber", &spoken));
+    assert!(sounds_like_ours("the plumber comes between two", &spoken, "en"));
+    assert!(!sounds_like_ours("what about the plumber on Friday?", &spoken, "en"));
+    assert!(!sounds_like_ours("plumber", &spoken, "en"));
+    let spoken = ["May I edit report.docx?"];
+    assert!(sounds_like_ours("edit report dot dock ex", &spoken, "en"));
+    assert!(sounds_like_ours("May I edit report.docx?", &spoken, "en"));
+    assert!(!sounds_like_ours("no, edit the other report", &spoken, "en"));
     let spoken = ["明日の東京は朝から晴れるでしょう。", "午後は風が強くなります。"];
-    assert!(sounds_like_ours("明日の東京は朝から晴れるでしょう", &spoken));
-    assert!(sounds_like_ours("東京は朝から晴れる", &spoken));
-    assert!(!sounds_like_ours("明日の東京の気温は何度？", &spoken));
-    assert!(!sounds_like_ours("明後日の大阪はどうなりますか？", &spoken));
-    assert!(!sounds_like_ours("そうです", &spoken));
+    assert!(sounds_like_ours("明日の東京は朝から晴れるでしょう", &spoken, "ja"));
+    assert!(sounds_like_ours("東京は朝から晴れる", &spoken, "ja"));
+    assert!(!sounds_like_ours("明日の東京の気温は何度？", &spoken, "ja"));
+    assert!(!sounds_like_ours("明後日の大阪はどうなりますか？", &spoken, "ja"));
+    assert!(!sounds_like_ours("そうです", &spoken, "ja"));
     // There's a question in it, or only "stop".
     assert!(only_stop("Stop, stop, stop!", "en"));
     assert!(only_stop("No, wait.", "en"));
