@@ -62,6 +62,10 @@ fn own(style: &str) -> Option<&'static [u8]> {
         "BritishMan" => include_bytes!("../voices/BritishMan.f32"),
         "NewYorkWoman" => include_bytes!("../voices/NewYorkWoman.f32"),
         "NewYorkMan" => include_bytes!("../voices/NewYorkMan.f32"),
+        "NigerianWoman" => include_bytes!("../voices/NigerianWoman.f32"),
+        "NigerianMan" => include_bytes!("../voices/NigerianMan.f32"),
+        "LatinAmericanWoman" => include_bytes!("../voices/LatinAmericanWoman.f32"),
+        "LatinAmericanMan" => include_bytes!("../voices/LatinAmericanMan.f32"),
         _ => return None,
     })
 }

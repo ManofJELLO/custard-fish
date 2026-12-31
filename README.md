@@ -706,9 +706,11 @@ can draw it; in Arabic, Chinese, Japanese, Korean, Hindi and Vietnamese it stays
 Replies on the command line (`fsc status` and the rest) stay in English, for scripts. The translations
 are in `crates/fsc-core/ui/`, one file per language: corrections are welcome.
 
-The **Voice** menu lists the voices: five women's (F1 to F5) and five men's (M1 to M5),
-which each speak every language and stay with you when you change it, and for English four
-more, British and US English. They all come in one download (400 MB).
+The **Voice** menu lists the voices: eight of Custard Fish's own, then Supertonic's five women's
+(F1 to F5) and five men's (M1 to M5). Each speaks every language, and stays with you when you
+change it. Our own are a woman and a man each of British, US and Nigerian English and Latin
+American Spanish: that's whose speech they were made from, and they speak the other languages
+too. They all come in one download (400 MB).
 
 The wake phrase doesn't change with the language, but say it with your own accent: it's
 recognised however the speech model spells it ("Кастерд фиш", "カスタードフィッシュ"). To use one

@@ -841,7 +841,7 @@ mod tests {
         let voice = |language: &str, voice: &str| crate::config::VoiceConfig { piper_voice: voice.into(), language: language.into(), ..Default::default() }.voice();
         assert_eq!(voice("en", "en-F2-supertonic"), "en-F2-supertonic");
         assert_eq!(voice("en", "en_US-lessac-high"), "en-F5-supertonic");
-        assert_eq!(voice("de", "en-NewYorkMan-supertonic"), "de-M5-supertonic");
+        assert_eq!(voice("de", "en-NewYorkMan-supertonic"), "de-NewYorkMan-supertonic");
         assert_eq!(voice("de", "en-F2-supertonic"), "de-F2-supertonic");
         assert_eq!(voice("en", "alan"), "en-M5-supertonic");
         assert_eq!(voice("auto", "fr-F1-supertonic"), "fr-F1-supertonic");

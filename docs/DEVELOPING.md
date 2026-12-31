@@ -390,9 +390,10 @@ done, so it can be done again:
 
 `FSC_TEST_SHORTCUT=none` has the tests go the makers' way, and a file's name another one's.
 
-**FSC's own voices** (`voices::OWN`: a British and a US English woman and man, in
-`fsc-audio/voices`, English only) run on the same download. A voice is 50 rows of 256
-numbers for its sound and 8 of 16 for its timing. They were made from 2026-12-27 on, from VCTK's
+**FSC's own voices** (`voices::OWN`: a woman and a man each of British, US and Nigerian English
+and Latin American Spanish, in `fsc-audio/voices`) run on the same download. A voice file isn't
+tied to a language, so each is listed for all of them. A voice is 50 rows of 256
+numbers for its sound and 8 of 16 for its timing. The British and US ones were made from 2026-12-27 on, from VCTK's
 recordings, with the scripts on the branch `voices` (`voices-lab/README.md` has what was learned):
 
 1. The recordings cleaned of hiss and breaths first: Supertonic learns those as part of the
@@ -423,6 +424,25 @@ recordings, with the scripts on the branch `voices` (`voices-lab/README.md` has 
 The person recorded who's most like each is 0.42 to 0.53 alike to CAM++; people's most alike
 stranger among them is 0.53 on average, 0.66 at most. The plain averages were 0.62 to 0.67. The
 middle of their pauses is at about −55 dB, as F5's and M5's.
+
+**Nigerian English and Latin American Spanish**, on 2026-12-30: the same steps, from Google's
+recordings (OpenSLR 70; 61 and 71 to 75, two women and two men each of six countries but no men of
+Puerto Rico), made for speech synthesis: 48 kHz, quiet rooms, full treble. That matters more than
+anything else: voices from recordings that stop at 8 kHz were scratchy, whatever was done to them,
+though the usual scores, which hear no higher, called them clean.
+
+The Spanish ones' volume swelled by up to 4.4 dB through some sentences, where others' falls by
+about 2; 0.6 of crispness added to that in Spanish, and so did going away from the people
+recorded. So their shares and the crispness were searched for together, for a steady volume too:
+
+| | Volume off the usual course, Spanish / English | Worst swell | Treble in "s", 8-14 against 4-8 kHz | Most like someone recorded |
+|---|---|---|---|---|
+| British woman, man | 0.7 / 0.7, 0.9 / 1.0 dB | 0.4, −0.5 dB | −1, −4 dB | |
+| Nigerian English woman, man | 1.2 / 1.2, 1.2 / 1.0 dB | 1.5, 1.4 dB | 3, −6 dB | 0.60, 0.55 |
+| Latin American Spanish woman, man | 1.3 / 0.9, 0.8 / 1.1 dB | 1.1, 1.6 dB | −1, −8 dB | 0.55, 0.49 |
+
+People's most alike stranger among them, on average and at most: Nigerian women 0.61 and 0.69, men 0.58
+and 0.68; Spanish women 0.54 and 0.63, men 0.43 and 0.50.
 
 The British ones say "grass" and "path" as F5 and M5 do, the only British ones of
 Supertonic's ten. Nothing measured tells New York from other American accents in these
