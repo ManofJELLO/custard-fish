@@ -99,15 +99,29 @@ fn the_model_goes_with_the_language() {
 #[ignore = "needs the models"]
 #[cfg(unix)]
 fn what_was_downloaded_takes_whispers_place() {
-    let cfg = VoiceConfig { gpu: false, ..Default::default() };
+    takes_whispers_place(false);
+}
+
+/// The same on the graphics.
+#[test]
+#[ignore = "needs the models and a fast GPU"]
+#[cfg(all(unix, feature = "voice-gpu"))]
+fn what_was_downloaded_takes_whispers_place_on_the_graphics() {
+    takes_whispers_place(true);
+}
+
+#[cfg(unix)]
+fn takes_whispers_place(gpu: bool) {
+    let cfg = VoiceConfig { gpu, ..Default::default() };
     let there = models::speech_models(&cfg);
-    let tmp = std::env::temp_dir().join(format!("fsc-better-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("fsc-better-{gpu}-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
     let dir = tmp.join("parakeet-ultra");
     let models = models::SpeechModels { parakeet: Some(dir.clone()), cohere: None, ..there.clone() };
     let speeds = tmp.join("speeds.json");
-    let stt = Arc::new(Stt::load_knowing(&models, "en", false, &cfg.wake_phrase, Some(&speeds)).unwrap());
+    let stt = Arc::new(Stt::load_knowing(&models, "en", gpu, &cfg.wake_phrase, Some(&speeds)).unwrap());
     let wants = stt.wants.clone().unwrap();
+    assert_eq!(stt.on_gpu(), gpu);
     assert!(stt.model.starts_with("ggml-") && wants.starts_with(&dir) && stt.still_wants("en") == Some(wants.clone()));
     assert!(!stt.has_better("en"));
     // It comes.
@@ -116,7 +130,7 @@ fn what_was_downloaded_takes_whispers_place() {
     assert!(stt.has_better("en") && !stt.has_better("tr") && stt.still_wants("en").is_none());
     let knew = std::fs::read(&speeds).ok();
     let (now, m, file) = (stt.clone(), models.clone(), speeds.clone());
-    let better = Later::spawn("fsc-better", move || now.better(&m, "en", false, "custard fish", Some(&file))).unwrap();
+    let better = Later::spawn("fsc-better", move || now.better(&m, "en", gpu, "custard fish", Some(&file))).unwrap();
     let mut e = Engine::new(cfg, |_| {});
     (e.stt, e.language, e.better) = (Some(stt.clone()), "en".into(), Some(better));
     let mut heard = 0;
@@ -128,17 +142,24 @@ fn what_was_downloaded_takes_whispers_place() {
     }
     let new = e.stt.clone().unwrap();
     assert_eq!((new.model.as_str(), new.has_better("en"), new.wants.is_none()), ("parakeet-ultra", false, true));
+    assert_eq!(new.on_gpu(), gpu);
     new.transcribe(&[0.0; 16_000]).unwrap();
     assert!(heard > 0);
     // How quick they were beside each other says nothing for later starts.
     assert_eq!(std::fs::read(&speeds).ok(), knew);
+    // The language was changed meanwhile, to one it doesn't know.
+    let late = stt.better(&models, "en", gpu, "custard fish", Some(&speeds));
+    (e.stt, e.language, e.better) = (Some(stt.clone()), "tr".into(), Some(Later::ready(late)));
+    e.step_fetched();
+    assert!(Arc::ptr_eq(e.stt.as_ref().unwrap(), &stt) && e.better.is_none());
+    e.language = "en".into();
     // One that won't run changes nothing.
     std::fs::remove_file(&dir).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
-    for f in models::Ear::Parakeet.files(&dir, false) {
+    for f in models::Ear::Parakeet.files(&dir, gpu) {
         std::fs::write(f.path, "{}").unwrap();
     }
-    let failed = stt.better(&models, "en", false, "custard fish", Some(&speeds));
+    let failed = stt.better(&models, "en", gpu, "custard fish", Some(&speeds));
     e.stt = Some(stt.clone());
     e.better = Some(Later::ready(failed));
     e.step_fetched();
@@ -1856,6 +1877,14 @@ fn a_model_that_came_in_the_background_waits_for_quiet() {
     e.fetched = ago(QUIET);
     e.step_fetched();
     assert!(e.fetched.is_none() && !e.being_analyzed());
+    // It came while others load: those that come of that are told of it.
+    e.fetching = Some((path.into(), Later::ready(true)));
+    e.analyze_next = Some(Reload::Analysis);
+    e.step_fetched();
+    assert!(e.fetching.is_some() && e.fetched.is_none());
+    e.analyze_next = None;
+    e.step_fetched();
+    assert!(e.fetching.is_none() && e.fetched.take().is_some());
     // It's in, and of no use: once, and nobody was kept waiting.
     e.better = Some(Later::ready(Err(anyhow::anyhow!("no memory for it"))));
     e.conversation = true;

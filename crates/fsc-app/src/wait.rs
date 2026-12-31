@@ -28,7 +28,8 @@ struct Running {
     since: Instant,
     /// How long the user was asked for permission meanwhile.
     asked: Duration,
-    /// Other tools ran just then, so there's no telling which it was for.
+    /// Other tools ran just then, so there's no telling which it was for; or
+    /// it was refused.
     unsure: bool,
 }
 
@@ -89,6 +90,10 @@ impl Wait {
     }
 
     pub fn tool_runs(&mut self, id: String, kind: String, now: Instant) {
+        if let Some(r) = self.running.iter_mut().find(|r| r.id == id) {
+            r.kind = kind;
+            return;
+        }
         self.lap(now);
         self.running.push(Running { id, kind, since: now, asked: Duration::ZERO, unsure: false });
         self.began = None;
@@ -107,6 +112,11 @@ impl Wait {
     pub fn asks(&mut self, asking: bool, now: Instant) {
         self.lap(now);
         self.asking = asking;
+    }
+
+    /// The user said no: what was asked about ends without having run.
+    pub fn refused(&mut self) {
+        self.running.iter_mut().for_each(|r| r.unsure = true);
     }
 
     /// The answer's first words: shown, or with `to_voice` given to the
@@ -244,6 +254,25 @@ mod tests {
         w.ends(t(9000));
         let tools: Vec<_> = w.times().into_iter().filter(|(s, _)| s.name().starts_with("tool: ")).collect();
         assert_eq!(tools, [(Step::ToolFiles, Duration::from_millis(500))]);
+    }
+
+    #[test]
+    fn a_refused_tool_isnt_timed() {
+        let t = clock();
+        let mut w = Wait::new(t(0), t(0));
+        w.tool_runs("a".into(), "Bash".into(), t(1000));
+        w.asks(true, t(1000));
+        w.refused();
+        w.asks(false, t(6000));
+        w.tool_ends("a", t(6010));
+        // (What this one is came after its start.)
+        w.tool_runs("b".into(), "other".into(), t(6010));
+        w.tool_runs("b".into(), "search".into(), t(6500));
+        w.tool_ends("b", t(7010));
+        w.answers(false, t(8000));
+        w.ends(t(9000));
+        let tools: Vec<_> = w.times().into_iter().filter(|(s, _)| s.name().starts_with("tool: ")).collect();
+        assert_eq!(tools, [(Step::ToolSearch, Duration::from_millis(1000))]);
     }
 
     #[test]

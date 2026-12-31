@@ -2203,6 +2203,9 @@ impl Controller {
     /// Send the answer to a permission question: to the agent, or, for
     /// fscd's own question about the screen tool, to the tool waiting on it.
     fn send_answer(&mut self, id: &str, answer: Answer) {
+        if answer == Answer::Deny && self.aside_of(id).is_none() && let Some(w) = &mut self.st.wait {
+            w.refused();
+        }
         if id.starts_with(SCREEN_ASK) {
             let Some((_, reply)) = self.st.screen_ask.take_if(|(waiting, _)| waiting == id) else { return };
             // The tool stopped waiting (it was too long): nothing to take.
@@ -3192,6 +3195,10 @@ impl Controller {
                 w.cut = None;
             }
             st.last_activity = None;
+            // An answer still going on is the last one's.
+            if st.agent != kind {
+                st.wait = None;
+            }
             st.agent = kind;
             timings::ai(kind.name());
             st.model = pretty_model(&cfg.model_hint());
@@ -4101,9 +4108,7 @@ impl Controller {
         if here {
             self.audio.set_asking(true);
         }
-        if let Some(w) = &mut self.st.wait {
-            w.asks(true, Instant::now());
-        }
+        self.time_asks();
         let first = self.asked_now().is_some_and(|a| a.ask.id == ask.id);
         // (What's being said here is no answer to a phone's.)
         if here && self.st.listening.is_some() && self.st.along && !self.st.speech_started {
@@ -4241,16 +4246,13 @@ impl Controller {
             q.permission_closed(id);
         }
         let here = open.phone.is_none();
-        let none_left = self.st.asks.is_empty();
         if here {
             self.st.answer_tries = 0;
             if self.asked_here().is_none() {
                 self.audio.set_asking(false);
             }
         }
-        if let Some(w) = &mut self.st.wait {
-            w.asks(!none_left, Instant::now());
-        }
+        self.time_asks();
         self.history.update(open.card, |b| {
             b.card.buttons.clear();
             b.card.answered = true;
@@ -4263,6 +4265,15 @@ impl Controller {
             self.cancel_listen();
         }
         now
+    }
+
+    /// Whether the answer waits for permission. (An aside's question holds up
+    /// only the aside.)
+    fn time_asks(&mut self) {
+        let asking = self.st.asks.iter().any(|a| self.aside_of(&a.ask.id).is_none());
+        if let Some(w) = &mut self.st.wait {
+            w.asks(asking, Instant::now());
+        }
     }
 
     /// Nobody spoke: end the conversation and, like ending a call, put the

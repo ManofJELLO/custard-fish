@@ -396,7 +396,7 @@ pub(crate) enum Event {
     TextStart,
     Text(String),
     ToolUse { name: String },
-    /// See `AgentEvent`.
+    /// See `AgentEvent`. Again for the same one: it turned out to be this.
     ToolRuns { id: String, kind: String },
     ToolsDone(Vec<String>),
     /// A permission question. The backend keeps what it needs to answer it.

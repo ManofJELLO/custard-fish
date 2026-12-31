@@ -133,7 +133,7 @@ impl Step {
             "WebSearch" | "search" => Self::ToolSearch,
             "WebFetch" | "fetch" => Self::ToolPage,
             "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "Glob" | "Grep" => Self::ToolFiles,
-            "read" | "edit" | "delete" | "move" => Self::ToolFiles,
+            "read" | "edit" | "delete" | "move" | "search files" => Self::ToolFiles,
             "Agent" | "Task" => Self::ToolHelper,
             // "fsc · look at screen" is ours.
             k if k.contains(" · ") && !k.starts_with("fsc · ") => Self::ToolService,

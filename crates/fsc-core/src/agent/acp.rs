@@ -505,13 +505,17 @@ impl AcpConn {
                 let mut out = vec![Event::ToolUse { name: name.to_string() }];
                 if let Some(id) = u["toolCallId"].as_str() {
                     // Not the title, which may have the command or file in it.
-                    let kind = u["kind"].as_str().unwrap_or("tool").to_string();
-                    out.push(Event::ToolRuns { id: id.to_string(), kind });
+                    out.push(Event::ToolRuns { id: id.to_string(), kind: timed_kind(u).to_string() });
                     out.extend(tool_done(u));
                 }
                 out
             }
-            Some("tool_call_update") => tool_done(u).into_iter().collect(),
+            Some("tool_call_update") => {
+                // What it's looking for may only come now, and says what it is.
+                let web = matches!(u["kind"].as_str(), None | Some("other" | "search")) && u["rawInput"]["query"].is_string();
+                let known = u["toolCallId"].as_str().filter(|_| web).map(|id| Event::ToolRuns { id: id.to_string(), kind: "search".into() });
+                known.into_iter().chain(tool_done(u)).collect()
+            }
             // The agent changed its own mode (say, leaving plan mode).
             Some("current_mode_update") => {
                 let (Some(id), Some(mode)) = (u["currentModeId"].as_str(), self.choices.mode.as_mut()) else {
@@ -841,6 +845,15 @@ fn tool_kind(call: &Value) -> &str {
     match call["kind"].as_str().unwrap_or("other") {
         "other" if call["rawInput"]["query"].is_string() => "search",
         "other" if call["rawInput"]["url"].is_string() => "fetch",
+        k => k,
+    }
+}
+
+/// `tool_kind` as `Step::of_tool` has it, which tells searching the web from
+/// searching files.
+fn timed_kind(call: &Value) -> &str {
+    match tool_kind(call) {
+        "search" if !call["rawInput"]["query"].is_string() => "search files",
         k => k,
     }
 }
@@ -1423,7 +1436,8 @@ mod tests {
     #[test]
     fn web_searches_count_as_searches() {
         let call = json!({ "kind": "other", "title": "arch kernel", "rawInput": { "query": "arch kernel" } });
-        assert_eq!(tool_kind(&call), "search");
+        assert_eq!((tool_kind(&call), timed_kind(&call)), ("search", "search"));
+        assert_eq!(timed_kind(&json!({ "kind": "search", "rawInput": { "pattern": "KEY" } })), "search files");
         let ask = describe_tool("x", &call, false);
         assert_eq!((ask.spoken.as_str(), ask.detail.as_deref()), ("May I search the web?", Some("arch kernel")));
     }

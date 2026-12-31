@@ -822,6 +822,10 @@ impl<F: Fn(AudioEvent)> Engine<F> {
     /// while, and put it in `stt`'s place when nobody does. If it didn't come
     /// (there's often no network yet when fscd starts with the PC), try again.
     fn step_fetched(&mut self) {
+        // Those that come of this are to know of it.
+        if self.being_analyzed() {
+            return;
+        }
         if let Some((_, coming)) = self.fetching.as_mut() {
             let came = match coming.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return,
@@ -890,9 +894,12 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         };
         self.better = None;
         match loaded {
+            // The language was changed, to one that those before know better.
+            // (What came may do for that one too: `load_better` sees.)
+            Ok(stt) if !stt.suits(&self.language) => self.fetched = Some(Instant::now()),
             Ok(stt) => {
-                // It may have been changed meanwhile. (With another language,
-                // it's loaded afresh: `Cmd::Language`.)
+                // They may have been changed meanwhile.
+                stt.set_language(&self.language);
                 stt.set_wake_phrase(&self.cfg.wake_phrase);
                 if let Some(before) = &self.stt {
                     before.retire();
@@ -980,8 +987,11 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         self.busy.store(true, std::sync::atomic::Ordering::SeqCst);
         self.watching = None;
         (self.check_at, self.checking) = (None, None);
-        // Whatever this is for, it finds what was downloaded.
-        (self.fetched, self.better) = (None, None);
+        // Whatever this is for, it finds what was downloaded: once that isn't
+        // being loaded any more, which would take the memory of both and spoil
+        // the times.
+        self.fetched = None;
+        let better = self.better.take();
         if let Some(stt) = &self.stt {
             stt.retire();
         }
@@ -995,6 +1005,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         let (models, language) = (models::speech_models(&self.cfg), self.language.clone());
         let (gpu, phrase) = (self.cfg.gpu, self.cfg.wake_phrase.clone());
         let work = move || {
+            drop(better.and_then(Later::wait));
             // The models now in use go first, for their memory: once what's
             // still being heard with them is done.
             if let Some(before) = before {
@@ -1439,12 +1450,9 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                 if let Some(stt) = self.stt.clone() {
                     stt.set_language(&whisper);
                     // (The same, with another voice: what's just been
-                    // downloaded for it waits until it's quiet.)
-                    if whisper != self.language {
-                        // What's being loaded is for the one before.
-                        if self.better.take().is_some() {
-                            self.fetched = Some(Instant::now());
-                        }
+                    // downloaded for it waits until it's quiet, unless these
+                    // don't know it, as the right ones didn't load.)
+                    if whisper != self.language || !stt.knows(&whisper) {
                         self.suit(&stt, &whisper);
                         self.fetch_fails = 0;
                     }
