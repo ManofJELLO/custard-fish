@@ -27,6 +27,7 @@ export function summary(reports) {
       processors: [...new Set(all.map((r) => r.processor))],
       // How many times as fast as it's said the voice makes speech, and on what.
       voices: [...new Set(all.filter((r) => r.voice_speed !== undefined).map((r) => `${r.voice_speed}x${r.voice_on ? ` on the ${r.voice_on}` : ""}`))],
+      ais: [...new Set(all.map((r) => r.ai).filter(Boolean))],
       // The middle report's middle time, and its slowest tenth.
       steps: [...steps]
         .map(([what, s]) => ({ what, middle: middle(s.map((x) => x.middle_ms)), slow: middle(s.map((x) => x.slowest_tenth_ms)), reports: s.length }))
@@ -42,6 +43,7 @@ function print(groups) {
   for (const g of groups) {
     console.log(`\n${g.name}: ${g.reports} report${g.reports === 1 ? "" : "s"}\n  ${g.processors.join("; ")}`);
     if (g.voices.length) console.log(`  voice: ${g.voices.join("; ")}`);
+    if (g.ais.length) console.log(`  answers: ${g.ais.join("; ")}`);
     if (g.steps.length) console.log("     middle  slow tenth");
     for (const s of g.steps) console.log(`  ${time(s.middle)}   ${time(s.slow)}  ${s.what}`);
     for (const p of g.problems) console.log(`  ! ${p.what}: ${p.times} times, in ${p.reports} of ${g.reports}`);

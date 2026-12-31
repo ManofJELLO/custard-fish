@@ -93,6 +93,59 @@ fn the_model_goes_with_the_language() {
     assert!(stt.suits("en"));
 }
 
+/// Whisper goes on hearing while the one that was downloaded for the language
+/// loads beside it, and then that one hears.
+#[test]
+#[ignore = "needs the models"]
+#[cfg(unix)]
+fn what_was_downloaded_takes_whispers_place() {
+    let cfg = VoiceConfig { gpu: false, ..Default::default() };
+    let there = models::speech_models(&cfg);
+    let tmp = std::env::temp_dir().join(format!("fsc-better-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let dir = tmp.join("parakeet-ultra");
+    let models = models::SpeechModels { parakeet: Some(dir.clone()), cohere: None, ..there.clone() };
+    let speeds = tmp.join("speeds.json");
+    let stt = Arc::new(Stt::load_knowing(&models, "en", false, &cfg.wake_phrase, Some(&speeds)).unwrap());
+    let wants = stt.wants.clone().unwrap();
+    assert!(stt.model.starts_with("ggml-") && wants.starts_with(&dir) && stt.still_wants("en") == Some(wants.clone()));
+    assert!(!stt.has_better("en"));
+    // It comes.
+    std::os::unix::fs::symlink(there.parakeet.unwrap(), &dir).unwrap();
+    stt.has_come(&wants);
+    assert!(stt.has_better("en") && !stt.has_better("tr") && stt.still_wants("en").is_none());
+    let knew = std::fs::read(&speeds).ok();
+    let (now, m, file) = (stt.clone(), models.clone(), speeds.clone());
+    let better = Later::spawn("fsc-better", move || now.better(&m, "en", false, "custard fish", Some(&file))).unwrap();
+    let mut e = Engine::new(cfg, |_| {});
+    (e.stt, e.language, e.better) = (Some(stt.clone()), "en".into(), Some(better));
+    let mut heard = 0;
+    while e.better.is_some() {
+        assert!(!e.being_analyzed() && e.stt.as_ref().unwrap().model.starts_with("ggml-"));
+        stt.transcribe(&[0.0; 16_000]).unwrap();
+        heard += 1;
+        e.step_fetched();
+    }
+    let new = e.stt.clone().unwrap();
+    assert_eq!((new.model.as_str(), new.has_better("en"), new.wants.is_none()), ("parakeet-ultra", false, true));
+    new.transcribe(&[0.0; 16_000]).unwrap();
+    assert!(heard > 0);
+    // How quick they were beside each other says nothing for later starts.
+    assert_eq!(std::fs::read(&speeds).ok(), knew);
+    // One that won't run changes nothing.
+    std::fs::remove_file(&dir).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in models::Ear::Parakeet.files(&dir, false) {
+        std::fs::write(f.path, "{}").unwrap();
+    }
+    let failed = stt.better(&models, "en", false, "custard fish", Some(&speeds));
+    e.stt = Some(stt.clone());
+    e.better = Some(Later::ready(failed));
+    e.step_fetched();
+    assert!(Arc::ptr_eq(e.stt.as_ref().unwrap(), &stt) && e.better.is_none());
+    std::fs::remove_dir_all(&tmp).unwrap();
+}
+
 /// With a fast GPU too, but for the languages whisper hears better there.
 #[test]
 #[ignore = "needs the models and a fast GPU"]
@@ -1779,6 +1832,56 @@ fn downloaded_models_are_loaded_and_the_ui_told() {
     assert!(e.downloaded.is_none());
 }
 
+/// What this PC turned out to need is loaded without a restart, but not while
+/// anyone's talking or has just been, and it's no reason to stop hearing.
+#[test]
+fn a_model_that_came_in_the_background_waits_for_quiet() {
+    let mut e = Engine::new(VoiceConfig::default(), |_| {});
+    let ago = |d: Duration| Instant::now().checked_sub(d);
+    let path = std::path::Path::new("/nowhere/parakeet-ultra/encoder.onnx");
+    e.fetch_came(path, true, None);
+    e.conversation = true;
+    // It has to be quiet since the talking, not since it came.
+    e.fetched = ago(QUIET);
+    e.step_fetched();
+    e.conversation = false;
+    e.step_fetched();
+    assert!(e.fetched.is_some());
+    // Nor while a phone is heard.
+    let phone = e.phones.clone();
+    e.fetched = ago(QUIET);
+    e.step_fetched();
+    assert!(e.fetched.is_some());
+    drop(phone);
+    e.fetched = ago(QUIET);
+    e.step_fetched();
+    assert!(e.fetched.is_none() && !e.being_analyzed());
+    // It's in, and of no use: once, and nobody was kept waiting.
+    e.better = Some(Later::ready(Err(anyhow::anyhow!("no memory for it"))));
+    e.conversation = true;
+    e.step_fetched();
+    assert!(e.better.is_some(), "not in the middle of a conversation");
+    e.conversation = false;
+    e.step_fetched();
+    assert!(e.better.is_none() && e.fetched.is_none() && e.fetch_at.is_none());
+}
+
+/// With no network yet, say: it's tried again, but not for ever.
+#[test]
+fn a_model_that_didnt_come_is_tried_again() {
+    let mut e = Engine::new(VoiceConfig::default(), |_| {});
+    let path = std::path::Path::new("/nowhere/parakeet-ultra/encoder.onnx");
+    for n in 1..=FETCHES {
+        e.fetch_came(path, false, Some(path.into()));
+        let next = e.fetch_at.map(|at| at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60));
+        assert_eq!((e.fetched, next), (None, (n < FETCHES).then_some(10 << (n - 1))));
+    }
+    // Another language since: that one's is fetched, as if for the first time.
+    // (There's no such place, so nothing really is.)
+    e.fetch_came(path, false, Some("/nowhere/cohere-nano/encoder.onnx".into()));
+    assert_eq!((e.fetch_fails, e.fetched), (0, None));
+}
+
 #[test]
 fn own_voice_covers_every_mention() {
     let mut e = Engine::new(VoiceConfig::default(), |_| {});
@@ -2284,7 +2387,7 @@ fn heard_from_afar() {
         }
         let (sound, from) = mpsc::channel();
         let (tell, told) = mpsc::channel();
-        let ears = afar::Ears { stt: stt.clone(), turn: Some(turn.clone()), env: env.clone(), pause: 24_000, longest: 60 * 16_000, nobody: 8 * 16_000 };
+        let ears = afar::Ears { stt: stt.clone(), turn: Some(turn.clone()), env: env.clone(), pause: 24_000, longest: 60 * 16_000, nobody: 8 * 16_000, phone: Arc::default() };
         ears.start(&models::vad_path(), Afar { language: language.into(), ends, patient: false }, from, Box::new(move |h| drop(tell.send(h))));
         let began = Instant::now();
         // As fast as it's said, a tenth of a second at a time.

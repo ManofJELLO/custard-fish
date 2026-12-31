@@ -456,6 +456,14 @@ const CHECK_AFTER: Duration = Duration::from_secs(60);
 /// It's tried this often, and then left to the next start.
 const CHECKS: u32 = 5;
 
+/// A model that came in the background is loaded once nobody has talked, and
+/// nothing was said, for this long.
+const QUIET: Duration = Duration::from_secs(60);
+/// One that didn't come is tried again after this long, then twice that...
+const FETCH_AGAIN: Duration = Duration::from_secs(600);
+/// ...and after so many tries it's left to the next start.
+const FETCHES: u32 = 5;
+
 /// What's known of this PC's speed (`speeds`).
 fn speeds_file() -> Option<std::path::PathBuf> {
     fsc_core::paths::state_dir().map(|d| d.join("speech-speeds.json"))
@@ -501,6 +509,17 @@ struct Engine<F> {
     downloaded: Option<Box<VoiceConfig>>,
     /// The next to load (`analyze_next`, or `analyzing`) are those.
     taken_up: bool,
+    /// What `Stt::wants` is on its way: where it goes, and whether it came.
+    fetching: Option<(std::path::PathBuf, Later<bool>)>,
+    /// It came, and it's been quiet since then: it's loaded after `QUIET`...
+    fetched: Option<Instant>,
+    /// ...while `stt` goes on hearing, whose place it then takes.
+    better: Option<Later<anyhow::Result<Stt>>>,
+    /// It didn't come: when to try again, and how often it hasn't.
+    fetch_at: Option<Instant>,
+    fetch_fails: u32,
+    /// Each phone that's being heard has one.
+    phones: Arc<()>,
     /// The same, for what waits for it on another thread.
     busy: Arc<std::sync::atomic::AtomicBool>,
     /// When to check how fast this PC is, how often that was put off, and it
@@ -648,6 +667,12 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             analyze_next: None,
             downloaded: None,
             taken_up: false,
+            fetching: None,
+            fetched: None,
+            better: None,
+            fetch_at: None,
+            fetch_fails: 0,
+            phones: Arc::default(),
             busy: Default::default(),
             check_at: None,
             checks: 0,
@@ -758,8 +783,12 @@ impl<F: Fn(AudioEvent)> Engine<F> {
     }
 
     /// This PC turned out to need another model (`Stt::wants`), and it isn't
-    /// there: download it, for the next start.
-    fn fetch_wanted(&self, path: &std::path::Path) {
+    /// there: download it (`step_fetched` goes on from there).
+    fn fetch_wanted(&mut self, path: &std::path::Path) {
+        // One at a time: `fetch_came` looks what's wanted by then.
+        if self.fetching.is_some() {
+            return;
+        }
         let all = models::speech_models(&self.cfg);
         let ear = models::Ear::ALL.into_iter().find_map(|e| Some((e, all.folder(e).filter(|dir| path.starts_with(dir))?)));
         let mut files = match ear {
@@ -770,23 +799,111 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         if files.is_empty() {
             return;
         }
-        // Once at a time: two would write to the same file.
-        static FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if FETCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            return;
-        }
         let name = ear.map_or_else(|| self.cfg.slow_cpu_model.trim().to_string(), |(ear, _)| ear.name().to_string());
         match ear {
             Some((ear, _)) => eprintln!("fsc: downloading {name}, which hears this language quicker ({})", ear.setting()),
             None => eprintln!("fsc: this CPU is slow at hearing speech; downloading the quicker {name} (voice.slow_cpu_model)"),
         }
-        std::thread::spawn(move || {
-            match files.iter().try_for_each(|m| models::download(m, |_, _| {})) {
-                Ok(_) => eprintln!("fsc: {name} downloaded: used from the next start"),
-                Err(e) => eprintln!("fsc: {name} wasn't downloaded ({e:#}); the next start tries again"),
+        self.fetch_at = None;
+        let fetch = move || match files.iter().try_for_each(|m| models::download(m, |_, _| {})) {
+            Ok(()) => {
+                eprintln!("fsc: {name} downloaded: it's loaded once it's quiet");
+                true
             }
-            FETCHING.store(false, std::sync::atomic::Ordering::SeqCst);
-        });
+            Err(e) => {
+                eprintln!("fsc: {name} wasn't downloaded: {e:#}");
+                false
+            }
+        };
+        self.fetching = Some((path.to_path_buf(), Later::spawn("fsc-fetch", fetch).unwrap_or_else(|_| Later::ready(false))));
+    }
+
+    /// Load what `fetch_wanted` got, once nobody has needed the models for a
+    /// while, and put it in `stt`'s place when nobody does. If it didn't come
+    /// (there's often no network yet when fscd starts with the PC), try again.
+    fn step_fetched(&mut self) {
+        if let Some((_, coming)) = self.fetching.as_mut() {
+            let came = match coming.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return,
+                came => came.unwrap_or(false),
+            };
+            if let Some((path, _)) = self.fetching.take() {
+                if let Some(stt) = self.stt.as_ref().filter(|_| came) {
+                    stt.has_come(&path);
+                }
+                let wants = self.stt.as_ref().and_then(|s| s.still_wants(&self.language));
+                self.fetch_came(&path, came, wants);
+            }
+        }
+        if self.better.is_some() {
+            if !self.in_use() {
+                self.take_better();
+            }
+            return;
+        }
+        if let Some(quiet) = self.fetched {
+            // (Its speed is timed, which the check of the others' would spoil.)
+            if self.in_use() || self.checking.is_some() || Arc::strong_count(&self.phones) > 1 {
+                self.fetched = Some(Instant::now());
+            } else if quiet.elapsed() >= QUIET {
+                self.fetched = None;
+                self.load_better();
+            }
+        }
+        if self.fetch_at.take_if(|at| Instant::now() >= *at).is_some()
+            && let Some(path) = self.stt.as_ref().and_then(|s| s.still_wants(&self.language))
+        {
+            self.fetch_wanted(&path);
+        }
+    }
+
+    /// What goes to `path` came, or didn't. `wants`: what's wanted now, which
+    /// is something else if the language was changed meanwhile.
+    fn fetch_came(&mut self, path: &std::path::Path, came: bool, wants: Option<std::path::PathBuf>) {
+        match wants {
+            None => (self.fetched, self.fetch_fails) = (came.then(Instant::now), 0),
+            Some(other) if other != path => {
+                self.fetch_fails = 0;
+                self.fetch_wanted(&other);
+            }
+            Some(_) => {
+                self.fetch_fails += 1;
+                let next = FETCH_AGAIN * 2u32.pow(self.fetch_fails.min(FETCHES) - 1);
+                self.fetch_at = (self.fetch_fails < FETCHES).then(|| Instant::now() + next);
+            }
+        }
+    }
+
+    fn load_better(&mut self) {
+        let Some(stt) = self.stt.clone().filter(|s| s.has_better(&self.language)) else { return };
+        let (models, language) = (models::speech_models(&self.cfg), self.language.clone());
+        let (gpu, phrase) = (self.cfg.gpu, self.cfg.wake_phrase.clone());
+        let load = move || stt.better(&models, &language, gpu, &phrase, speeds_file().as_deref());
+        self.better = Some(Later::spawn("fsc-better", load).unwrap_or_else(|e| Later::ready(Err(e.into()))));
+    }
+
+    fn take_better(&mut self) {
+        let loaded = match self.better.as_mut().map(Later::try_recv) {
+            None | Some(Err(mpsc::TryRecvError::Empty)) => return,
+            Some(Err(mpsc::TryRecvError::Disconnected)) => Err(anyhow::anyhow!("it stopped")),
+            Some(Ok(loaded)) => loaded,
+        };
+        self.better = None;
+        match loaded {
+            Ok(stt) => {
+                // It may have been changed meanwhile. (With another language,
+                // it's loaded afresh: `Cmd::Language`.)
+                stt.set_wake_phrase(&self.cfg.wake_phrase);
+                if let Some(before) = &self.stt {
+                    before.retire();
+                }
+                (self.check_at, self.checking) = (None, None);
+                timings::hearing(stt.about.clone());
+                eprintln!("fsc: loaded what was downloaded: speech is heard with {}, on the {}", stt.model, if stt.on_gpu() { "GPU" } else { "CPU" });
+                self.stt = Some(Arc::new(stt));
+            }
+            Err(e) => eprintln!("fsc: what was downloaded isn't used until the next start: {e:#}"),
+        }
     }
 
     /// This version's first start went by how fast the last one found this PC
@@ -802,7 +919,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             }
             self.checking = None;
         }
-        if self.in_use() || self.check_at.is_none_or(|t| Instant::now() < t) {
+        if self.in_use() || self.better.is_some() || self.check_at.is_none_or(|t| Instant::now() < t) {
             return;
         }
         self.check_at = None;
@@ -863,6 +980,8 @@ impl<F: Fn(AudioEvent)> Engine<F> {
         self.busy.store(true, std::sync::atomic::Ordering::SeqCst);
         self.watching = None;
         (self.check_at, self.checking) = (None, None);
+        // Whatever this is for, it finds what was downloaded.
+        (self.fetched, self.better) = (None, None);
         if let Some(stt) = &self.stt {
             stt.retire();
         }
@@ -1066,6 +1185,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
             }
             self.take_voice();
             self.step_downloaded();
+            self.step_fetched();
             self.step_analyze();
             self.take_analysis();
             self.step_check();
@@ -1091,6 +1211,7 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                         pause: samples(self.cfg.end_silence_ms as usize),
                         longest: samples(self.cfg.max_utterance_secs as usize * 1000),
                         nobody: samples(self.cfg.no_speech_timeout_ms as usize),
+                        phone: self.phones.clone(),
                     };
                     ears.start(&models::vad_path(), how, from, say);
                 }
@@ -1317,7 +1438,16 @@ impl<F: Fn(AudioEvent)> Engine<F> {
                 eprintln!("fsc: language {whisper}, voice {voice}");
                 if let Some(stt) = self.stt.clone() {
                     stt.set_language(&whisper);
-                    self.suit(&stt, &whisper);
+                    // (The same, with another voice: what's just been
+                    // downloaded for it waits until it's quiet.)
+                    if whisper != self.language {
+                        // What's being loaded is for the one before.
+                        if self.better.take().is_some() {
+                            self.fetched = Some(Instant::now());
+                        }
+                        self.suit(&stt, &whisper);
+                        self.fetch_fails = 0;
+                    }
                     if let Some(path) = stt.lacks(&whisper) {
                         self.fetch_wanted(&path);
                     }

@@ -18,6 +18,7 @@
   "voice_on": "CPU",
   "microphone": "USB",
   "speaker": "built-in",
+  "ai": "Claude",
   "steps": [
     {"what": "start: the app itself", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
     {"what": "start: checking the models' files", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
@@ -52,6 +53,13 @@
     {"what": "answer: its tools", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
     {"what": "answer: your permission", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
     {"what": "answer: FSC", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
+    {"what": "tool: a command", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
+    {"what": "tool: a search", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
+    {"what": "tool: a web page", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
+    {"what": "tool: files", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
+    {"what": "tool: another AI", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
+    {"what": "tool: a connected service", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
+    {"what": "tool: something else", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
     {"what": "speaking: first sound", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
     {"what": "speaking: speaker's own delay", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200},
     {"what": "speaking: gap, the voice not being ready", "times": 3, "middle_ms": 520, "slowest_tenth_ms": 890, "longest_ms": 1200}
@@ -71,6 +79,7 @@
     {"what": "reply voice didn't load", "times": 2},
     {"what": "speaking failed", "times": 2},
     {"what": "wake phrase: false alarm", "times": 2},
+    {"what": "wake phrase: someone else's voice", "times": 2},
     {"what": "AI didn't start", "times": 2}
   ]
 }

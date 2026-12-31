@@ -2,7 +2,7 @@
 //! NVIDIA alike), else on the CPU; and with Parakeet or Cohere, on either, for
 //! the languages they know (`parakeet`, `cohere`; which: `models::Ear`).
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -57,13 +57,15 @@ pub struct Stt {
     gpu_try: Option<(Option<PathBuf>, PathBuf)>,
     /// Those that are there for the languages they know, and that this PC can
     /// run as far as is known.
-    ears: Vec<Ear>,
+    ears: Mutex<Vec<Ear>>,
     /// Where those this PC may use go, and whether they're to use the graphics.
     folders: Vec<(Ear, PathBuf)>,
     graphics: bool,
     /// This PC has no GPU that's fast enough for whisper. (`false`: it has, or
     /// that's not known, as whisper wasn't needed.)
     no_fast_gpu: bool,
+    /// What the performance report says of these.
+    pub(crate) about: timings::Hearing,
 }
 
 /// What does the hearing.
@@ -368,8 +370,10 @@ fn load_on_gpu(m: &SpeechModels, known: bool) -> Result<std::result::Result<(Mod
 
 /// `ear` from `dir`, where it runs best. `None`: its files aren't there, or
 /// this PC can't run it or is too slow for it. `graphics`: it may use them,
-/// going by what `file` says of this PC and keeping there what's found out.
-fn load_ear(ear: Ear, dir: &Path, graphics: bool, file: Option<&Path>) -> Option<Model> {
+/// going by what `file` says of this PC and keeping there what's found out:
+/// not with `beside`, as another model is at work meanwhile, so its speed may
+/// be better than it seems.
+fn load_ear(ear: Ear, dir: &Path, graphics: bool, file: Option<&Path>, beside: bool) -> Option<Model> {
     let load = |on, limit| {
         let engine = timed(Step::StartMainModel, || match ear {
             Ear::Parakeet => Parakeet::load(dir, on).map(|p| Engine::Parakeet(Box::new(Mutex::new(p)))),
@@ -423,12 +427,12 @@ fn load_ear(ear: Ear, dir: &Path, graphics: bool, file: Option<&Path>) -> Option
         (Some(g), Some(c)) => Some(if g.1 <= c.1 { g } else { c }),
         (g, c) => g.or(c),
     };
-    if best.is_some() || slow {
+    if !beside && (best.is_some() || slow) {
         place.was_slow(graphics, best.is_none());
     }
     let (model, t) = best?;
     // Graphics that only failed may do the next time.
-    if graphics && (compared && (!model.on_cpu() || place.best().is_none()) || !model.on_cpu() && t <= EAR_QUICK) {
+    if !beside && graphics && (compared && (!model.on_cpu() || place.best().is_none()) || !model.on_cpu() && t <= EAR_QUICK) {
         place.found(if model.on_cpu() { On::Cpu } else { On::Graphics });
     }
     Some(model)
@@ -571,6 +575,18 @@ fn load_on_cpu(m: &SpeechModels, speeds: &mut Speeds) -> Result<(Model, Option<M
     Ok((main, wake, path, wants))
 }
 
+/// The slow PC's model, which its CPU was found to need and has now.
+fn load_slow(m: &SpeechModels) -> Result<(Model, Option<Model>, PathBuf, Option<PathBuf>)> {
+    let path = m.slow.as_ref().filter(|p| p.exists()).context("there's nothing better")?;
+    let mut model = Model::load(path, false)?;
+    let t = model.time(Duration::MAX / 4, false, &AtomicBool::new(false));
+    if t >= FAILED {
+        bail!("{} doesn't run", file_name(path));
+    }
+    model.fit(t);
+    Ok((model, None, path.clone(), None))
+}
+
 fn say_ear(ear: Ear, model: &Model) {
     eprintln!("fsc: speech is heard by {} ({}), on the {}", ear.name(), ear.setting(), if model.on_cpu() { "CPU" } else { "graphics" });
 }
@@ -588,6 +604,24 @@ impl Stt {
     /// `load`, with what was too slow for this PC kept in `file`, so finding
     /// that out again doesn't hold up every start.
     pub fn load_knowing(m: &SpeechModels, language: &str, gpu: bool, wake_phrase: &str, file: Option<&Path>) -> Result<Self> {
+        let stt = Self::load_beside(m, language, gpu, wake_phrase, file, None)?;
+        timings::hearing(stt.about.clone());
+        Ok(stt)
+    }
+
+    /// The better one for `language` that these lacked, now that it's
+    /// downloaded, while these go on hearing. `Err`: it's of no use here.
+    /// (Its `about` isn't in use before it is.)
+    pub fn better(&self, m: &SpeechModels, language: &str, gpu: bool, wake_phrase: &str, file: Option<&Path>) -> Result<Self> {
+        ANALYZING.set(true);
+        let better = Self::load_beside(m, language, gpu, wake_phrase, file, Some(self));
+        ANALYZING.set(false);
+        better
+    }
+
+    /// `load_knowing`, or with `beside` only what's better than that one,
+    /// which is in use and stays so if there's nothing better.
+    fn load_beside(m: &SpeechModels, language: &str, gpu: bool, wake_phrase: &str, file: Option<&Path>, beside: Option<&Self>) -> Result<Self> {
         // SAFETY: `whisper_log` is a plain function that never unwinds.
         unsafe { whisper_rs::whisper_rs_sys::whisper_log_set(Some(whisper_log), std::ptr::null_mut()) };
         GPU_FAILED.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -603,8 +637,9 @@ impl Stt {
         // whatever this PC has. The rest it knows, only without one.
         let wanted = Ear::of(language).and_then(|ear| Some((ear, m.folder(ear)?)));
         let graphics = gpu && !gpus.is_empty() && cfg!(feature = "voice-gpu");
-        let try_ear = |(ear, dir): (Ear, &PathBuf)| load_ear(ear, dir, graphics, file.map(|f| ear_place(ear, f)).as_deref());
-        let first = wanted.filter(|_| !models::whisper_hears_better(language));
+        let try_ear = |(ear, dir): (Ear, &PathBuf)| load_ear(ear, dir, graphics, file.map(|f| ear_place(ear, f)).as_deref(), beside.is_some());
+        // (Beside another, whether it has one is known.)
+        let first = wanted.filter(|_| beside.is_some_and(|b| b.no_fast_gpu) || !models::whisper_hears_better(language));
         let mut heard_by = first.and_then(try_ear);
         let no_gpu = !gpu || gpus.is_empty() || known.gpu.as_ref().is_some_and(|g| g.sure);
         let on_gpu = if heard_by.is_some() {
@@ -613,8 +648,12 @@ impl Stt {
             Err(("voice.gpu is off".to_string(), "turned off"))
         } else if gpus.is_empty() {
             Err(("no Vulkan GPU found (is your graphics driver's Vulkan package installed?)".into(), "none found"))
+        } else if beside.is_some_and(Self::on_gpu) {
+            bail!("nothing better than {} for this language", beside.map_or("", |b| &b.model));
         } else if let Some(g) = known.gpu.filter(|g| g.sure) {
             Err((format!("{} was too slow for it ({:.1}s) when last tried", gpu_name(), g.took.as_secs_f32()), "too slow"))
+        } else if beside.is_some() {
+            Err((format!("{} isn't used", gpu_name()), "slower than the CPU, or not usable"))
         } else {
             load_on_gpu(m, known.gpu_fine)?.map_err(|why| match why {
                 NoGpu::Other(why) => (why, "didn't start"),
@@ -625,7 +664,7 @@ impl Stt {
             })
         };
         let gpu_problem = on_gpu.as_ref().err().map(|(_, short)| *short).filter(|_| heard_by.as_ref().is_none_or(Model::on_cpu));
-        let no_fast_gpu = no_gpu || heard_by.is_none() && on_gpu.is_err();
+        let no_fast_gpu = beside.map_or(no_gpu || heard_by.is_none() && on_gpu.is_err(), |b| b.no_fast_gpu);
         let tried = first.is_some() || wanted.is_some() && on_gpu.is_err();
         // It isn't there: which of its files this PC needs.
         let missing = |fast_gpu: bool| {
@@ -652,7 +691,11 @@ impl Stt {
                 let (main, wake, path, wants) = match heard_by {
                     Some((model, dir)) => (model, None, dir.clone(), None),
                     None => {
-                        let (main, wake, path, wants) = load_on_cpu(m, &mut speeds)?;
+                        let (main, wake, path, wants) = match beside {
+                            Some(b) if b.slow_came() => load_slow(m)?,
+                            Some(b) => bail!("nothing better than {} runs here", b.model),
+                            None => load_on_cpu(m, &mut speeds)?,
+                        };
                         (main, wake, path, missing(false).or(wants))
                     }
                 };
@@ -666,7 +709,8 @@ impl Stt {
                 (main, wake, path, wants)
             }
         };
-        let unchecked = file.is_some() && !speeds.is_checked();
+        // (Beside another, nothing was found out: the next start does that.)
+        let unchecked = beside.is_none() && file.is_some() && !speeds.is_checked();
         if let Some(f) = file
             && speeds != known
         {
@@ -686,13 +730,13 @@ impl Stt {
         // (Tried, it would be in use if it could.)
         let untried = |e: &Ear| !(tried && wanted.is_some_and(|(w, _)| w == *e));
         let ears = Ear::ALL.into_iter().filter(|e| ear == Some(*e) || untried(e) && there(*e)).collect();
-        timings::hearing(timings::Hearing {
+        let about = timings::Hearing {
             gpu: (!gpus.is_empty()).then(gpu_name),
             gpu_problem,
             cpu_code: gpu_problem.map(|_| crate::cpu::features()),
             model: file_name(&path),
             wake_model: wake.as_ref().map(|w| w.name.clone()),
-        });
+        };
         Ok(Self {
             main,
             wake,
@@ -710,10 +754,11 @@ impl Stt {
             retired: AtomicBool::new(false),
             has_smaller,
             gpu_try: gpu.then(|| (m.wake.clone(), m.main.clone())),
-            ears,
+            ears: Mutex::new(ears),
             folders: Ear::ALL.into_iter().filter_map(|e| Some((e, m.folder(e)?.clone()))).collect(),
             graphics: graphics && !no_fast_gpu,
             no_fast_gpu,
+            about,
         })
     }
 
@@ -916,8 +961,39 @@ impl Stt {
     /// These are the models for `language`: an `Ear` for one it knows, unless
     /// there's a fast GPU and whisper hears it better there; whisper for another.
     pub fn suits(&self, language: &str) -> bool {
-        let ear = Ear::of(language).filter(|e| self.ears.contains(e) && (self.no_fast_gpu || !models::whisper_hears_better(language)));
+        let ear = Ear::of(language).filter(|e| self.ears().contains(e) && (self.no_fast_gpu || !models::whisper_hears_better(language)));
         self.main.ear() == ear
+    }
+
+    fn ears(&self) -> std::sync::MutexGuard<'_, Vec<Ear>> {
+        self.ears.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What goes to `path` (see `still_wants`) is downloaded, so `suits` counts
+    /// on it from now on.
+    pub fn has_come(&self, path: &Path) {
+        let Some((ear, _)) = self.folders.iter().find(|(_, dir)| path.starts_with(dir)) else { return };
+        let mut ears = self.ears();
+        if !ears.contains(ear) {
+            ears.push(*ear);
+        }
+    }
+
+    /// What would do better for `language` than these is there by now: `better`
+    /// loads it.
+    pub fn has_better(&self, language: &str) -> bool {
+        !self.suits(language) || self.slow_came()
+    }
+
+    /// The slow PC's model was wanted, and is there by now.
+    fn slow_came(&self) -> bool {
+        self.wants.as_ref().is_some_and(|p| p.is_file() && !self.folders.iter().any(|(_, dir)| p.starts_with(dir)))
+    }
+
+    /// What isn't there and would do better for `language`.
+    pub fn still_wants(&self, language: &str) -> Option<PathBuf> {
+        let slow = || self.wants.clone().filter(|p| !p.exists() && !self.folders.iter().any(|(_, dir)| p.starts_with(dir)));
+        self.lacks(language).or_else(slow)
     }
 
     /// What's said in `language` ("auto": who knows which) can be heard with

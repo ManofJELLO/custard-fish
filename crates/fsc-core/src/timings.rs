@@ -85,6 +85,15 @@ named! {
         AnswerTools = "answer: its tools",
         AnswerPermission = "answer: your permission",
         AnswerFsc = "answer: FSC",
+        /// Each time the AI used one, without what it waited for permission.
+        /// By kind: a tool's own name could say what somebody has connected.
+        ToolCommand = "tool: a command",
+        ToolSearch = "tool: a search",
+        ToolPage = "tool: a web page",
+        ToolFiles = "tool: files",
+        ToolHelper = "tool: another AI",
+        ToolService = "tool: a connected service",
+        ToolOther = "tool: something else",
         FirstSound = "speaking: first sound",
         SoundDelay = "speaking: speaker's own delay",
         SpeechGap = "speaking: gap, the voice not being ready",
@@ -109,7 +118,27 @@ named! {
         Speaking = "speaking failed",
         /// Taken for the wake phrase at first, and wasn't.
         FalseWake = "wake phrase: false alarm",
+        /// Said by someone else, when only the user's voice may wake it.
+        OtherVoice = "wake phrase: someone else's voice",
         AiStart = "AI didn't start",
+    }
+}
+
+impl Step {
+    /// The step a tool counts as: Claude Code's by its name (as `pretty_tool`
+    /// has it), another agent's by its kind in the Agent Client Protocol.
+    pub fn of_tool(kind: &str) -> Self {
+        match kind {
+            "Bash" | "PowerShell" | "execute" => Self::ToolCommand,
+            "WebSearch" | "search" => Self::ToolSearch,
+            "WebFetch" | "fetch" => Self::ToolPage,
+            "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "Glob" | "Grep" => Self::ToolFiles,
+            "read" | "edit" | "delete" | "move" => Self::ToolFiles,
+            "Agent" | "Task" => Self::ToolHelper,
+            // "fsc · look at screen" is ours.
+            k if k.contains(" · ") && !k.starts_with("fsc · ") => Self::ToolService,
+            _ => Self::ToolOther,
+        }
     }
 }
 
@@ -220,6 +249,8 @@ struct File {
     version: String,
     /// The voice last used.
     voice: String,
+    /// The AI that answered last.
+    ai: String,
     days: Vec<Day>,
 }
 
@@ -231,6 +262,7 @@ struct Keeper {
     version: String,
     hearing: Option<Hearing>,
     voice: Option<Voice>,
+    ai: Option<&'static str>,
     /// Not in `file` yet.
     fresh: Tallies,
     /// Something in it that shouldn't be lost if fscd crashes or is killed.
@@ -242,6 +274,8 @@ struct Keeper {
 pub struct Seen {
     pub hearing: Option<Hearing>,
     pub voice: Option<Voice>,
+    /// Which AI answers.
+    pub ai: Option<&'static str>,
     pub all: Tallies,
 }
 
@@ -250,7 +284,7 @@ impl Keeper {
         let file: File = path.as_deref().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let first = file.version != version;
         let now = Instant::now();
-        Self { began: now, path, file, first, version: version.into(), hearing: None, voice: None, fresh: Tallies::default(), soon: false, written: now }
+        Self { began: now, path, file, first, version: version.into(), hearing: None, voice: None, ai: None, fresh: Tallies::default(), soon: false, written: now }
     }
 
     /// The version, and what hears: what the times go with.
@@ -281,12 +315,25 @@ impl Keeper {
         let another = self.file.voice != voice.name;
         if another {
             self.file.voice = voice.name.clone();
-            for all in self.file.days.iter_mut().map(|d| &mut d.all).chain([&mut self.fresh]) {
-                all.steps.retain(|step, _| ![Step::StartVoice, Step::FirstSound, Step::SpeechGap].iter().any(|s| s.name() == step));
-            }
+            self.forget(|s| matches!(s, Step::StartVoice | Step::FirstSound | Step::SpeechGap));
         }
         self.voice = Some(voice);
         another
+    }
+
+    /// Nor another AI's.
+    fn answers_with(&mut self, ai: &'static str) {
+        if self.file.ai != ai {
+            self.file.ai = ai.into();
+            self.forget(|s| s.name().starts_with("answer: ") || s.name().starts_with("tool: "));
+        }
+        self.ai = Some(ai);
+    }
+
+    fn forget(&mut self, which: impl Fn(Step) -> bool) {
+        for all in self.file.days.iter_mut().map(|d| &mut d.all).chain([&mut self.fresh]) {
+            all.steps.retain(|step, _| !Step::ALL.iter().any(|s| s.name() == step && which(*s)));
+        }
     }
 
     /// All loaded: this version has been started.
@@ -309,7 +356,7 @@ impl Keeper {
             all.merge(&d.all);
         }
         all.merge(&self.fresh);
-        Seen { hearing: self.hearing.clone(), voice: self.voice.clone(), all }
+        Seen { hearing: self.hearing.clone(), voice: self.voice.clone(), ai: self.ai, all }
     }
 
     fn write(&mut self, today: u64) {
@@ -387,6 +434,13 @@ pub fn voice(voice: Voice) -> bool {
     keeper().as_mut().is_some_and(|k| k.speaks_with(voice))
 }
 
+/// The AI that answers, from now on.
+pub fn ai(name: &'static str) {
+    if let Some(k) = keeper().as_mut() {
+        k.answers_with(name);
+    }
+}
+
 /// The voice had to leave the graphics.
 pub fn voice_on_cpu() {
     if let Some(v) = keeper().as_mut().and_then(|k| k.voice.as_mut()) {
@@ -441,6 +495,34 @@ mod tests {
         assert_eq!(Tally::default().at(0.5), 0);
         none.add(u32::MAX);
         assert_eq!(none.at(1.0), u32::MAX);
+    }
+
+    #[test]
+    fn tools_go_by_kind() {
+        for (kind, step) in [
+            ("Bash", Step::ToolCommand),
+            ("execute", Step::ToolCommand),
+            ("WebSearch", Step::ToolSearch),
+            ("Grep", Step::ToolFiles),
+            ("Gmail · search threads", Step::ToolService),
+            ("fsc · look at screen", Step::ToolOther),
+            ("ToolSearch", Step::ToolOther),
+        ] {
+            assert_eq!(Step::of_tool(kind), step, "{kind}");
+        }
+    }
+
+    #[test]
+    fn another_ais_times_arent_mixed_in() {
+        let mut k = Keeper::new(None, "1.0.0");
+        k.answers_with("Claude");
+        for step in [Step::AnswerAi, Step::ToolCommand, Step::HearShort] {
+            add(&mut k, step, 100);
+        }
+        k.answers_with("Claude");
+        assert_eq!((k.seen(1).all.steps.len(), k.seen(1).ai), (3, Some("Claude")));
+        k.answers_with("Codex");
+        assert_eq!(k.seen(1).all.steps.keys().collect::<Vec<_>>(), [Step::HearShort.name()]);
     }
 
     #[test]

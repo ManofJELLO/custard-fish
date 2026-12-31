@@ -413,6 +413,7 @@ impl WakeDetector {
                 let would = hit.is_some() || (job.heard && (confirmed || (differs && main.is_some())));
                 if let Some(v) = other.filter(|_| would) {
                     eprintln!("fsc: heard the wake phrase in a voice that isn't the user's ({v:.2} like theirs): ignored");
+                    went_wrong(Problem::OtherVoice);
                     self.dropped = job.heard;
                     self.other_voice = true;
                     continue;

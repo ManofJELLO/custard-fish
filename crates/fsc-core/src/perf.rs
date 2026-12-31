@@ -68,6 +68,10 @@ pub struct Report {
     /// What kind: "USB", "Bluetooth", "built-in"...
     pub microphone: String,
     pub speaker: String,
+    /// Which AI answers: one of the menu's names, "Custom agent" for one of
+    /// the user's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai: Option<String>,
     /// Over the last week (`timings::DAYS`), with this version and models.
     pub steps: Vec<Timed>,
     pub problems: Vec<Went>,
@@ -155,6 +159,7 @@ impl Report {
             voice_on: voice.and_then(|v| v.on).map(Into::into),
             microphone: short(here.microphone),
             speaker: short(here.speaker),
+            ai: seen.and_then(|s| s.ai).map(Into::into),
             steps: steps.collect(),
             problems: problems.collect(),
         }
@@ -438,7 +443,7 @@ mod tests {
             wake_model: Some("anns-own.bin".into()),
         };
         let voice = Voice { name: "en-M5-supertonic".into(), speed: 2.14, on: Some("CPU") };
-        Seen { hearing: Some(hearing), voice: Some(voice), all: Tallies::default() }
+        Seen { hearing: Some(hearing), voice: Some(voice), ai: Some("Claude"), all: Tallies::default() }
     }
 
     #[test]

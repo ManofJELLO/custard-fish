@@ -73,8 +73,8 @@ you spoke, reads the reply aloud.
 - **English and most other European languages** are heard by
   [Parakeet](https://huggingface.co/moondream/parakeet-ultra), which is as accurate as the big
   whisper model and quick with or without a graphics card (`parakeet`). It's downloaded in the
-  background after the first start (670 to 760 MB), if your PC has 8 GB of memory; until the
-  start after that, whisper listens. Swedish and Danish stay with whisper on a fast graphics
+  background after the first start (670 to 760 MB), if your PC has 8 GB of memory, and used
+  once it's there and nobody has talked for a minute; until then, whisper listens. Swedish and Danish stay with whisper on a fast graphics
   card, as it hears them better.
 - **Chinese, Japanese, Korean, Arabic, Vietnamese and Greek** are heard in the same way by
   [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
@@ -895,10 +895,11 @@ mic) for listening: choose it in the tray's **Microphone** menu.
   tray menu and click **SEND**. The popup first shows all of what goes: FSC's version,
   your system, processor, memory and graphics card, the speech models in use, what the
   voice runs on and how fast, what kind of microphone and speaker you have (such as USB,
-  never their names), how long each step took over the last week (starting, hearing the
-  wake phrase and you, answering, speaking), and how often something went wrong. Those are
-  only numbers beside a fixed list of names, kept in `timings.json` on your computer until
-  you send them. Nothing you said is in it, nor anything that says who you are or ties two
+  never their names), which AI answers, how long each step took over the last week
+  (starting, hearing the wake phrase and you, answering, speaking, and each kind of tool the
+  AI used, such as a web search), and how often something went wrong. Those are only numbers
+  beside a fixed list of names, kept in `timings.json` on your computer until you send them.
+  Nothing you said is in it, nor anything that says who you are or ties two
   reports together, so one can't be picked out and deleted later; all are deleted after 12
   months.
   They go to a small service of ours at Cloudflare

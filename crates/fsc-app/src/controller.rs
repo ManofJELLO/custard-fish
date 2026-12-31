@@ -620,6 +620,7 @@ impl Controller {
         let model = pretty_model(&cfg.model_hint());
         let file = settings::File::new(&cfg);
         let (agent, agents) = (cfg.agent.backend, AgentKind::ALL.map(|k| cfg.available(k)));
+        timings::ai(agent.name());
         let memory_on = cfg.memory();
         let palette_source = if cfg!(target_os = "linux") { cfg.ui.palette } else { PaletteSource::Qt };
         let wake_phrase = cfg.voice.wake_phrase.clone();
@@ -3192,6 +3193,7 @@ impl Controller {
             }
             st.last_activity = None;
             st.agent = kind;
+            timings::ai(kind.name());
             st.model = pretty_model(&cfg.model_hint());
             // The new agent says what it offers once it's up.
             st.choices = Choices::default();

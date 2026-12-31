@@ -275,7 +275,10 @@ language says `models::Ear::of`, and what decides between that and whisper is
 3. The rest (Turkish, Hindi, Indonesian, and "auto"): whisper.
 
 The files aren't there at first. Whisper hears then, and how that does says which of
-Parakeet's encoders to fetch: the graphics' where whisper is quick on them. A change of
+Parakeet's encoders to fetch: the graphics' where whisper is quick on them. Once it's there
+and nobody has talked for a minute, it's loaded beside whisper, whose place it then takes if
+it's of use here (`Engine::step_fetched`); if it didn't come,
+it's tried again after 10 minutes, then 20, up to five times in all. A change of
 language that calls for another model loads it (`Engine::suit`).
 
 Words wrong in 50 FLEURS recordings each of 24 languages (2026-12-28): 11.0% with whisper's

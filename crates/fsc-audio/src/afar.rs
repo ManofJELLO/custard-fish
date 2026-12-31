@@ -83,6 +83,9 @@ pub(crate) struct Ears {
     pub(crate) pause: usize,
     pub(crate) longest: usize,
     pub(crate) nobody: usize,
+    /// Held while it's heard: models aren't loaded meanwhile.
+    #[allow(dead_code)]
+    pub(crate) phone: Arc<()>,
 }
 
 impl Ears {

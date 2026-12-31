@@ -26,6 +26,18 @@ struct Running {
     id: String,
     kind: String,
     since: Instant,
+    /// How long the user was asked for permission meanwhile.
+    asked: Duration,
+    /// Other tools ran just then, so there's no telling which it was for.
+    unsure: bool,
+}
+
+/// A tool that ended.
+struct Ran {
+    kind: String,
+    took: Duration,
+    /// Less what it waited for permission, if that's known.
+    worked: Option<Duration>,
 }
 
 pub struct Wait {
@@ -33,8 +45,7 @@ pub struct Wait {
     mark: Instant,
     spent: Spent,
     running: Vec<Running>,
-    /// The tools that ended, and how long each took.
-    ran: Vec<(String, Duration)>,
+    ran: Vec<Ran>,
     asking: bool,
     /// The wait up to the answer's first words. Words before a tool ("Let me
     /// look that up") aren't the answer: the next tool takes this back.
@@ -65,13 +76,21 @@ impl Wait {
         } else {
             On::Tools
         };
-        self.spent[on as usize] += now.saturating_duration_since(self.mark);
+        let since = now.saturating_duration_since(self.mark);
+        self.spent[on as usize] += since;
         self.mark = now;
+        if self.asking && !since.is_zero() {
+            let several = self.running.len() > 1;
+            for r in &mut self.running {
+                r.asked += since;
+                r.unsure |= several;
+            }
+        }
     }
 
     pub fn tool_runs(&mut self, id: String, kind: String, now: Instant) {
         self.lap(now);
-        self.running.push(Running { id, kind, since: now });
+        self.running.push(Running { id, kind, since: now, asked: Duration::ZERO, unsure: false });
         self.began = None;
         self.saying = None;
     }
@@ -80,7 +99,8 @@ impl Wait {
         let Some(i) = self.running.iter().position(|r| r.id == id) else { return };
         self.lap(now);
         let r = self.running.remove(i);
-        self.ran.push((r.kind, now.saturating_duration_since(r.since)));
+        let took = now.saturating_duration_since(r.since);
+        self.ran.push(Ran { kind: r.kind, took, worked: (!r.unsure).then(|| took.saturating_sub(r.asked)) });
     }
 
     /// A permission question is open, or none is any more.
@@ -122,14 +142,16 @@ impl Wait {
 
     /// Keep the times of an answer, for the performance report.
     pub fn time(&self) {
-        let Some(spent) = self.began else { return };
-        took(Step::AnswerAll, spent.iter().sum());
-        for (on, step) in [(On::Agent, Step::AnswerAi), (On::Tools, Step::AnswerTools), (On::User, Step::AnswerPermission), (On::Fsc, Step::AnswerFsc)] {
-            // Only where there were tools, or permission was asked.
-            if !spent[on as usize].is_zero() {
-                took(step, spent[on as usize]);
-            }
-        }
+        self.times().into_iter().for_each(|(step, d)| took(step, d));
+    }
+
+    fn times(&self) -> Vec<(Step, Duration)> {
+        let Some(spent) = self.began else { return Vec::new() };
+        let parts = [(On::Agent, Step::AnswerAi), (On::Tools, Step::AnswerTools), (On::User, Step::AnswerPermission), (On::Fsc, Step::AnswerFsc)];
+        // Only where there were tools, or permission was asked.
+        let parts = parts.into_iter().map(|(on, step)| (step, spent[on as usize])).filter(|(_, d)| !d.is_zero());
+        let tools = self.ran.iter().filter_map(|r| Some((Step::of_tool(&r.kind), r.worked?)));
+        [(Step::AnswerAll, spent.iter().sum())].into_iter().chain(parts).chain(tools).collect()
     }
 
     /// For the log. Anything that isn't a number comes after a semicolon:
@@ -149,7 +171,7 @@ impl Wait {
             }
         }
         if !self.ran.is_empty() {
-            let named: Vec<_> = self.ran.iter().take(NAMED).map(|(kind, took)| format!("{kind} {}", s(*took))).collect();
+            let named: Vec<_> = self.ran.iter().take(NAMED).map(|r| format!("{} {}", r.kind, s(r.took))).collect();
             line.push_str(&format!("; {}", named.join(", ")));
             if self.ran.len() > NAMED {
                 line.push_str(&format!(" and {} more", self.ran.len() - NAMED));
@@ -202,6 +224,26 @@ mod tests {
         w.ends(t(9000));
         assert!(w.known());
         assert_eq!(w.line("Codex"), "answered after 8.0s: Codex 2.0s, its tools 1.0s, your permission 5.0s; Bash 6.0s");
+        assert_eq!(w.times().last(), Some(&(Step::ToolCommand, Duration::from_secs(1))), "how long the user took isn't the tool's");
+    }
+
+    /// It isn't known which of them it was for.
+    #[test]
+    fn tools_that_ran_beside_a_question_arent_timed() {
+        let t = clock();
+        let mut w = Wait::new(t(0), t(0));
+        w.tool_runs("a".into(), "WebFetch".into(), t(1000));
+        w.tool_runs("b".into(), "Bash".into(), t(1000));
+        w.asks(true, t(1000));
+        w.asks(false, t(6000));
+        w.tool_ends("a", t(7000));
+        w.tool_ends("b", t(7000));
+        w.tool_runs("c".into(), "Read".into(), t(7000));
+        w.tool_ends("c", t(7500));
+        w.answers(false, t(8000));
+        w.ends(t(9000));
+        let tools: Vec<_> = w.times().into_iter().filter(|(s, _)| s.name().starts_with("tool: ")).collect();
+        assert_eq!(tools, [(Step::ToolFiles, Duration::from_millis(500))]);
     }
 
     #[test]
@@ -211,5 +253,6 @@ mod tests {
         w.ends(t(2000));
         assert!(w.known());
         assert_eq!(w.line("Claude"), "no answer in 2.0s: Claude 2.0s");
+        assert!(w.times().is_empty());
     }
 }
