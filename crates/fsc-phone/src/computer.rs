@@ -50,6 +50,9 @@ const LONGEST_ANSWER: usize = 30_000;
 const LONGEST_SPOKEN: usize = 30_000;
 /// About a second of sound: no line gets too long.
 const PACKETS: usize = 50;
+/// Nor with so many letters of an answer, if each took 6 bytes. (The phone hangs
+/// up at `MAX_LINE`, and would ask for the same again without end.)
+const LETTERS: usize = 30_000;
 
 /// How a phone is known: by its public key.
 pub type PhoneId = EndpointId;
@@ -694,8 +697,12 @@ impl Telling {
     fn news(&mut self, g: &Given) -> (Vec<FromComputer>, bool) {
         let number = self.id.number;
         let mut news = Vec::new();
-        let text: String = g.text.chars().skip(self.have).collect();
-        if !text.is_empty() {
+        let mut rest = g.text.chars().skip(self.have);
+        loop {
+            let text: String = rest.by_ref().take(LETTERS).collect();
+            if text.is_empty() {
+                break;
+            }
             self.have += text.chars().count();
             news.push(FromComputer::Text { id: number, text });
         }
@@ -1097,6 +1104,13 @@ mod tests {
         ];
         assert_eq!(all, rest);
         assert_eq!(r.fscd.took(), [Heard::Stands(id)], "it isn't asked twice");
+        // A very long one, of which nothing was heard yet: in lines that can be read.
+        line.say(ask(8, false)).await;
+        line.all().await;
+        let long = "\u{1}é".repeat(LETTERS);
+        r.computer.text(Id { phone, number: 8 }, &long);
+        let parts: Vec<String> = line.all().await.into_iter().map(|m| if let FromComputer::Text { text, .. } = m { text } else { panic!("{m:?}") }).collect();
+        assert_eq!((parts.len(), parts.concat() == long), (2, true));
     }
 
     #[tokio::test]

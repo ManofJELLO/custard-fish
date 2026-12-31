@@ -249,8 +249,8 @@ struct Dial {
     dir: PathBuf,
     name: String,
     language: Arc<Mutex<String>>,
-    /// Kept between connections, as starting it takes a while; and the relay
-    /// it was made for.
+    /// Kept from one connection to the next, as a new one takes 0.2 s longer,
+    /// until `rest`; and the relay it was made for.
     endpoint: Mutex<Option<(Option<RelayUrl>, Endpoint)>>,
     listener: Arc<dyn Listener>,
 }
@@ -295,6 +295,15 @@ impl link::Dial for Dial {
         let endpoint = self.endpoint.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some((_, endpoint)) = endpoint {
             endpoint.network_change().await;
+        }
+    }
+
+    /// An endpoint tests the network every 20 to 26 s, used or not: some 5 MB
+    /// an hour each way, and the phone woken for it.
+    fn rest(&self) {
+        let had = self.endpoint.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((_, endpoint)) = had {
+            tokio::spawn(async move { endpoint.close().await });
         }
     }
 }

@@ -52,6 +52,8 @@ pub enum What {
 pub trait Dial: Send + Sync + 'static {
     fn dial(&self, code: &str) -> impl Future<Output = Result<Wire>> + Send;
     fn network_changed(&self) -> impl Future<Output = ()> + Send;
+    /// No connection is needed for now, perhaps for days.
+    fn rest(&self);
 }
 
 /// An open connection. `_close` closes it when it's dropped.
@@ -198,7 +200,15 @@ pub async fn run<D: Dial>(mut todo: UnboundedReceiver<Do>, dial: Arc<D>, listene
     let mut wanted = false;
     loop {
         if !wanted {
-            match todo.recv().await {
+            // (Not for one that's to be made anew at once.)
+            let next = match todo.try_recv() {
+                Ok(d) => Some(d),
+                Err(_) => {
+                    link.dial.rest();
+                    todo.recv().await
+                }
+            };
+            match next {
                 None => return,
                 Some(d) => wanted = link.idle(d).await,
             }
@@ -608,6 +618,8 @@ mod tests {
         asked: Arc<Mutex<Vec<(String, usize)>>>,
         /// Everything but questions and pings.
         told: Arc<Mutex<Vec<FromPhone>>>,
+        /// How often it could rest.
+        rested: Arc<Mutex<usize>>,
     }
 
     /// Packets of sound in the answer said aloud.
@@ -635,6 +647,10 @@ mod tests {
         }
 
         async fn network_changed(&self) {}
+
+        fn rest(&self) {
+            *self.rested.lock().unwrap() += 1;
+        }
     }
 
     async fn computer((from, mut to): (ReadHalf<DuplexStream>, WriteHalf<DuplexStream>), how: Computer, asked: Arc<Mutex<Vec<(String, usize)>>>, told: Arc<Mutex<Vec<FromPhone>>>) {
@@ -711,6 +727,7 @@ mod tests {
         told: Arc<Mutex<Vec<FromPhone>>>,
         next: Arc<Mutex<VecDeque<Computer>>>,
         dialled: Arc<Mutex<Vec<String>>>,
+        rested: Arc<Mutex<usize>>,
     }
 
     impl Rig {
@@ -719,11 +736,11 @@ mod tests {
             let (todo, doing) = mpsc::unbounded_channel();
             let (tell, events) = mpsc::unbounded_channel();
             let next = Arc::new(Mutex::new(next.iter().copied().collect()));
-            let dialled = Arc::default();
-            let fake = Fake { next: Arc::clone(&next), dialled: Arc::clone(&dialled), asked: Arc::clone(&asked), told: Arc::clone(&told) };
+            let (dialled, rested) = (Arc::default(), Arc::default());
+            let fake = Fake { next: Arc::clone(&next), dialled: Arc::clone(&dialled), asked: Arc::clone(&asked), told: Arc::clone(&told), rested: Arc::clone(&rested) };
             tokio::spawn(run(doing, Arc::new(fake), Arc::new(Tell(tell))));
             let _ = todo.send(Do::Connect("code".into()));
-            Self { todo, events, asked, told, next, dialled }
+            Self { todo, events, asked, told, next, dialled, rested }
         }
 
         fn ask(&self, id: u64) {
@@ -880,6 +897,29 @@ mod tests {
             assert_eq!(error, Some(Why::Unreachable));
             assert!(took > Duration::from_secs(25) && took < Duration::from_secs(45), "{took:?}");
         }
+    }
+
+    /// Whatever ends the connection: left open, the way to connect costs 5 MB an hour.
+    #[tokio::test(start_paused = true)]
+    async fn rests_when_its_not_needed() {
+        let mut r = Rig::new(&[Computer::Works]);
+        r.ask(1);
+        assert_eq!(r.answer(1).await.0, ANSWER);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(*r.rested.lock().unwrap(), 0, "still connected");
+        // In another language: gone and back at once.
+        let _ = r.todo.send(Do::Disconnect);
+        let _ = r.todo.send(Do::Connect("code".into()));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!((*r.rested.lock().unwrap(), r.dialled.lock().unwrap().len()), (0, 2));
+        let _ = r.todo.send(Do::Disconnect);
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(*r.rested.lock().unwrap(), 1);
+        r.ask(2);
+        assert_eq!(r.answer(2).await.0, ANSWER);
+        let r = Rig::new(&[Computer::Away]);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(*r.rested.lock().unwrap(), 1, "given up on");
     }
 
     #[tokio::test(start_paused = true)]

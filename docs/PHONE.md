@@ -199,6 +199,15 @@ never asks its agent twice. It gives up 30 to 40 s after the last word from the 
 and says why. The app passes on Android's network changes (`network_changed`), and hangs up
 a minute after it's out of sight. `link.rs`'s tests break the connection in each way.
 
+Then iroh's endpoint is closed, too (`Dial::rest`): one that's left open tests the network every 20
+to 26 s, used or not. Up to 0.42.0 that was 4 to 5 MB an hour each way on a phone in a pocket, all
+night. A new one costs 0.2 s when the app is opened again. fscd's has to stay open, so that a phone
+can call.
+
+`examples/stress.rs` puts both real ends in a network that's slow, loses packets and is gone for
+seconds in the middle of answers, and checks that each answer arrives whole and each question is
+asked once. It takes about eight minutes and needs `iroh-relay`; how to run it is at its top.
+
 ## When they're done talking
 
 Android would send "What was the" at the first pause. So it listens piece by piece (a
