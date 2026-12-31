@@ -309,6 +309,11 @@ search was run again for him (`TAG=-b NEAR=.43 W8=4 ESS=-8`): 0.49, "s" −8 dB,
 Egypt were deleted on 30 December 2026, at the user's wish, once the blends were done. To change one of these voices,
 `wfit.py` makes them again from the recordings, in about a minute a person.
 
+The British and US speakers' files and voiceprints (`people*`, `faces*.pkl`) were deleted the same evening. The crispness
+direction was their average, so it was worked back from the kept blends (`wcrisp.py`, the same from all eight to 1e-7) and
+is now `qus.pt`; `whead.py` stands in for `vctk/shape4_head.py` and remakes a saved voice exactly (`wtest.py`). The scripts
+in `vctk/` that need single people's files don't run until `t_clean.py` has made them again from the recordings.
+
 **In the app since 30 December 2026** (`wpack.py`): Nigerian English and Latin American Spanish, and all eight of our
 own in all 31 languages. The app's own output there: 0.8 to 1.5% of letters misheard, volume steady (`wall31.py`).
 All voices, the makers' too, said "May I read a file?" as "red", heard as "write" in up to 16 of 40 takes

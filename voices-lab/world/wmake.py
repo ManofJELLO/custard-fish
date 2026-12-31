@@ -1,6 +1,6 @@
 # a group's voice: average, crispness, pace; scored for scratches in the pauses, hiss, nearest real person
 import sys; from corpus import *; os.chdir(V); os.environ.setdefault('PEOPLE','people2'); sys.argv=['x']
-from shape4_head import *; import soundfile as sf; from meas import ltas,sharp,contrast; from enc8 import nice,A_
+from whead import *; import soundfile as sf; from meas import ltas,sharp,contrast; from enc8 import nice,A_
 sys.path.insert(0,V+'/crisp')
 import onnxruntime as ort; from scipy.signal import stft,resample_poly
 _m=ort.InferenceSession(A_+'mos/sig_bak_ovr.onnx',providers=['CPUExecutionProvider'])
