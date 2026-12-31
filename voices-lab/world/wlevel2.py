@@ -9,7 +9,7 @@ if __name__=='__main__':
         for k in(0,.2,.4,.6): R[f'{g} final, crisp {k}']=(unit(b2+k*QUS),fd)
     R['app British woman']=O4['gb-f']; R['app British man']=O4['gb-m2']; R['F5']=style('F5')
     for n,(s,d) in R.items():
-        for l,tx in(('es',T_es),('en',T_en)):
+        for l,tx in((LANG_,T_es),('en',T_en)):
             C=np.array([[course(a) for a in talk_(s,d,tx,l,seed=sd)] for sd in(1,2,3,4)]); L=C[:,:,0]; dr=C[:,:,3]-C[:,:,1]
             print('%-20s %s | sentence loudness: spread %.1f dB, same sentence said again %.1f | first to last third: mean %+.1f, from %+.1f to %+.1f'%(n,l,L.mean(0).std(),L.std(0).mean(),dr.mean(),np.percentile(dr,5),np.percentile(dr,95)),flush=True)
             if l=='es' and n in('F final, crisp 0.6','M final, crisp 0.6','F final, crisp 0','F5'): print('      ',' '.join('%+.1f'%x for x in L.mean(0)-L.mean()),flush=True)

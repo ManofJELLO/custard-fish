@@ -2,8 +2,8 @@
 from wsteady import *
 import time
 def third(A): C=np.array([course(a) for a in A]); return C[:,1:]-C[:,:1],C[:,0]
-NEAR=float(os.environ.get('NEAR','.48')); ESS=float(os.environ.get('ESS','-99')); TAG=os.environ.get('TAG',''); W8=float(os.environ.get('W8','1.2')); nt=native(20); TR=[(t,LANG_) for t in W_.SAY[LANG_][1:3]+[t for t in nt if t not in T_es][:5]]+[(t,'en') for t in["The train leaves at ten past seven, so we have plenty of time.","I moved your files to the new folder and made a copy of the old one.","It will be cold tonight, please close the windows before you go to bed."]]
-def render(s,d,tx,sd): return [a for l in(LANG_,'en') for a in(talk_(s,d,[t for t,m in tx if m==l],l,seed=sd) if any(m==l for _,m in tx) else [])]
+NEAR=float(os.environ.get('NEAR','.48')); ESS=float(os.environ.get('ESS','-99')); TAG=os.environ.get('TAG',''); W8=float(os.environ.get('W8','1.2')); nt=native(20); TR=[(t,LANG_) for t in W_.SAY.get(LANG_,EN)[1:3]+[t for t in nt if t not in T_es][:5]]+[(t,'en') for t in["The train leaves at ten past seven, so we have plenty of time.","I moved your files to the new folder and made a copy of the old one.","It will be cold tonight, please close the windows before you go to bed."]]
+def render(s,d,tx,sd): return [a for l in dict.fromkeys((LANG_,'en')) for a in(talk_(s,d,[t for t,m in tx if m==l],l,seed=sd) if any(m==l for _,m in tx) else [])]
 if __name__=='__main__':
     T0=time.time(); FT=torch.load(HOME+'fits10.pt'); FC_=faces(); FM=np.array(list(FC_.values())); REFV=[style('F5'),style('M5'),O4['gb-f'],O4['gb-m2']]; ref=np.mean([third(render(*x,TR,sd))[0] for x in REFV for sd in(11,12)],0); f=HOME+f'steady{TAG}.pt'; OUT=torch.load(f,weights_only=False) if os.path.exists(f) else {}
     for g in os.environ.get('ONLY','FM'):

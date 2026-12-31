@@ -1,6 +1,6 @@
 # what the world's voices need of shape4_head.py, without any single person's file: those are deleted. qus.pt: the crispness direction (wcrisp.py)
 import torch; torch.cuda.set_per_process_memory_fraction(5.5*2**30/torch.cuda.get_device_properties(0).total_memory)
-import pickle,time,sys,os,json,re; sys.path.insert(0,'crisp'); import numpy as np; from lean import *; from hear import who,pitch; from net import style; from contour import T; from pace2 import TX,EV,span,spoken; from gaps import gaps
+import pickle,time,sys,os,json,re; sys.path.insert(0,'crisp'); import numpy as np; from lean import *; from hear import who,pitch; from net import style; from contour import T; from pace2 import TX,EV,span,spoken; from gaps import gaps; from phones import logp,read
 unit=lambda s:s/s.norm(dim=-1,keepdim=True); PR=['F1','F2','F3','F4','F5','M1','M2','M3','M4','M5']; KS=['011','018']; v=LVoice(); QUS=torch.load('qus.pt')
 def say(s,d):
     with torch.no_grad():

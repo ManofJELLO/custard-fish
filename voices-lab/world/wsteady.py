@@ -3,7 +3,7 @@ from wlevel2 import *; from fidelity import esses
 SD_=(1,2,3)
 def courses(s,d): # voice x sentence: first, middle, last third against the sentence's own loudness; and that loudness
     r=[]; A_all=[]
-    for l,tx in(('es',T_es),('en',T_en)):
+    for l,tx in((LANG_,T_es),('en',T_en)):
         q=[]
         for sd in SD_: A=talk_(s,d,tx,l,seed=sd); q.append([course(a) for a in A]); A_all+=A if sd==SD_[0] else []
         r.append(np.array(q))

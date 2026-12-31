@@ -1,5 +1,5 @@
 # the same British women, their recordings whole (48 kHz) and cut to 16 kHz as the world's were: is it the fidelity?
-from wmake import *; import person; from person import *; from enc8 import low; import t_clean
+from wmake import *; import person; from person import *; from wbits import low; import t_clean
 def esses(A): # s sounds: 8-14 kHz against 4-8; and the haze in vowels: 3-7.5 kHz between the harmonics, dB
     from meas import hiss
     r=[]

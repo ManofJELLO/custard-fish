@@ -1,6 +1,6 @@
 # a voice file for each chosen person
 from corpus import *; os.chdir(V); import torch,time; torch.cuda.set_per_process_memory_fraction(5.5*2**30/torch.cuda.get_device_properties(0).total_memory)
-import person; from person import *; from enc8 import low,nice,A_; import soundfile as sf
+import person; from person import *; from wbits import low,nice,A_; import soundfile as sf
 # whole recordings only, through enc.pt as for the app's voices. The steps that made treble up (enc8 to enc10) aren't to be used on anything: they scratch
 assert FULL,C_NAME+': recordings that stop at 8 kHz are not used'
 def cl(k): # as enc8.cl, for any corpus
