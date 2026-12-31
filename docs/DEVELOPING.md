@@ -347,6 +347,9 @@ CPU, in 130 MB.)
 - **Numbers:** two of the ten voices said "$1,250.99" as "1,050.99". `numbers.rs` writes
   amounts, decimals and versions out in English; other languages still go as they are, and
   Hindi's numbers and Hungarian's times come out badly.
+- **File names:** "notes.txt" was run together or lost its end in every language. `file_names.rs`
+  writes the dot and the letters out as they're said ("notes dot tee ex tee", "notes Punkt
+  T-X-T"). A new kind of file goes in one of its lists; anything not listed stays as it is.
 
 `cargo test -p fsc-audio --release -- --ignored --nocapture supertonic_round_trip` says
 FSC's own phrases in all 31 languages and has whisper hear them back. The settings above it

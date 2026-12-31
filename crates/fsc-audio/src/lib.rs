@@ -24,6 +24,7 @@ mod cohere;
 mod cpu;
 mod detector;
 mod echo;
+mod file_names;
 mod hearing;
 mod io;
 mod later;
