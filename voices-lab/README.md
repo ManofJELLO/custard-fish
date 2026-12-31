@@ -302,8 +302,13 @@ chose 0.36 and 0.38), and `wsteadycheck.py` tests on takes the search never used
 | Nigerian English, woman / man | 1.2 / 1.2; 1.2 / 1.0 | 0.7; 0.9 | 1.5; 1.4 | 3; −6 | 217; 125 | 0.60; 0.55 |
 
 **The steady man is too near one real speaker for the app:** 0.54, where the two most alike of the ten men score 0.50
-(mean 0.43). The first man, 0.47, is under that. The women's: 0.63 and 0.54, so 0.55 is ordinary. To do: search again
-for the man with a stricter limit, and with the treble of "s" in the cost.
+(mean 0.43). The first man, 0.47, is under that. The women's: 0.63 and 0.54, so 0.55 is ordinary. So the
+search was run again for him (`TAG=-b NEAR=.43 W8=4 ESS=-8`): 0.49, "s" −8 dB, wavers 0.8 / 1.1, worst swell 1.6 dB.
+
+**In the app since 30 December 2026** (`wpack.py`): Nigerian English and Latin American Spanish, and all eight of our
+own in all 31 languages. The app's own output there: 0.8 to 1.5% of letters misheard, volume steady (`wall31.py`).
+All voices, the makers' too, said "May I read a file?" as "red", heard as "write" in up to 16 of 40 takes
+(`wread2.py`); the app now spells it "reed" (`wread5.py`: none). A voice's timing and crispness made no difference to that.
 
 A sample for judging volume needs one gain for a whole voice (`wsteadysay.py`); `wfinal.py`'s evens out each sentence.
 The user's verdict on the steady pair is still to come. Names, by the user: the source voice type
