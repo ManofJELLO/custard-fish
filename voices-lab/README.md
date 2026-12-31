@@ -305,6 +305,10 @@ chose 0.36 and 0.38), and `wsteadycheck.py` tests on takes the search never used
 (mean 0.43). The first man, 0.47, is under that. The women's: 0.63 and 0.54, so 0.55 is ordinary. So the
 search was run again for him (`TAG=-b NEAR=.43 W8=4 ESS=-8`): 0.49, "s" −8 dB, wavers 0.8 / 1.1, worst swell 1.6 dB.
 
+**Single people's voice files and voiceprints** (`fits10.pt`, `faces.pt`) of Nigeria, the Spanish set, Cameroon, Korea and
+Egypt were deleted on 30 December 2026, at the user's wish, once the blends were done. To change one of these voices,
+`wfit.py` makes them again from the recordings, in about a minute a person.
+
 **In the app since 30 December 2026** (`wpack.py`): Nigerian English and Latin American Spanish, and all eight of our
 own in all 31 languages. The app's own output there: 0.8 to 1.5% of letters misheard, volume steady (`wall31.py`).
 All voices, the makers' too, said "May I read a file?" as "red", heard as "write" in up to 16 of 40 takes
