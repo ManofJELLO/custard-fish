@@ -379,4 +379,10 @@ From Common Voice 26.0 (Mozilla Data Collective), only speakers with 48 kHz, sou
 | Canadian man | 12 | 0.36 | 0.58 | 0.9 / 0.7 | 0.1 dB | -3 |
 
 F5 there: 0.6 to 0.7 / 0.8, 0.7 to 0.8 dB, -3. The Canadian woman is the weakest: few people, the most crispness (0.73) and
-the most noise in the pauses (7%, F5 2%). Not in the app; waiting for the user's ear.
+the most noise in the pauses (7%, F5 2%). 
+
+**In the app since 30 December 2026:** both Australians, the Canadian man, and an Arabic pair made the same way (5 women, 13
+men). Through the app in all 31 languages the first versions of the Canadians and the Australian man slurred short questions
+(2.3 to 3.2% of letters wrong, F5 1.5%). `wvary.py` made versions in other paces and crispness and `trial.sh` compared twelve at
+a time: 1.15 times F5's length cured both men (1.4, 1.5%). The Canadian woman got clear only at 1.2 to 1.25 times, and then was too
+near one person (0.52, the limit was 0.51) or swelled by 3 dB: the user left her out. Single people's files are deleted.
