@@ -411,7 +411,7 @@ pub fn sentences(text: &str, lang: &str) -> Vec<String> {
     let longest = if matches!(lang, "ko" | "ja") { LONGEST_DENSE } else { LONGEST };
     let mut out = Vec::new();
     for line in text.lines() {
-        let line = if lang == "en" { &crate::numbers::in_words(line) } else { line };
+        let line = if lang == "en" { &crate::present::spelled(&crate::numbers::in_words(line)) } else { line };
         let mut start = 0;
         for (i, c) in line.char_indices() {
             let end = i + c.len_utf8();

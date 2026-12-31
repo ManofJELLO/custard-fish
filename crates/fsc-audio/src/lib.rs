@@ -34,6 +34,7 @@ mod live_text;
 mod near;
 mod numbers;
 mod parakeet;
+mod present;
 mod quick;
 mod report;
 mod shortcut;

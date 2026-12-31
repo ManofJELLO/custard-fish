@@ -441,6 +441,14 @@ recorded. So their shares and the crispness were searched for together, for a st
 | Nigerian English woman, man | 1.2 / 1.2, 1.2 / 1.0 dB | 1.5, 1.4 dB | 3, −6 dB | 0.60, 0.55 |
 | Latin American Spanish woman, man | 1.3 / 0.9, 0.8 / 1.1 dB | 1.1, 1.6 dB | −1, −8 dB | 0.55, 0.49 |
 
+All eight in all 31 languages through the app (2026-12-30, 13 of FSC's own phrases each): 0.8 to 1.5% of
+letters misheard on average, F5 and M5 1.5 and 1.2%; worst in Hindi, for F5 and M5 too (8 to 16%).
+
+**"Read"** is said as in "I read it yesterday" by all the voices, Supertonic's own too, and in some it
+was taken for "write" in up to 16 of 40 takes of "May I read a file?". `present.rs` spells it "reed"
+where it's clearly in the present, and then none was. The noise a sentence starts from is always
+the same, so a slip in the app is there every time: try other takes to see how likely one is.
+
 People's most alike stranger among them, on average and at most: Nigerian women 0.61 and 0.69, men 0.58
 and 0.68; Spanish women 0.54 and 0.63, men 0.43 and 0.50.
 
