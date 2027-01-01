@@ -72,6 +72,7 @@ fn own(style: &str) -> Option<&'static [u8]> {
         "GermanMan" => include_bytes!("../voices/GermanMan.f32"),
         "PolishWoman" => include_bytes!("../voices/PolishWoman.f32"),
         "PolishMan" => include_bytes!("../voices/PolishMan.f32"),
+        "RussianWoman" => include_bytes!("../voices/RussianWoman.f32"),
         "RussianMan" => include_bytes!("../voices/RussianMan.f32"),
         "ArabicWoman" => include_bytes!("../voices/ArabicWoman.f32"),
         "ArabicMan" => include_bytes!("../voices/ArabicMan.f32"),

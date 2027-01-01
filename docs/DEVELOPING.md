@@ -394,8 +394,8 @@ done, so it can be done again:
 `FSC_TEST_SHORTCUT=none` has the tests go the makers' way, and a file's name another one's.
 
 **FSC's own voices** (`voices::OWN`: a woman and a man each of British, US, Nigerian and Australian
-English, Latin American Spanish, Arabic, German and Polish, a French woman, a Canadian French man and a
-Russian man, in `fsc-audio/voices`) run on the same download. A voice file isn't tied to a language, so each is listed for all of them. A voice is 50 rows of 256
+English, Latin American Spanish, Arabic, German, Polish and Russian, a French woman and a Canadian French
+man, in `fsc-audio/voices`) run on the same download. A voice file isn't tied to a language, so each is listed for all of them. A voice is 50 rows of 256
 numbers for its sound and 8 of 16 for its timing. The British and US ones were made from 2026-12-27 on, from VCTK's
 recordings, with the scripts on the branch `voices` (`voices-lab/README.md` has what was learned):
 
@@ -484,11 +484,15 @@ just that:
 | | People | Volume off the usual course, own / English | Worst swell | Most like someone recorded | The two most alike of them |
 |---|---|---|---|---|---|
 | Polish woman, man | 10, 9 | 0.6 / 0.9, 0.9 / 1.3 dB | 0.9, 1.2 dB | 0.42, 0.47 | 0.54, 0.61 |
-| Russian man | 5 | 0.9 / 0.6 dB | 1.1 dB | 0.40 | 0.48 |
+| Russian woman, man | 9, 5 | 0.9 / 1.2, 0.9 / 0.6 dB | 1.4, 1.1 dB | 0.39, 0.40 | 0.54, 0.48 |
 
-The Polish woman speaks at 1.15 and the Russian man at 1.08 times the length, which was clearer: 1.3, 1.1 (the
-Polish man) and 0.7% of letters misheard in all 31 languages, one run each. Over 8% only in Hindi (9 to
-17%). A Russian woman sounded weak and was left out.
+The first Russian woman sounded weak: her harmonics stood 9 dB over the noise between them, with 60% of her speech
+voiced, where the women approved before have 13.5 to 15 dB and 72 to 82%. With that in the search, and
+a direction to go in (the mean of the Polish women who came out firm less that of the breathy ones), she came to 13 dB and 75%.
+
+The two women speak at 1.15 and the Russian man at 1.08 times the length, which was clearer. In all 31 languages, one
+run each: 1.3 and 1.1% of letters misheard for the Polish woman and man, 0.8 and 0.7% for the Russian
+ones. Over 8% only in Hindi (9 to 17%).
 
 **"Read"** is said as in "I read it yesterday" by all the voices, Supertonic's own too, and in some it
 was taken for "write" in up to 16 of 40 takes of "May I read a file?". `present.rs` spells it "reed"
