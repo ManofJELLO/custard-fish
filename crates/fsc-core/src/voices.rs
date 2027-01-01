@@ -78,6 +78,8 @@ macro_rules! own {
         voice!($lang, "AustralianWoman", "Australian English woman"), voice!($lang, "AustralianMan", "Australian English man"),
         voice!($lang, "FrenchWoman", "French woman"), voice!($lang, "CanadianFrenchMan", "Canadian French man"),
         voice!($lang, "GermanWoman", "German woman"), voice!($lang, "GermanMan", "German man"),
+        voice!($lang, "PolishWoman", "Polish woman"), voice!($lang, "PolishMan", "Polish man"),
+        voice!($lang, "RussianMan", "Russian man"),
         voice!($lang, "ArabicWoman", "Arabic woman"), voice!($lang, "ArabicMan", "Arabic man"),
         voice!($lang, "LatinAmericanWoman", "Latin American Spanish woman"), voice!($lang, "LatinAmericanMan", "Latin American Spanish man"),
     )*] };
@@ -110,7 +112,7 @@ mod tests {
 
     #[test]
     fn names() {
-        assert_eq!((SUPERTONIC.len(), OWN.len()), (310, 496));
+        assert_eq!((SUPERTONIC.len(), OWN.len()), (310, 589));
         assert!(OWN.iter().chain(SUPERTONIC).all(|v| crate::lang::find(v.lang).is_some() && parts(v.key).is_some_and(|(l, _)| l == v.lang)));
         assert_eq!(parts("de-M3-supertonic"), Some(("de", "M3")));
         assert_eq!(parts("en-NewYorkMan-supertonic"), Some(("en", "NewYorkMan")));
@@ -127,6 +129,7 @@ mod tests {
         assert_eq!(in_language("es-LatinAmericanMan-supertonic", "ja"), Some("ja-LatinAmericanMan-supertonic"));
         assert_eq!(in_language("fr-CanadianFrenchMan-supertonic", "ar"), Some("ar-CanadianFrenchMan-supertonic"));
         assert_eq!(in_language("de-GermanWoman-supertonic", "fr"), Some("fr-GermanWoman-supertonic"));
+        assert_eq!(in_language("pl-PolishWoman-supertonic", "cs"), Some("cs-PolishWoman-supertonic"));
         assert_eq!(in_language("en-NigerianMan-supertonic", "zh"), None);
         assert_eq!(usual("de"), Some("de-M5-supertonic"));
         assert_eq!(usual("zh"), None);
