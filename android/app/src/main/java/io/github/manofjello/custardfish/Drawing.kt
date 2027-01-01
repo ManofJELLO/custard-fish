@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlinx.coroutines.delay
 import uniffi.fsc_phone.Bars
 import uniffi.fsc_phone.Doing
 import uniffi.fsc_phone.Look
@@ -279,45 +280,63 @@ fun Dots(text: String, color: UInt, room: Int, modifier: Modifier = Modifier) {
 
 private const val PITCH = 3.3f
 
-/** The visualiser: the popup's bars. Drawn over and over only while something in it moves. */
+/**
+ * The visualiser: the popup's bars. Drawn anew only when one of its blocks goes
+ * on or off: at each of the screen's 120 frames a second it took a whole core.
+ */
 @Composable
 fun Visualiser(bars: Bars, doing: Doing, modifier: Modifier = Modifier) {
     val look = LocalLook.current
-    var levels by remember { mutableStateOf(emptyList<Float>()) }
-    var time by remember { mutableFloatStateOf(0f) }
+    // How many blocks of each bar are lit. (The same again changes nothing.)
+    var lit by remember { mutableStateOf(emptyList<Int>()) }
+    // Waiting for them: the bottom row, breathing.
+    var breath by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(doing) {
         bars.doing(doing)
         var last = 0L
+        var time = 0f
         while (true) {
             val now = withFrameNanos { it }
             val since = if (last == 0L) 0f else (now - last) / 1e9f
             last = now
             time += since
-            levels = bars.frame(since)
+            val levels = bars.frame(since)
+            lit = levels.map { if (it < 0.04f) 0 else Math.round(it * BLOCKS).coerceIn(1, BLOCKS) }
+            if (doing == Doing.ASKING) breath = 0.6f - 0.3f * cos(time * 2.4 % (2 * PI)).toFloat()
             if (levels.isEmpty()) break
+            delay(STEP)
         }
     }
-    Canvas(modifier) {
-        val pitch = size.width / BARS
-        val gap = (pitch * 0.22f).coerceIn(4.dp.toPx(), 12.dp.toPx()).coerceAtMost(pitch / 2)
-        val between = 2.dp.toPx()
-        val high = (size.height - (BLOCKS - 1) * between) / BLOCKS
-        val round = CornerRadius(minOf(high / 3, 2.dp.toPx()))
-        val on = ink(if (doing == Doing.LISTENING) look.accent else look.text)
+    // Two layers of their own, or all of the page is drawn with them: the unlit
+    // blocks, kept as a picture, and over them the lit ones.
+    Box(modifier) {
         val off = ink(look.text).copy(alpha = 0.08f)
-        // Waiting for them: the bottom row, breathing.
-        val breath = 0.6f - 0.3f * cos(time * 2.4 % (2 * PI)).toFloat()
-        for (bar in 0 until BARS) {
-            val level = levels.getOrElse(bar) { 0f }
-            val lit = if (level < 0.04f) 0 else Math.round(level * BLOCKS).coerceIn(1, BLOCKS)
-            for (row in 0 until BLOCKS) {
-                val c = if (doing == Doing.ASKING && row == 0) ink(look.accent).copy(alpha = breath) else if (row < lit) on else off
-                drawRoundRect(c, Offset(bar * pitch + gap / 2, size.height - (row + 1) * high - row * between), Size(pitch - gap, high), round)
-            }
+        Canvas(Modifier.matchParentSize().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) { blocks({ BLOCKS }) { off } }
+        val on = ink(if (doing == Doing.LISTENING) look.accent else look.text)
+        val waits = ink(look.accent)
+        Canvas(Modifier.matchParentSize().graphicsLayer()) {
+            val asks = doing == Doing.ASKING
+            blocks({ maxOf(lit.getOrElse(it) { 0 }, if (asks) 1 else 0) }) { row -> if (asks && row == 0) waits.copy(alpha = breath) else on }
         }
     }
 }
 
+/** The lowest blocks of each bar, as many as `high` says. */
+private fun DrawScope.blocks(high: (Int) -> Int, color: (Int) -> Color) {
+    val pitch = size.width / BARS
+    val gap = (pitch * 0.22f).coerceIn(4.dp.toPx(), 12.dp.toPx()).coerceAtMost(pitch / 2)
+    val between = 2.dp.toPx()
+    val tall = (size.height - (BLOCKS - 1) * between) / BLOCKS
+    val round = CornerRadius(minOf(tall / 3, 2.dp.toPx()))
+    for (bar in 0 until BARS) {
+        for (row in 0 until high(bar)) {
+            drawRoundRect(color(row), Offset(bar * pitch + gap / 2, size.height - (row + 1) * tall - row * between), Size(pitch - gap, tall), round)
+        }
+    }
+}
+
+// At least so long from one look at the sound to the next (ms).
+private const val STEP = 28L
 private const val BARS = 16
 private const val BLOCKS = 10
 

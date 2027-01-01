@@ -269,6 +269,13 @@ was meant for "Send" does nothing.
 
 - From the first written words to the first sound, on a desktop's CPU: Alan (a Piper voice, gone since) 0.5 to 0.7 s,
   Supertonic 0.6 to 1 s. A first sentence must be complete before it's said.
+- What the app's processor time goes to (2027-01-01, a release build, compiled as after a night on the
+  charger): drawing the bars. At all of the screen's 120 frames a second that took a whole core while it
+  listened, thought or answered. Now they're looked at some 30 times a second and drawn only when a block
+  goes on or off. In million cycles a second, before and now: listening 651 and 109, thinking 829 and 157,
+  an answer coming in 842 and 282. With nothing going on it was and is next to nothing.
+- From nothing to its first picture: 0.2 s, from memory 0.1 s. A debug build needs 0.6 to 1.1 s, so
+  don't judge the speed by one.
 
 ## Worth knowing
 

@@ -9,7 +9,8 @@ import android.os.Process
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import uniffi.fsc_phone.Bars
 import uniffi.fsc_phone.Quiet
@@ -25,7 +26,7 @@ import uniffi.fsc_phone.Quiet
 @SuppressLint("MissingPermission") // The app asks before it opens one.
 class Microphone(private val file: File?, private val headset: Headset?, private val quiet: Quiet, private val bars: Bars?, private val opened: () -> Unit) {
     // An empty one: that's all.
-    private val sound = LinkedBlockingQueue<ByteArray>()
+    private val sound = LinkedBlockingDeque<ByteArray>()
     // The first few seconds of it, once they've been given away.
     private val given = ConcurrentLinkedQueue<ByteArray>()
     @Volatile private var open = true
@@ -90,10 +91,13 @@ class Microphone(private val file: File?, private val headset: Headset?, private
                 ParcelFileDescriptor.AutoCloseOutputStream(to).use { out ->
                     if (anew) given.toList().forEach(out::write)
                     while (poured == mine) {
-                        val some = sound.peek() ?: run { Thread.sleep(5); null } ?: continue
-                        if (some.isEmpty()) break
-                        out.write(some)
-                        sound.poll()
+                        val some = sound.pollFirst(100, TimeUnit.MILLISECONDS) ?: continue
+                        // What this one doesn't take is for the next.
+                        if (some.isEmpty() || poured != mine) {
+                            sound.addFirst(some)
+                            break
+                        }
+                        runCatching { out.write(some) }.onFailure { sound.addFirst(some) }.getOrThrow()
                         if (given.size < 250) given.add(some)
                     }
                 }
