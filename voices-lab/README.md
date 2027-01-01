@@ -386,3 +386,34 @@ men). Through the app in all 31 languages the first versions of the Canadians an
 (2.3 to 3.2% of letters wrong, F5 1.5%). `wvary.py` made versions in other paces and crispness and `trial.sh` compared twelve at
 a time: 1.15 times F5's length cured both men (1.4, 1.5%). The Canadian woman got clear only at 1.2 to 1.25 times, and then was too
 near one person (0.52, the limit was 0.51) or swelled by 3 dB: the user left her out. Single people's files are deleted.
+
+## French, German, Polish and Russian (31 December 2026)
+
+Recordings have to be 44.1 or 48 kHz with sound past 13 kHz and a quiet room, and free for commercial use.
+
+| Language | Recordings | People in the blend | Result |
+|---|---|---|---|
+| French | Vibravox (CC BY 4.0) | women only | in the app |
+| German | HUI, from LibriVox (CC0) | women and men | in the app |
+| Polish | PWr AZON (CC BY-SA 4.0) and LibriVox (public domain) | 10 women, 9 men | made, not yet judged by ear |
+| Russian | LibriVox (public domain) | 9 women, 5 men | made, not yet judged by ear |
+| Japanese, Korean, Czech | nothing found that fits | | |
+
+- **PWr AZON** names folders, not people. Its 98 folders with read sentences are 19 people by voiceprint (`plwho.py`).
+- **LibriVox** in a language without a ready set: `lvreaders.py` lists who reads what (from LibriVox's own book feed), `lvget.py` fetches two parts of each
+  reader and leaves out parts read by two people, `lvseg.py` cuts them at the pauses, `fid2.py` measures, `lvtext.py` has whisper write the text down and
+  drops what it isn't sure of. One "Russian" reader turned out to be reading French: whisper's low certainty gave it away.
+- **Swelling.** The first Russian pair grew louder within a sentence by 1.9 and 2.1 dB at worst; voices approved by ear have 1.4 dB or less. The search only
+  punished wavering in general. With a price on the swell itself (`WAVE=.5 SWELL=.3 TAG=-b wsearch.py`) both came to 1.1 dB, and the man also got further
+  from any one reader (0.48 to 0.40). Worth using for every new pair.
+
+Letters misheard, the mean of 31 languages through the app's engine, at three paces (`trial.sh`; four voices already in the app: 1.4 to 1.7%):
+
+| | as made | 1.08 | 1.15 |
+|---|---|---|---|
+| Polish woman | 1.6% | 1.4% | 1.3% |
+| Polish man | 1.1% | 1.1% | 1.0% |
+| Russian woman, steadier | 1.7% | 1.2% | 1.0% |
+| Russian man, steadier | 1.7% | 0.7% | 1.2% |
+
+Hindi is the weak spot of them all (7 to 17%). One run each, so differences of a few tenths say little.

@@ -1,7 +1,7 @@
 # one way in for every collection of recordings: CORPUS=egypt|korea|yaounde -> people {name: [(clip, text)]}, load(clip) at 44.1 kHz
 import os,sys,json,re,unicodedata; W0=os.path.expanduser('~/.cache/fsc-world/'); V=os.path.expanduser('~/.cache/fsc-vctk'); AAF=os.path.expanduser('~/.cache/fsc-aaf'); sys.path[:0]=[V,AAF,W0]
 C_NAME=os.environ.get('CORPUS','egypt'); HOME=W0+C_NAME+'/' if C_NAME!='yaounde' else AAF+'/'; os.makedirs(HOME+'clean',exist_ok=True)
-LANG_={'egypt':'ar','korea':'ko','yaounde':'fr','nigeria':'en','spanish':'es','arabic':'ar','brazil':'pt','malaysia':'en','australia':'en','canada':'fr'}[C_NAME]; FULL=C_NAME not in('egypt','korea','yaounde')
+LANG_={'egypt':'ar','korea':'ko','yaounde':'fr','nigeria':'en','spanish':'es','arabic':'ar','brazil':'pt','malaysia':'en','australia':'en','canada':'fr','france':'fr','germany':'de','russia':'ru','poland':'pl'}[C_NAME]; FULL=C_NAME not in('egypt','korea','yaounde')
 def plain(t): return not re.search(r'[\d<\[(*%&/A-Za-z]' if LANG_ in('ar','ko') else r'[\d<\[(*]',t)
 if C_NAME=='egypt':
     J=json.load(open(W0+'ar_eg.people.json')); PATH=lambda k:W0+f'fleurs/ar_eg/train/{k}.wav'; PEOPLE={p:[(k,t) for k,t in c if plain(t)] for p,c in J.items()}
@@ -29,6 +29,22 @@ elif C_NAME in('arabic','brazil','malaysia','australia','canada'): # Common Voic
             for r in csv.DictReader(open(f,encoding='utf8'),delimiter='\t',quoting=csv.QUOTE_NONE):
                 t=good.get(r['client_id']); p=os.path.dirname(f)+'/clips/'+r['path']
                 if t and plain(r['sentence']) and os.path.exists(p): k=r['path'][:-4]; FILES[k]=p; PEOPLE.setdefault(t['g'][0].upper()+t['id'][:8],[]).append((k,r['sentence'].strip()))
+elif C_NAME in('france','germany'): # Vibravox (48 kHz, women) and HUI's other readers (44.1 kHz, LibriVox): the ones fid2.py found good. HUI doesn't say who is a woman: by pitch, unclear ones out
+    SKIP={'Kalynda','Kara_Shallenberg','Availle','Igor_Teaforay','Algy_Pug','Herman_Roskams','Lars_Rolander_(1942-2016)','Antoinette_Huting'} # perhaps not German by birth
+    good={t['id']:('F' if C_NAME=='france' or t['f0']>180 else 'M' if t['f0']<150 else None) for t in json.load(open(HOME+'fid.json')) if t['khz']>=13 and t['hi']>-14 and t['room']<-40 and t['clip']<.002 and t['id'] not in SKIP}; FILES={}; PEOPLE={}; PATH=lambda k:FILES[k]
+    for f,s_,t in ((a[0],a[1],a[2]) for a in json.load(open(HOME+'clips.json'))):
+        if good.get(s_) and plain(t): k=os.path.splitext(os.path.basename(f))[0]; FILES[k]=HOME+'raw/'+f; PEOPLE.setdefault(good[s_]+s_,[]).append((k,t.strip()))
+elif C_NAME in('russia','poland'): # LibriVox's readers (lvget, lvseg, lvtext: 44.1 kHz, text by whisper, only where it was sure); for Polish also PWr AZON's read sentences, its folders put together by voice (plwho)
+    FILES={}; PEOPLE={}; PATH=lambda k:FILES[k]
+    for f,(w,t,p) in json.load(open(HOME+'lvtext.json')).items():
+        if p>-.35 and plain(t) and 20<len(t)<200: FILES[f[:-4]]=HOME+'raw/'+f; PEOPLE.setdefault(w,[]).append((f[:-4],t.strip()))
+    if C_NAME=='poland':
+        by={}; [by.setdefault(a[1],[]).append(a) for a in json.load(open(HOME+'clips.json'))]
+        for w,fs_ in json.load(open(HOME+'people.json')).items():
+            c=[a for x in zip(*[by[q]*(90//len(by[q])+1) for q in fs_]) for a in x]; c=list({a[0]:a for a in c}.values())[:80] # from every folder in turn
+            for a in c:
+                t=a[2].strip()
+                if plain(t): k=a[0][:-4]; FILES[k]=HOME+'raw/'+a[0]; PEOPLE.setdefault(w,[]).append((k,t[0].upper()+t[1:]+('' if t[-1] in '.?!' else '.'))) # its texts have no capitals or stops
 else:
     from spk import TX,R as REC; PATH=lambda k:REC+f'speech/train/yaounde/read/{k[:-5]}/{k}.wav'; w=json.load(open(HOME+'who.json')); ck=sorted(json.load(open(HOME+'clean.json'))); PEOPLE={g[0]+'_'+s:[(k,TX[k]) for k in ck if k.startswith(s)] for g in 'FM' for s in w[g]}
 TEXT={k:t for c in PEOPLE.values() for k,t in c}

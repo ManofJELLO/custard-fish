@@ -1,7 +1,7 @@
 # variants of a pair: crispness k and pace (length of the speech against F5's), from the search's own shares. CORPUS=canada wvary.py out.pt F:k.4 F:k.4:p1.12 M:first ...
 import sys,os; AR=sys.argv[1:]
 from wmake import *
-FT=torch.load(HOME+'fits10.pt'); S=torch.load(HOME+'steady.pt',weights_only=False); MD=torch.load(HOME+'made.pt',weights_only=False); FC_=faces(); FM=np.array(list(FC_.values())); f=HOME+AR[0]; OUT={}
+FT=torch.load(HOME+'fits10.pt'); S=torch.load(HOME+os.environ.get('SRC','steady')+'.pt',weights_only=False); MD=torch.load(HOME+'made.pt',weights_only=False); FC_=faces(); FM=np.array(list(FC_.values())); f=HOME+AR[0]; OUT={}
 for a in AR[1:]:
     g,*q=a.split(':')
     if 'first' in q: s,d=MD[g+' away']

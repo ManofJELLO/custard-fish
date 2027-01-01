@@ -17,7 +17,7 @@ def look(s,d,tx,l):
     return tuple(float(np.mean(x)) for x in(sd,jump,drop,slow,sent))
 T_en=EN+W_.EX['en'][:3]; T_es=W_.SAY.get(LANG_,EN)+native(6)
 V_={'F5':style('F5'),'M5':style('M5'),'app British woman':O4['gb-f'],'app British man':O4['gb-m2'],'app US woman':O4['ny-f-more'],'app US man':O4['ny-m-more'],'Nigeria F':N['F away'],'Nigeria M':N['M away']}
-for g in 'FM': V_.update({f'Spanish {g} plain blend':M[g+'+0'],f'Spanish {g} crisp .6':M[g+'+0.6'],f'Spanish {g} + pace':M[g],f'Spanish {g} final':M[g+' away']})
+for g in [g for g in 'FM' if g+' away' in M]: V_.update({f'Spanish {g} plain blend':M[g+'+0'],f'Spanish {g} crisp .6':M[g+'+0.6'],f'Spanish {g} + pace':M[g],f'Spanish {g} final':M[g+' away']})
 if __name__=="__main__":
   for l,tx in(('en',T_en),(LANG_,T_es)):
       print('==',l,'| spread of syllables dB, biggest jumps, drift start to end, slow swing, sentence to sentence')

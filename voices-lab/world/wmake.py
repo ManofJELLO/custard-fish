@@ -32,6 +32,8 @@ if __name__=='__main__':
     FT=torch.load(HOME+'fits10.pt'); FC_=faces(); tx=native(); OUT={}; f=HOME+'made.pt'
     for n in('F5','M5'): score(n,*style(n),FC_,tx)
     for g in 'FM':
-        ns=[n for n in FT if n[0]==g]; b=[unit(sum(FT[n][j] for n in ns)/len(ns)) for j in(0,1)]
+        ns=[n for n in FT if n[0]==g]
+        if not ns: continue # a set may hold only women
+        b=[unit(sum(FT[n][j] for n in ns)/len(ns)) for j in(0,1)]
         for k in(0,.6,1.): s=unit(b[0]+k*QUS); score(f'{C_NAME} {g} of {len(ns)} +{k}',s,b[1],FC_,tx); OUT[f'{g}+{k}']=(s,b[1])
         s=OUT[f'{g}+0.6'][0]; OUT[g]=(s,paced(s,b[1])); score(f'{C_NAME} {g} paced',*OUT[g],FC_,tx); torch.save(OUT,f)

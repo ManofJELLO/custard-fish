@@ -4,7 +4,7 @@ def load(k): a,sr=sf.read(PATH(k)); return sosfilt(HP2,resample_poly(a,147,160) 
 K.load=load
 def room(s):
     L=[];hi=[]
-    for k,_ in PEOPLE[s][:40]: a,sr=sf.read(PATH(k)); e=np.sqrt(np.convolve(a*a,np.ones(sr//50)/(sr//50),'same')[::sr//100]+1e-14); sp=np.percentile(e,90); L.append(20*np.log10(np.percentile(e,5)/sp)); a=resample_poly(a,1,3) if sr==48000 else a; X=np.abs(np.fft.rfft(np.lib.stride_tricks.sliding_window_view(a,512)[::160]*np.hanning(512)))**2; X=X[X.sum(1)>np.percentile(X.sum(1),60)].mean(0); hi.append(10*np.log10(X[190:250].sum()/X[3:].sum()+1e-9))
+    for k,_ in PEOPLE[s][:40]: a,sr=sf.read(PATH(k)); e=np.sqrt(np.convolve(a*a,np.ones(sr//50)/(sr//50),'same')[::sr//100]+1e-14); sp=np.percentile(e,90); L.append(20*np.log10(np.percentile(e,5)/sp)); a=resample_poly(a,1,3) if sr==48000 else resample_poly(a,160,441) if sr==44100 else a; X=np.abs(np.fft.rfft(np.lib.stride_tricks.sliding_window_view(a,512)[::160]*np.hanning(512)))**2; X=X[X.sum(1)>np.percentile(X.sum(1),60)].mean(0); hi.append(10*np.log10(X[190:250].sum()/X[3:].sum()+1e-9))
     return s,max(-60,float(np.median(L))),float(np.median(hi))
 if __name__=='__main__':
     os.chdir(HOME); n=int(sys.argv[1])
