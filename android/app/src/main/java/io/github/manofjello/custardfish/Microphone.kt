@@ -9,9 +9,11 @@ import android.os.Process
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
 import uniffi.fsc_phone.Bars
 import uniffi.fsc_phone.Quiet
 
@@ -26,7 +28,9 @@ import uniffi.fsc_phone.Quiet
 @SuppressLint("MissingPermission") // The app asks before it opens one.
 class Microphone(private val file: File?, private val headset: Headset?, private val quiet: Quiet, private val bars: Bars?, private val opened: () -> Unit) {
     // An empty one: that's all.
-    private val sound = LinkedBlockingDeque<ByteArray>()
+    private val sound = LinkedBlockingQueue<ByteArray>()
+    private val lock = ReentrantLock()
+    private val more = lock.newCondition()
     // The first few seconds of it, once they've been given away.
     private val given = ConcurrentLinkedQueue<ByteArray>()
     @Volatile private var open = true
@@ -36,9 +40,17 @@ class Microphone(private val file: File?, private val headset: Headset?, private
         thread(name = "microphone") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             runCatching { if (file == null) record() else play(file) }
-            sound.add(ByteArray(0))
+            put(ByteArray(0))
         }
     }
+
+    private fun put(some: ByteArray) = lock.withLock {
+        sound.add(some)
+        more.signalAll()
+    }
+
+    /** Until there's sound, or a little while. */
+    private fun await() = lock.withLock { if (sound.isEmpty()) more.await(100, TimeUnit.MILLISECONDS) }
 
     private fun record() {
         val least = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -55,7 +67,7 @@ class Microphone(private val file: File?, private val headset: Headset?, private
                 if (first) opened()
                 first = false
                 val new = some.copyOf(n)
-                sound.add(new)
+                put(new)
                 quiet.hear(new)
                 bars?.hear(new, RATE.toUInt())
             }
@@ -70,7 +82,7 @@ class Microphone(private val file: File?, private val headset: Headset?, private
         opened()
         file.readBytes().asSequence().chunked(RATE / 5).takeWhile { open }.forEachIndexed { i, some ->
             val new = some.toByteArray()
-            sound.add(new)
+            put(new)
             quiet.hear(new)
             bars?.hear(new, RATE.toUInt())
             if (i > 4) Thread.sleep(100)
@@ -91,13 +103,11 @@ class Microphone(private val file: File?, private val headset: Headset?, private
                 ParcelFileDescriptor.AutoCloseOutputStream(to).use { out ->
                     if (anew) given.toList().forEach(out::write)
                     while (poured == mine) {
-                        val some = sound.pollFirst(100, TimeUnit.MILLISECONDS) ?: continue
-                        // What this one doesn't take is for the next.
-                        if (some.isEmpty() || poured != mine) {
-                            sound.addFirst(some)
-                            break
-                        }
-                        runCatching { out.write(some) }.onFailure { sound.addFirst(some) }.getOrThrow()
+                        val some = sound.peek() ?: run { await(); null } ?: continue
+                        if (some.isEmpty()) break
+                        out.write(some)
+                        // Only now, and only this one: what the recognizer didn't take is for the next.
+                        sound.remove(some)
                         if (given.size < 250) given.add(some)
                     }
                 }
