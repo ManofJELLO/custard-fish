@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.PixelFormat
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
@@ -74,6 +76,9 @@ class MainActivity : ComponentActivity() {
         // shows what was drawn before.
         window.setFormat(PixelFormat.TRANSLUCENT)
         window.setHideOverlayWindows(true)
+        // The volume buttons change what's heard here, also while nothing is: from Android 17
+        // on an assistant has a volume of its own. (Before, it goes by the media's.)
+        volumeControlStream = if (Build.VERSION.SDK_INT >= 37) AudioManager.STREAM_ASSISTANT else AudioManager.STREAM_MUSIC
         val font = FontFamily(Font("0xProtoNerdFont-Regular.ttf", assets), Font("0xProtoNerdFont-Bold.ttf", assets, FontWeight.Bold))
         setContent {
             val dark = isSystemInDarkTheme()
