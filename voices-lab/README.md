@@ -395,8 +395,8 @@ Recordings have to be 44.1 or 48 kHz with sound past 13 kHz and a quiet room, an
 |---|---|---|---|
 | French | Vibravox (CC BY 4.0) | women only | in the app |
 | German | HUI, from LibriVox (CC0) | women and men | in the app |
-| Polish | PWr AZON (CC BY-SA 4.0) and LibriVox (public domain) | 10 women, 9 men | made, not yet judged by ear |
-| Russian | LibriVox (public domain) | 9 women, 5 men | made, not yet judged by ear |
+| Polish | PWr AZON (CC BY-SA 4.0) and LibriVox (public domain) | 10 women, 9 men | in the app |
+| Russian | LibriVox (public domain) | 9 women, 5 men | in the app |
 | Japanese, Korean, Czech | nothing found that fits | | |
 
 - **PWr AZON** names folders, not people. Its 98 folders with read sentences are 19 people by voiceprint (`plwho.py`).
@@ -417,3 +417,20 @@ Letters misheard, the mean of 31 languages through the app's engine, at three pa
 | Russian man, steadier | 1.7% | 0.7% | 1.2% |
 
 Hindi is the weak spot of them all (7 to 17%). One run each, so differences of a few tenths say little.
+
+**"Feels weak."** So the user heard the first Russian woman, and nothing measured till then showed it. `firm.py` does: harmonics against the noise between them,
+and the share of speech that is voiced, on the same sentences:
+
+| | Harmonics | Voiced |
+|---|---|---|
+| British, German, French, Polish women, all approved | 13.5 to 15 dB | 72 to 82% |
+| First Russian woman | 9 dB | 60% |
+| With firmness in the search (`FIRM=.15 SHARP=8 LOW=0 TAG=-c`) | 13.3 dB | 74% |
+| And with the dial (`DIAL=1 SWELL=.5 WAVE=.5 TAG=-d`) | 13 dB | 75% |
+
+- No one reader was the cause: nearly all the single voices fitted to her readers came out less firm than the recordings.
+- Firmness alone brought the swelling back (1.9 dB). The dial, a direction like the one for crispness, is the mean of five Polish women who came out firm
+  less that of three who came out breathy; with it the swell is 1.4 dB. She isn't near any reader (0.39 Russian, 0.41 Polish) but is
+  rather like our Polish woman (0.60).
+- In 31 languages at 1.15: 0.8% of letters misheard. The user: "sounds better now".
+- A search for a woman should have firmness in it from the start.

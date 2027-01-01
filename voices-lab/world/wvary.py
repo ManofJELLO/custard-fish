@@ -5,6 +5,7 @@ FT=torch.load(HOME+'fits10.pt'); S=torch.load(HOME+os.environ.get('SRC','steady'
 for a in AR[1:]:
     g,*q=a.split(':')
     if 'first' in q: s,d=MD[g+' away']
+    elif 'saved' in q: s,d=S[g] # as the search saved it, for a voice made with the firmness dial (its shares have one number more)
     else:
         ns=[n for n in FT if n[0]==g]; mean=sum(FT[n][0] for n in ns)/len(ns); c=S[g+' shares'].float(); dv=torch.stack([FT[n][0]-mean for n in ns]).reshape(len(ns),50,256); k=next((float(x[1:]) for x in q if x[0]=='k'),float(c[-1])); s=unit(unit(mean+torch.tensordot(c[:-1],dv,1)[None])+k*QUS); d=S[g][1]
         if len(q)==0: print('same as saved: %.1e'%(s-S[g][0]).abs().max())
