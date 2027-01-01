@@ -394,7 +394,7 @@ done, so it can be done again:
 `FSC_TEST_SHORTCUT=none` has the tests go the makers' way, and a file's name another one's.
 
 **FSC's own voices** (`voices::OWN`: a woman and a man each of British, US, Nigerian and Australian
-English, Latin American Spanish and Arabic, and a Canadian French man, in `fsc-audio/voices`) run
+English, Latin American Spanish, Arabic and German, a French woman and a Canadian French man, in `fsc-audio/voices`) run
 on the same download. A voice file isn't tied to a language, so each is listed for all of them. A voice is 50 rows of 256
 numbers for its sound and 8 of 16 for its timing. The British and US ones were made from 2026-12-27 on, from VCTK's
 recordings, with the scripts on the branch `voices` (`voices-lab/README.md` has what was learned):
@@ -464,6 +464,17 @@ near one of them or swelled, and was left out.
 
 These five in all 31 languages: 1.4 to 1.7% of letters misheard on average, F5 1.5% (the two men 2.3 and 2.7%
 at F5's pace); over 5% only in Hindi (9 to 12%).
+
+**French and German** (2026-12-31): the French woman from Vibravox's headset microphone (48 kHz, people who
+signed for it), the German pair from HUI-Audio-Corpus-German's other readers (LibriVox, 44.1 kHz), which
+doesn't say who is a woman, so that went by pitch. Chosen and searched for as the ones before:
+
+| | People | Volume off the usual course, own / English | Worst swell | Most like someone recorded | The two most alike of them |
+|---|---|---|---|---|---|
+| French woman | 12 | 0.9 / 1.2 dB | 0.9 dB | 0.50 | 0.65 |
+| German woman, man | 12, 12 | 0.6 / 1.1, 1.0 / 0.9 dB | 0.5, 1.1 dB | 0.42, 0.43 | 0.56, 0.53 |
+
+In all 31 languages: 1.1 to 1.2% of letters misheard, at F5's pace; over 6% only in Hindi (9 to 14%).
 
 **"Read"** is said as in "I read it yesterday" by all the voices, Supertonic's own too, and in some it
 was taken for "write" in up to 16 of 40 takes of "May I read a file?". `present.rs` spells it "reed"
