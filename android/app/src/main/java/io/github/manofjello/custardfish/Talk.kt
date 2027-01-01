@@ -245,6 +245,9 @@ class Talk(private val app: Context) {
     /** Waiting for the sound of a voice that was picked. */
     var sampling by mutableStateOf(false)
         private set
+    /** The voice whose sample is asked for or heard, by its name or id. */
+    var trying by mutableStateOf<String?>(null)
+        private set
 
     private val phone = Phone(app.filesDir.path, Build.MODEL, object : Listener {
         override fun heard(event: Event) = app.mainExecutor.execute { linkHeard(event) }
@@ -402,8 +405,9 @@ class Talk(private val app: Context) {
         clips = clips.drop(1)
     }
 
-    /** The answer has been said. */
+    /** The answer has been said, or a voice's sample. */
     private fun answered() {
+        trying = null
         if (state != State.Speaking) return
         // (Its last sound may still be in the room.)
         if (keepsGoing) main.postDelayed(::next, ECHO) else state = State.Idle
@@ -439,6 +443,7 @@ class Talk(private val app: Context) {
         silent = false
         asks.clear()
         sampling = false
+        trying = null
         // (What they show follows `doing`.)
         bars.forget()
         state = State.Idle
@@ -617,7 +622,7 @@ class Talk(private val app: Context) {
                     // It's there to be read.
                     silent -> { turn?.over = true; hushed = false; state = State.Idle }
                     playing.any -> playing.finish()
-                    sample -> problem = tr("Your computer couldn't use this voice.")
+                    sample -> { trying = null; problem = tr("Your computer couldn't use this voice.") }
                     // Better in the phone's voice than not at all.
                     lent != null && !voiceless -> { speaking.add(turn?.answer.orEmpty()); speaking.finish() }
                     else -> speaking.finish()
@@ -690,6 +695,7 @@ class Talk(private val app: Context) {
 
     private fun failed(why: String) {
         turn?.over = true
+        trying = null
         state = State.Idle
         hushed = false
         problem = why
@@ -717,7 +723,7 @@ class Talk(private val app: Context) {
     fun pick(voice: String) {
         stop()
         problem = ""
-        speaking.pick(voice)
+        if (speaking.pick(voice)) trying = voice
     }
 
     /** Use this voice of the computer's from now on, and hear it. */
@@ -727,7 +733,13 @@ class Talk(private val app: Context) {
         speaking.pickComputers(voice.id)
         connect()
         sampling = true
+        trying = voice.id
         asking = phone.say(sample(Texts.tag), voice.id)
+    }
+
+    /** No more of a voice's sample. */
+    fun enough() {
+        if (trying != null) stop()
     }
 
     fun locked() = app.getSystemService(KeyguardManager::class.java).isKeyguardLocked

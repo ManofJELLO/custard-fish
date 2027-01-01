@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,8 @@ private fun Card(title: String, inside: @Composable () -> Unit) {
 @Composable
 fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, licences: () -> Unit, back: () -> Unit) {
     val look = LocalLook.current
+    // Nothing on the other pages stops a voice's sample.
+    DisposableEffect(Unit) { onDispose(talk::enough) }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 12.dp)) {
         Box(Modifier.padding(horizontal = 20.dp)) { Header(tr("SETTINGS"), back) }
         Spacer(Modifier.height(8.dp))
@@ -120,7 +123,7 @@ fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, licences: () -> Uni
                 Spacer(Modifier.height(12.dp))
                 for ((row, two) in talk.voices.chunked(2).withIndex()) {
                     Row(Modifier.fillMaxWidth().padding(bottom = look.gap.dp), Arrangement.spacedBy(look.gap.dp)) {
-                        for ((i, name) in two.withIndex()) Pick(tr("Voice {n}", "n" to "${row * 2 + i + 1}"), talk.voice == name, Modifier.weight(1f)) { talk.pick(name) }
+                        for ((i, name) in two.withIndex()) Pick(tr("Voice {n}", "n" to "${row * 2 + i + 1}"), talk.voice == name, Modifier.weight(1f), sign = if (talk.trying == name) Icon.STOP else null) { if (talk.trying == name) talk.enough() else talk.pick(name) }
                         if (two.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
@@ -137,7 +140,8 @@ fun SettingsPage(talk: Talk, looks: Looks, scan: () -> Unit, licences: () -> Uni
                     Row(Modifier.fillMaxWidth().padding(bottom = look.gap.dp), Arrangement.spacedBy(look.gap.dp)) {
                         for (v in two) {
                             val picked = talk.voice == v.id
-                            Pick(v.name + if (picked && talk.sampling) "  …" else "", picked, Modifier.weight(1f), 58.dp, 2) { talk.pick(v) }
+                            val sign = if (talk.trying != v.id) null else if (talk.sampling) Icon.WAIT else Icon.STOP
+                            Pick(v.name, picked, Modifier.weight(1f), 58.dp, 2, sign) { if (talk.trying == v.id) talk.enough() else talk.pick(v) }
                         }
                         if (two.size == 1) Spacer(Modifier.weight(1f))
                     }

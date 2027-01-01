@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -209,11 +210,11 @@ fun Push(
 
 /** One of `Icon`, by its shape in the middle: some, as the gear, are wider than the room the font gives them. */
 @Composable
-private fun Sign(icon: String, color: UInt, modifier: Modifier) {
+private fun Sign(icon: String, color: UInt, modifier: Modifier, size: Int = 24) {
     val face by LocalFontFamilyResolver.current.resolve(LocalFont.current)
-    Canvas(modifier.size(24.dp)) {
+    Canvas(modifier.size(size.dp)) {
         val shape = Path()
-        val paint = Paint().apply { typeface = face as Typeface; textSize = 24.sp.toPx() }
+        val paint = Paint().apply { typeface = face as Typeface; textSize = size.sp.toPx() }
         paint.getTextPath(icon, 0, icon.length, 0f, 0f, shape)
         val at = RectF().also { shape.computeBounds(it, true) }
         translate(center.x - at.centerX(), center.y - at.centerY()) { drawPath(shape.asComposePath(), ink(color)) }
@@ -225,6 +226,7 @@ object Icon {
     const val SETTINGS = "\uDB81\uDC93"
     const val PAUSE = "\uDB80\uDFE4"
     const val GO_ON = "\uDB81\uDC0A"
+    const val WAIT = "…"
     const val STOP = "\uDB81\uDCDB"
     const val SEND = "\uDB81\uDC8A"
 }
@@ -359,9 +361,9 @@ fun Choice(name: String, note: String, on: Boolean, change: (Boolean) -> Unit, a
     }
 }
 
-/** One of several to pick from. */
+/** One of several to pick from. With a `sign` at its edge, a tap stops what that stands for. */
 @Composable
-fun Pick(name: String, picked: Boolean, modifier: Modifier = Modifier, height: Dp = 44.dp, lines: Int = 1, pick: () -> Unit) {
+fun Pick(name: String, picked: Boolean, modifier: Modifier = Modifier, height: Dp = 44.dp, lines: Int = 1, sign: String? = null, pick: () -> Unit) {
     val look = LocalLook.current
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
@@ -369,5 +371,11 @@ fun Pick(name: String, picked: Boolean, modifier: Modifier = Modifier, height: D
     Box(
         modifier.height(height).toggleable(picked, source, null, true, Role.RadioButton) { pick() }.drawn(shape, look),
         Alignment.Center,
-    ) { Words(name, Modifier.absoluteOffset(shape.shift.dp, shape.shift.dp).padding(horizontal = 14.dp), 13.sp, shape.text, look.bold, TextAlign.Center, lines) }
+    ) {
+        val at = Modifier.absoluteOffset(shape.shift.dp, shape.shift.dp)
+        Words(name, at.padding(horizontal = 14.dp), 13.sp, shape.text, look.bold, TextAlign.Center, lines)
+        // (At the edge, so that the name stays where it is.)
+        val stop = tr("Stop")
+        if (sign != null) Sign(sign, shape.text, at.align(Alignment.CenterEnd).padding(end = 8.dp).semantics { contentDescription = stop }, 16)
+    }
 }

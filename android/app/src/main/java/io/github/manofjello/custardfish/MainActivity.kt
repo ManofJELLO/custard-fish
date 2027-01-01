@@ -188,7 +188,8 @@ class MainActivity : ComponentActivity() {
         talk.windows -= 1
         // (Nor when Android makes this one anew, as it did when the phone was turned.)
         if (talk.windows > 0 || isChangingConfigurations) return
-        // Out of sight, it doesn't listen; it may finish what it's saying.
+        // Out of sight, it doesn't listen; it may finish what it's saying, but for a voice's sample.
+        talk.enough()
         if (talk.hears) if (talk.soFar.isEmpty() && !talk.keepsGoing) talk.stop() else talk.pause()
         talk.hidden()
     }

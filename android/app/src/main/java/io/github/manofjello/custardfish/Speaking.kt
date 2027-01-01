@@ -100,15 +100,22 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
         return all.filter { it.locale.country == Texts.locale.country }.ifEmpty { all }
     }
 
-    /** Use this one from now on, and hear it. */
-    fun pick(name: String) {
-        val v = here().find { it.name == name } ?: return
+    /** The sample that's being said, by its number: each has its own, as the end of one may be told late. */
+    private var sampled: String? = null
+
+    /** Use this one from now on, and hear it: whether that began. */
+    fun pick(name: String): Boolean {
+        val v = here().find { it.name == name } ?: return false
         stop()
         tts.voice = v
         voice = name
         computers = null
         kept.edit().putString(key("voice"), name).remove(key("computer voice")).apply()
-        tts.speak(sample(Texts.tag), TextToSpeech.QUEUE_FLUSH, null, "sample")
+        number += 1
+        val how = if (Trial.quiet) Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0f) } else null
+        val begun = tts.speak(sample(Texts.tag), TextToSpeech.QUEUE_FLUSH, how, "$number") == TextToSpeech.SUCCESS
+        sampled = if (begun) "$number" else null
+        return begun
     }
 
     /** The computer is to answer with this one of its voices. */
@@ -125,6 +132,10 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
     }
 
     private fun one(id: String) {
+        if (id == sampled) {
+            sampled = null
+            return done()
+        }
         // (One that was cut short by a pause is said again.)
         if (paused || waiting.remove(id) == null) return
         if (waiting.isEmpty()) if (complete) done() else later.postDelayed(silence, LULL)
@@ -155,6 +166,7 @@ class Speaking(context: Context, private val bars: Bars, private val began: () -
         later.removeCallbacks(silence)
         answer = Sentences(Texts.tag)
         waiting.clear()
+        sampled = null
         complete = false
         paused = false
         tts.stop()
